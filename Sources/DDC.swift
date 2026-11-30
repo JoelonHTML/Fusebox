@@ -1,0 +1,100 @@
+import Foundation
+import IOKit
+import CoreGraphics
+
+// MARK: - DDC/CI: helderheid van externe monitors via de I²C-lijn van de kabel (Apple silicon, geen root, geen losse binary).
+// Werkwijze zoals m1ddc (MIT, waydabber): IOAVService van de DCP-poort, schrijven naar adres 0x37 (register 0x51).
+// Niet elke monitor/adapter geeft DDC door (DisplayLink nooit, sommige USB-C-hubs niet): dan geeft `read` nil.
+
+enum DDC {
+    private typealias Create = @convention(c) (CFAllocator?, io_service_t) -> Unmanaged<CFTypeRef>?
+    private typealias Read = @convention(c) (CFTypeRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
+    private typealias Write = @convention(c) (CFTypeRef, UInt32, UInt32, UnsafeRawPointer, UInt32) -> IOReturn
+    private static let kit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY)
+    private static let create = dlsym(kit, "IOAVServiceCreateWithService").map { unsafeBitCast($0, to: Create.self) }
+    private static let readI2C = dlsym(kit, "IOAVServiceReadI2C").map { unsafeBitCast($0, to: Read.self) }
+    private static let writeI2C = dlsym(kit, "IOAVServiceWriteI2C").map { unsafeBitCast($0, to: Write.self) }
+
+    /// Eén externe aansluiting met wat de DCP over het scherm erachter weet.
+    struct Port { let service: CFTypeRef; let vendor: Int?, product: Int?, serial: Int? }
+
+    /// Alle externe DCP-poorten, in registervolgorde. Het scherm (AppleCLCD2/IOMobileFramebufferShim) staat vóór zijn AV-proxy.
+    static func ports() -> [Port] {
+        guard let create else { return [] }
+        var it: io_iterator_t = 0
+        guard IORegistryCreateIterator(kIOMainPortDefault, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &it) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(it) }
+        var out: [Port] = [], attrs: [String: Any]?
+        while case let e = IOIteratorNext(it), e != 0 {
+            defer { IOObjectRelease(e) }
+            var name = [CChar](repeating: 0, count: 128)
+            IORegistryEntryGetName(e, &name)
+            let n = String(cString: name)
+            if n == "AppleCLCD2" || n == "IOMobileFramebufferShim" {
+                let d = IORegistryEntryCreateCFProperty(e, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+                attrs = d?["ProductAttributes"] as? [String: Any]
+            } else if n == "DCPAVServiceProxy" {
+                let loc = IORegistryEntryCreateCFProperty(e, "Location" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+                guard loc == "External", let s = create(kCFAllocatorDefault, e)?.takeRetainedValue() else { continue }
+                out.append(Port(service: s, vendor: attrs?["LegacyManufacturerID"] as? Int, product: attrs?["ProductID"] as? Int, serial: attrs?["SerialNumber"] as? Int))
+                attrs = nil
+            }
+        }
+        return out
+    }
+
+    /// De poort van scherm `id`: op fabrikant + model (+ serienummer als dat er is). Eén extern scherm en één poort over: die.
+    static func port(for id: CGDirectDisplayID, in ports: [Port], externals: [CGDirectDisplayID]) -> Port? {
+        let v = Int(CGDisplayVendorNumber(id)), p = Int(CGDisplayModelNumber(id)), s = Int(CGDisplaySerialNumber(id))
+        let same = ports.filter { $0.vendor == v && $0.product == p }
+        if same.count == 1 { return same[0] }
+        if let exact = same.first(where: { s != 0 && $0.serial == s }) { return exact }
+        return externals.count == 1 && ports.count == 1 ? ports[0] : nil
+    }
+
+    /// Pakket voor de monitor: lengte-byte, opdracht, data, controlegetal (XOR met het adres 0x6E en het register 0x51).
+    static func packet(_ body: [UInt8]) -> [UInt8] {
+        let p = [UInt8(0x80 | body.count)] + body
+        return p + [p.reduce(UInt8(0x6E ^ 0x51), ^)]
+    }
+
+    /// Antwoord op "VCP lezen": (huidig, maximum), of nil als het niet klopt.
+    static func parse(_ b: [UInt8], vcp: UInt8) -> (current: Int, max: Int)? {
+        // [bron, 0x88, 0x02, resultaat, vcp, type, max hoog, max laag, huidig hoog, huidig laag, controle]
+        guard b.count >= 10, b[2] == 0x02, b[3] == 0x00, b[4] == vcp else { return nil }
+        let mx = Int(b[6]) << 8 | Int(b[7]), cur = Int(b[8]) << 8 | Int(b[9])
+        return mx > 0 && cur <= mx ? (cur, mx) : nil
+    }
+
+    /// VCP 0x10 = helderheid. Tot 4 pogingen; elke poging ~60 ms. Altijd buiten de hoofdthread aanroepen.
+    static func read(_ port: Port, vcp: UInt8 = 0x10) -> (current: Int, max: Int)? {
+        guard let readI2C, let writeI2C else { return nil }
+        let ask = packet([0x01, vcp])
+        for _ in 0..<4 {
+            usleep(10_000)
+            guard ask.withUnsafeBytes({ writeI2C(port.service, 0x37, 0x51, $0.baseAddress!, UInt32(ask.count)) }) == kIOReturnSuccess else { continue }
+            usleep(50_000)
+            var reply = [UInt8](repeating: 0, count: 12)
+            guard reply.withUnsafeMutableBytes({ readI2C(port.service, 0x37, 0x51, $0.baseAddress!, UInt32($0.count)) }) == kIOReturnSuccess else { continue }
+            if let r = parse(reply, vcp: vcp) { return r }
+        }
+        return nil
+    }
+
+    @discardableResult static func write(_ port: Port, value: Int, vcp: UInt8 = 0x10) -> Bool {
+        guard let writeI2C else { return false }
+        let v = UInt16(clamping: max(value, 0)), set = packet([0x03, vcp, UInt8(v >> 8), UInt8(v & 0xff)])
+        for _ in 0..<2 {   // de monitor bevestigt een schrijfopdracht niet; twee keer sturen vangt een gemiste op
+            if set.withUnsafeBytes({ writeI2C(port.service, 0x37, 0x51, $0.baseAddress!, UInt32(set.count)) }) == kIOReturnSuccess { return true }
+            usleep(20_000)
+        }
+        return false
+    }
+
+    static func selfTest() {
+        precondition(packet([0x01, 0x10]) == [0x82, 0x01, 0x10, 0x6E ^ 0x51 ^ 0x82 ^ 0x01 ^ 0x10], "ddc lezen")
+        precondition(packet([0x03, 0x10, 0x00, 0x32]) == [0x84, 0x03, 0x10, 0x00, 0x32, 0x6E ^ 0x51 ^ 0x84 ^ 0x03 ^ 0x10 ^ 0x32], "ddc schrijven")
+        precondition(parse([0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x46, 0x00], vcp: 0x10)! == (70, 100), "ddc antwoord")
+        precondition(parse([0x6E, 0x88, 0x02, 0x01, 0x10, 0, 0, 0x64, 0, 0x46, 0], vcp: 0x10) == nil, "ddc niet ondersteund")
+    }
+}

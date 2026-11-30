@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { BluetoothNudge.ask() } }
         MainActor.assumeIsolated { Updater.shared.start() }   // automatisch bijwerken via GitHub Releases
+        MainActor.assumeIsolated { BrightnessMenu.shared.start() }   // zonnetje in de menubalk (instelling "brightnessMenu")
         let d = UserDefaults.standard
         guard !d.bool(forKey: "loginRefreshedFusebox") else { return }
         d.set(true, forKey: "loginRefreshedFusebox")
@@ -139,6 +140,7 @@ struct MeterkastApp: App {
         WifiNearby.selfTest()
         WhatsNew.selfTest()
         Logs.selfTest()
+        DDC.selfTest()
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
         LiveLayout.selfTest()

@@ -475,6 +475,8 @@ struct LivePreview: View {
 }
 
 struct MenubarSettings: View {
+    @AppStorage("brightnessMenu") private var brightness = true
+    @AppStorage("brightStyle") private var brightStyle = "fusebox"
     @AppStorage("menubarSplit") private var split = false
     @AppStorage("menuStyle") private var menuStyle: MenuStyle = .panel
     @AppStorage("menuParts") private var parts = "status,values,top,links"
@@ -486,6 +488,14 @@ struct MenubarSettings: View {
             Toggle("Each measurement in its own spot (max. 3)", isOn: $split)
         }
         Section("Measurements in the menu bar (max. 4)") { MetricList("menubarMetrics", limit: 4) }
+        Section {
+            Toggle(isOn: $brightness) {
+                Text("Brightness in the menu bar")
+                Text("A sun with a slider per screen and one for all screens. MacBook and monitors that allow it (DDC) change their real brightness; other screens are dimmed with an overlay.")
+            }
+            Picker("Style", selection: $brightStyle) { Text("Fusebox style").tag("fusebox"); Text("System style").tag("system") }
+                .pickerStyle(.segmented).disabled(!brightness)
+        }
         Section("When you click it") {
             Picker("Type", selection: $menuStyle) { ForEach(MenuStyle.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
             if menuStyle == .panel {

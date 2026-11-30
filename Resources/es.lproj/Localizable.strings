@@ -1778,3 +1778,20 @@
 "Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to" = "Pregunta a Cloudflare con qué dirección apareces y al registro público de IP (RIPE) a qué proveedor pertenece";
 "The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare and the IP registry (RIPE) when you click." = "La dirección con la que internet ve toda tu casa u oficina, asignada por tu proveedor. Fusebox solo pregunta a Cloudflare y al registro de IP (RIPE) cuando haces clic.";
 "Battery graph" = "Gráfico de batería";
+
+"A sun with a slider per screen and one for all screens. MacBook and monitors that allow it (DDC) change their real brightness; other screens are dimmed with an overlay." = "Un sol con un control por pantalla y uno para todas. El MacBook y los monitores que lo permiten (DDC) cambian su brillo real; las demás pantallas se atenúan con una capa.";
+"All screens" = "Todas las pantallas";
+"Always dim with an overlay" = "Atenuar siempre con una capa";
+"Automatic (DDC when the monitor allows it)" = "Automático (DDC si el monitor lo permite)";
+"Brightness" = "Brillo";
+"Brightness in the menu bar" = "Brillo en la barra de menús";
+"Brightness settings" = "Ajustes de brillo";
+"Find screens again" = "Buscar pantallas de nuevo";
+"Fusebox style" = "Estilo Fusebox";
+"Hide from menu bar" = "Ocultar de la barra de menús";
+"Lowest level" = "Nivel mínimo";
+"Method per screen" = "Método por pantalla";
+"Screen" = "Pantalla";
+"System style" = "Estilo del sistema";
+"backlight" = "retroiluminación";
+"dimming" = "atenuación";

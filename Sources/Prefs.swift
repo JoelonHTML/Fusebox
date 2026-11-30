@@ -28,7 +28,7 @@ enum Prefs {
             // Meldingen
             "notify": true, "smoothBig": true, "alertCooldown": 30, PeakAlert.key("on"): true, PeakAlert.key("min"): 2,
             // Gegevens en privacy
-            "keepDays": 365, "pingHost": "1.1.1.1", "netPerApp": false,
+            "keepDays": 365, "brightnessMenu": true, "brightStyle": "fusebox", "brightMin": 5, "pingHost": "1.1.1.1", "netPerApp": false,
             // Ventilatoren (alleen Macs met ventilator): "auto" | "curve" | "max", curve = "°C:%,…"
             "fanMode": "auto", "fanCurve": FanCurve.balanced,
             // Oplaadlimiet (alleen Macs met accu, via de helper)

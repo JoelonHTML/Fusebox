@@ -1778,3 +1778,20 @@
 "Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to" = "Vraagt Cloudflare met welk adres je zichtbaar bent, en het openbare IP-register (RIPE) van welke provider dat adres is";
 "The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare and the IP registry (RIPE) when you click." = "Het adres waarmee het internet je hele huis of kantoor ziet, gegeven door je provider. Fusebox vraagt het alleen aan Cloudflare en het IP-register (RIPE) als je klikt.";
 "Battery graph" = "Accugrafiek";
+
+"A sun with a slider per screen and one for all screens. MacBook and monitors that allow it (DDC) change their real brightness; other screens are dimmed with an overlay." = "Een zonnetje met een regelaar per scherm en één voor alle schermen. De MacBook en monitors die het toestaan (DDC) veranderen hun echte helderheid; andere schermen worden gedimd met een laag erover.";
+"All screens" = "Alle schermen";
+"Always dim with an overlay" = "Altijd dimmen met een laag erover";
+"Automatic (DDC when the monitor allows it)" = "Automatisch (DDC als de monitor het toestaat)";
+"Brightness" = "Helderheid";
+"Brightness in the menu bar" = "Helderheid in de menubalk";
+"Brightness settings" = "Instellingen helderheid";
+"Find screens again" = "Schermen opnieuw zoeken";
+"Fusebox style" = "Fusebox-stijl";
+"Hide from menu bar" = "Verbergen uit menubalk";
+"Lowest level" = "Laagste stand";
+"Method per screen" = "Methode per scherm";
+"Screen" = "Scherm";
+"System style" = "Systeemstijl";
+"backlight" = "achtergrondverlichting";
+"dimming" = "dimmen";
