@@ -36,7 +36,10 @@ struct PortsContent: View {
     var body: some View {
         let sums = PortSum.all(snap), displays = showDisplays ? snap.displays : []
         VStack(alignment: .leading, spacing: 14) {
-            IntoMac(snap: snap, sums: sums, displays: displays, bt: btCount).padding(.top, 2)
+            let jack = AudioJack.read()
+            let groups = PortTree.build(sums, internals: internals, displays: displays) + (jack.plugged ? [Self.jackNode(jack)] : [])
+            IntoMac(snap: snap, sums: sums, displays: displays, bt: btCount,
+                    words: PortTree.build(sums, internals: false, displays: displays).map(PortTree.describe)).padding(.top, 2)
             // Bovenaan (onder de kop): hubs en interne onderdelen van een dock tonen/verbergen
             HStack(spacing: 14) {
                 Spacer(minLength: 0)
@@ -49,9 +52,7 @@ struct PortsContent: View {
             if loaded && snap.ports.isEmpty {
                 Text("No USB-C or MagSafe ports found on this Mac.").font(theme.label(12)).foregroundStyle(theme.secondary).padding(.vertical, 20)
             }
-            // Mini-jack (3,5 mm): bij elke vernieuwing opnieuw gelezen (CoreAudio, verwaarloosbaar)
-            let jack = AudioJack.read()
-            DockedList(groups: PortTree.build(sums, internals: internals, displays: displays) + (jack.plugged ? [Self.jackNode(jack)] : []),
+            DockedList(groups: groups,
                        empty: showEmpty ? sums.filter { !$0.port.connected } : [], emptyExtra: showEmpty && !jack.plugged ? [L("Headphone jack")] : [], sums: sums,
                        wireless: wireless.groups, paired: wireless.paired)
             otherDevices
@@ -90,6 +91,7 @@ struct PortsContent: View {
 private struct IntoMac: View {
     let snap: PortsSnapshot, sums: [PortSum], displays: [DisplayInfo]
     var bt = 0
+    var words: [String] = []   // per poort één zin in gewone woorden (altijd zonder hubs, ook als die zichtbaar zijn)
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -119,6 +121,12 @@ private struct IntoMac: View {
                 if devices > 0 { stat("point.3.connected.trianglepath.dotted", "\(devices)", devices == 1 ? L("device") : L("devices")) }
                 if bt > 0 { stat("antenna.radiowaves.left.and.right", "\(bt)", "Bluetooth") }
                 if screens > 0 { stat("display.2", "\(screens)", screens == 1 ? L("display") : L("displays")).help(displays.map(Displays.line).joined(separator: "\n")) }
+            }
+            if !words.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(words, id: \.self) { Text($0) }
+                }
+                .font(theme.label(11)).foregroundStyle(theme.onRow(true)).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -310,6 +318,70 @@ enum PortTree {
 
     static func shortSpeed(_ b: Double) -> String {
         switch b { case ..<100e6: "USB 1"; case ..<1e9: "USB 2"; default: "USB 3" }
+    }
+
+    /// Eén regel gewone tekst per poort, in gewone woorden i.p.v. merknamen:
+    /// "USB-C links: kabel naar dock. Laadt de Mac op. Daaraan: 2 monitoren, internetkabel, toetsenbord."
+    static func describe(_ g: TNode) -> String {
+        // Hubs zijn tussenstations, een adapter met schermen erachter telt als die schermen; grijze binnenkant (Billboard) weg.
+        func things(_ ns: [TNode]) -> [TNode] {
+            ns.flatMap { n -> [TNode] in n.kind == .hub || !n.children.isEmpty ? things(n.children) : n.dim ? [] : [n] }
+        }
+        func list(_ ns: [TNode]) -> String {
+            var order: [String] = [], count: [String: (Int, String)] = [:]
+            for n in things(ns) {
+                let w = word(n)
+                if count[w.one] == nil { order.append(w.one) }
+                count[w.one] = ((count[w.one]?.0 ?? 0) + 1, w.many)
+            }
+            return order.map { let (k, many) = count[$0]!; return k == 1 ? $0 : "\(k) \(many)" }.joined(separator: ", ")
+        }
+        let cable = g.children.first { $0.kind == .cable }
+        guard let src = cable?.children.first ?? g.children.first(where: { $0.kind == .source }) else {
+            return "\(g.title): \(list(g.children))."
+        }
+        let what = word(src).one
+        var out = cable == nil ? "\(g.title): \(what)." : L("\(g.title): cable to \(what).")
+        if src.main?.power == true { out += " " + L("It charges the Mac.") }
+        let on = list(src.children)
+        if !on.isEmpty { out += " " + L("Connected to it: \(on).") }
+        return out
+    }
+
+    /// Gewoon woord (enkel, meervoud) voor een regel, op soort en icoon.
+    static func word(_ n: TNode) -> (one: String, many: String) {
+        if n.kind == .display { return (L("monitor"), L("monitors")) }
+        if n.usb?.ether != nil { return (L("internet cable"), L("internet cables")) }
+        switch n.icon {
+        case "display": return (L("monitor"), L("monitors"))
+        case "network": return (L("internet cable"), L("internet cables"))
+        case "keyboard": return (L("keyboard"), L("keyboards"))
+        case "computermouse": return (L("mouse"), L("mice"))
+        case "rectangle.and.hand.point.up.left": return (L("trackpad"), L("trackpads"))
+        case "hifispeaker": return (L("speaker or sound card"), L("speakers or sound cards"))
+        case "headphones", "headset": return (L("headset"), L("headsets"))
+        case "sdcard": return (L("card reader"), L("card readers"))
+        case "externaldrive": return (L("external drive"), L("external drives"))
+        case "web.camera": return (L("webcam"), L("webcams"))
+        case "iphone": return (L("phone"), L("phones"))
+        case "dock.rectangle": return n.title == L("Hub") ? (L("hub"), L("hubs")) : (L("dock"), L("docks"))
+        case "powerplug.fill": return (L("charger"), L("chargers"))
+        case "bolt.horizontal.fill": return (L("Thunderbolt device"), L("Thunderbolt devices"))
+        default: return (L("USB device"), L("USB devices"))
+        }
+    }
+
+    static func describeSelfTest() {
+        var dock = TNode(id: "src", kind: .source, icon: "dock.rectangle", title: "Dock", main: LinkLoad(now: 90, max: nil, power: true))
+        var hub = TNode(id: "h", kind: .hub, icon: "", title: "Hub")
+        hub.children = [TNode(id: "k", kind: .device, icon: "keyboard", title: "Logi K120"), TNode(id: "b", kind: .device, icon: "info.circle", title: "Billboard", dim: true),
+                        TNode(id: "e", kind: .device, icon: "network", title: "AX88179")]
+        var dl = TNode(id: "dl", kind: .device, icon: "cable.connector.horizontal", title: "DisplayLink")
+        dl.children = [TNode(id: "d", kind: .display, icon: "", title: "LG"), TNode(id: "d2", kind: .display, icon: "", title: "AOC")]
+        dock.children = [dl, hub]
+        var cable = TNode(id: "c", kind: .cable, icon: "", title: "Cable"); cable.children = [dock]
+        var port = TNode(id: "p", kind: .port, icon: "", title: "USB-C"); port.children = [cable]
+        precondition(describe(port) == "USB-C: cable to dock. It charges the Mac. Connected to it: 2 monitors, keyboard, internet cable.", "docked tekst \(describe(port))")
     }
 
     static func find(_ id: String, in nodes: [TNode]) -> TNode? {
@@ -811,7 +883,8 @@ private struct DisplayCard: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14, alignment: .top)], alignment: .leading, spacing: 12) {
                 PortGroup(L("Picture"), icon: "display") {
                     PortFact(L("Resolution"), Displays.res(d.w, d.h) + (d.maxW == 0 ? "" : (d.maxW, d.maxH) == (d.w, d.h) ? L(" (native)") : L(" (native \(Displays.res(d.maxW, d.maxH)))")))
-                    if d.lw > 0 && (d.lw, d.lh) != (d.w, d.h) { PortFact(L("Looks like"), Displays.res(d.lw, d.lh)) }
+                    if d.lw > 0 && (d.lw, d.lh) != (d.w, d.h) { PortFact(L("Looks like"), Displays.res(d.lw, d.lh),
+                        help: L("The size macOS draws everything at. A smaller size here makes text and windows bigger; the display still uses all its pixels.")) }
                     if d.hz > 0 { PortFact(L("Refresh"), Displays.hz(d.hz) + (d.maxHz > d.hz + 1 ? L(" (can do \(Displays.hz(d.maxHz)))") : "")) }
                     PortFact(L("Scale"), d.scale >= 2 ? "\(trim(d.scale))× (Retina)" : L("1× (not Retina)"))
                     if let i = d.inches { PortFact(L("Size"), "\(trim(i))″ (\(Int(d.mmW)) × \(Int(d.mmH)) mm)") }

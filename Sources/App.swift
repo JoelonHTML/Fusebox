@@ -56,6 +56,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         d.set(true, forKey: "loginRefreshedFusebox")
         if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister(); try? SMAppService.mainApp.register() }
     }
+    /// Klik op het Dock-icoon: hoofdvenster terug. De dim-lagen van Helderheid zijn ook "zichtbare vensters",
+    /// waardoor macOS anders denkt dat er al iets openstaat en niets doet.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            guard !sender.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return true }
+            Hotkey.openMain?()
+            sender.activate()
+            return false
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !UserDefaults.standard.bool(forKey: "keepRunning")
     }
@@ -168,6 +179,7 @@ struct MeterkastApp: App {
         precondition(LinkRate.signalText(-52, 36) == "Excellent · −52 dBm · ch 36" && LinkRate.signalText(-70, 0) == "Fair · −70 dBm", "wifi-signaal")
         precondition(NSNumber(value: UInt64(18446744073709551122)).int64Value == -494, "accustroom met teken")
         Ports.selfTest()
+        PortTree.describeSelfTest()
         SelfLog.selfTest()
         Spark.selfTest()
         Peaks.selfTest()

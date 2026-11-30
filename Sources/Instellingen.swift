@@ -665,7 +665,7 @@ struct AboutSettings: View {
             Text("A lightweight activity monitor for your Mac: live measurements, apps and advice.").foregroundStyle(.secondary)
             LabeledContent("Made by") { Text("ClaudIA Software & Development") }
             LabeledContent("Lead Developer") { Text("Joël Nieuwkoop") }
-            LabeledContent("Chief Testing Officer") { Text("Stijn Mutsaers") }
+            LabeledContent("Chief Testing Officers") { Text(verbatim: "Stijn Mutsaers\nJacob Lieven").multilineTextAlignment(.trailing) }
         }
         UpdateSection()
         Section {
@@ -921,6 +921,8 @@ struct BrightnessSettings: View {
         Section("Look") {
             Picker("Style", selection: $style) { Text("Fusebox style").tag("fusebox"); Text("System style").tag("system") }
                 .pickerStyle(.segmented)
+            Text(style == "fusebox" ? L("The sliders take the colour and font of your Fusebox theme.") : L("Looks like a standard macOS menu, like Control Centre."))
+                .font(.caption).foregroundStyle(.secondary)
             Picker("Lowest level", selection: $lowest) { ForEach([1, 5, 10, 20], id: \.self) { Text("\($0)%").tag($0) } }
         }
         .disabled(!on)
