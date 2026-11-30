@@ -488,22 +488,27 @@ import CryptoKit
 final class WhatsNew: ObservableObject {
     static let shared = WhatsNew()
     struct Item: Identifiable { let id = UUID(); let version: String; let points: [Point] }
-    struct Point: Equatable { let title: String; let text: String }
+    struct Point: Equatable { let title: String; var texts: [String] }
     @Published var item: Item?
 
     /// Release-notes → punten: "- Titel: uitleg" wordt titel + uitleg; zonder ":" alleen een titel. Losse regels tellen ook.
+    /// Zelfde titel vaker (twee keer "Network: …"): één kopje met de uitleg eronder, op volgorde van eerste keer.
     nonisolated static func points(_ notes: String) -> [Point] {
-        notes.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }.map { line in
+        var out: [Point] = []
+        for line in notes.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.isEmpty && !line.hasPrefix("#") {
             let b = line.hasPrefix("- ") || line.hasPrefix("* ") ? String(line.dropFirst(2)) : line
-            guard let r = b.firstRange(of: ": ") ?? b.firstRange(of: " — ") else { return Point(title: b, text: "") }
-            return Point(title: String(b[..<r.lowerBound]), text: String(b[r.upperBound...]))
+            let r = b.firstRange(of: ": ") ?? b.firstRange(of: " — ")
+            let title = r.map { String(b[..<$0.lowerBound]) } ?? b, text = r.map { String(b[$0.upperBound...]) }
+            if let i = out.firstIndex(where: { $0.title == title }) { if let text { out[i].texts.append(text) } }
+            else { out.append(Point(title: title, texts: text.map { [$0] } ?? [])) }
         }
+        return out
     }
 
     static func selfTest() {
-        let p = points("- Network: old scans turn grey\n- Faster tab switch\n\n## Fixes\nAverage never wraps — on all tiles")
-        precondition(p == [Point(title: "Network", text: "old scans turn grey"), Point(title: "Faster tab switch", text: ""),
-                           Point(title: "Average never wraps", text: "on all tiles")], "wat is er nieuw \(p)")
+        let p = points("- Network: old scans turn grey\n- Faster tab switch\n- Network: speed per network\n\n## Fixes\nAverage never wraps — on all tiles")
+        precondition(p == [Point(title: "Network", texts: ["old scans turn grey", "speed per network"]), Point(title: "Faster tab switch", texts: []),
+                           Point(title: "Average never wraps", texts: ["on all tiles"])], "wat is er nieuw \(p)")
     }
 }
 
@@ -528,7 +533,9 @@ struct WhatsNewView: View {
                             Circle().fill(theme.accent).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.title).font(.system(size: 13, weight: .medium))
-                                if !p.text.isEmpty { Text(p.text).font(.system(size: 12)).foregroundStyle(.secondary) }
+                                ForEach(Array(p.texts.enumerated()), id: \.offset) { _, t in
+                                    Text(t).font(.system(size: 12)).foregroundStyle(.secondary)
+                                }
                             }
                             .fixedSize(horizontal: false, vertical: true)
                         }
