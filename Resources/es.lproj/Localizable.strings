@@ -1795,3 +1795,9 @@
 "System style" = "Estilo del sistema";
 "backlight" = "retroiluminación";
 "dimming" = "atenuación";
+"Always dim" = "Atenuar siempre";
+"Backlight: the MacBook's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some USB-C hubs). It doesn't show in screenshots or when you share your screen." = "Retroiluminación: la luz propia del MacBook. DDC: el monitor cambia su brillo real. Atenuación: una capa oscura sobre la pantalla, para monitores sin DDC (DisplayLink, algunos hubs USB-C). No aparece en capturas ni al compartir la pantalla.";
+"Looking for screens…" = "Buscando pantallas…";
+"More settings…" = "Más ajustes…";
+"Screens" = "Pantallas";
+"Turn brightness on to see your screens." = "Activa el brillo para ver tus pantallas.";

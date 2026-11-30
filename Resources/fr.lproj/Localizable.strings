@@ -1795,3 +1795,9 @@
 "System style" = "Style système";
 "backlight" = "rétroéclairage";
 "dimming" = "assombri";
+"Always dim" = "Toujours assombrir";
+"Backlight: the MacBook's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some USB-C hubs). It doesn't show in screenshots or when you share your screen." = "Rétroéclairage : la lumière propre du MacBook. DDC : le moniteur change sa vraie luminosité. Assombri : un calque sombre sur l’écran, pour les moniteurs sans DDC (DisplayLink, certains hubs USB-C). Il n’apparaît pas dans les captures ni lors du partage d’écran.";
+"Looking for screens…" = "Recherche des écrans…";
+"More settings…" = "Plus de réglages…";
+"Screens" = "Écrans";
+"Turn brightness on to see your screens." = "Activez la luminosité pour voir vos écrans.";

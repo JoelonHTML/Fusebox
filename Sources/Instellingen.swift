@@ -6,7 +6,7 @@ import ServiceManagement
 // De tab-views zijn niet privé: het stappenplan (Stappenplan.swift) gebruikt ze ook.
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case profile, look, live, processes, checkup, network, docked, menubar, alerts, fans, battery, data, about
+    case profile, look, live, processes, checkup, network, docked, menubar, brightness, alerts, fans, battery, data, about
     /// "Fans" alleen op Macs met ventilatoren, "Battery" alleen met accu.
     static var shown: [SettingsTab] { allCases.filter { ($0 != .fans || Fans.count > 0) && ($0 != .battery || Power.hasBattery) } }
     var id: String { rawValue }
@@ -20,6 +20,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .network: Page.network.title
         case .docked: Page.ports.title
         case .menubar: L("Menu bar")
+        case .brightness: L("Brightness")
         case .alerts: L("Notifications")
         case .fans: L("Fans")
         case .battery: L("Battery")
@@ -37,6 +38,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .network: Page.network.icon
         case .docked: Page.ports.icon
         case .menubar: "menubar.rectangle"
+        case .brightness: "sun.max"
         case .alerts: "bell"
         case .fans: "fan"
         case .battery: "battery.75percent"
@@ -78,6 +80,7 @@ struct SettingsView: View {
         case .network: NetworkSettings()
         case .docked: DockedSettings()
         case .menubar: MenubarSettings()
+        case .brightness: BrightnessSettings()
         case .alerts: AlertSettings()
         case .fans: FanSettings()
         case .battery: ChargeSettings()
@@ -475,8 +478,6 @@ struct LivePreview: View {
 }
 
 struct MenubarSettings: View {
-    @AppStorage("brightnessMenu") private var brightness = true
-    @AppStorage("brightStyle") private var brightStyle = "fusebox"
     @AppStorage("menubarSplit") private var split = false
     @AppStorage("menuStyle") private var menuStyle: MenuStyle = .panel
     @AppStorage("menuParts") private var parts = "status,values,top,links"
@@ -488,14 +489,6 @@ struct MenubarSettings: View {
             Toggle("Each measurement in its own spot (max. 3)", isOn: $split)
         }
         Section("Measurements in the menu bar (max. 4)") { MetricList("menubarMetrics", limit: 4) }
-        Section {
-            Toggle(isOn: $brightness) {
-                Text("Brightness in the menu bar")
-                Text("A sun with a slider per screen and one for all screens. MacBook and monitors that allow it (DDC) change their real brightness; other screens are dimmed with an overlay.")
-            }
-            Picker("Style", selection: $brightStyle) { Text("Fusebox style").tag("fusebox"); Text("System style").tag("system") }
-                .pickerStyle(.segmented).disabled(!brightness)
-        }
         Section("When you click it") {
             Picker("Type", selection: $menuStyle) { ForEach(MenuStyle.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
             if menuStyle == .panel {
@@ -909,4 +902,54 @@ extension OptionPreview where Extra == EmptyView {
     init(label: String, icon: String? = nil, side: String = "", value: String, unit: String = "") {
         self.init(label: label, icon: icon, side: side, value: value, unit: unit) { EmptyView() }
     }
+}
+
+/// Instellingen › Helderheid: het zonnetje in de menubalk (zelfde instellingen als het ⚙︎-submenu daar).
+struct BrightnessSettings: View {
+    @AppStorage("brightnessMenu") private var on = true
+    @AppStorage("brightStyle") private var style = "fusebox"
+    @AppStorage("brightMin") private var lowest = 5
+    @State private var screens = BrightnessMenu.shared.info
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $on) {
+                Text("Brightness in the menu bar")
+                Text("A sun with a slider per screen and one for all screens. MacBook and monitors that allow it (DDC) change their real brightness; other screens are dimmed with an overlay.")
+            }
+        }
+        Section("Look") {
+            Picker("Style", selection: $style) { Text("Fusebox style").tag("fusebox"); Text("System style").tag("system") }
+                .pickerStyle(.segmented)
+            Picker("Lowest level", selection: $lowest) { ForEach([1, 5, 10, 20], id: \.self) { Text("\($0)%").tag($0) } }
+        }
+        .disabled(!on)
+        Section {
+            if screens.isEmpty {
+                Text(on ? "Looking for screens…" : "Turn brightness on to see your screens.").foregroundStyle(.secondary)
+            }
+            ForEach(screens) { s in
+                if s.external {
+                    Picker(selection: Binding(get: { s.forced }, set: { BrightnessMenu.shared.force(s.id, overlay: $0); refresh() })) {
+                        Text("Automatic").tag(false); Text("Always dim").tag(true)
+                    } label: {
+                        Text(s.name)
+                        Text(s.method)
+                    }
+                } else {
+                    LabeledContent { Text(s.method).foregroundStyle(.secondary) } label: { Text(s.name) }
+                }
+            }
+            Button("Find screens again") { BrightnessMenu.shared.rebuild(); DispatchQueue.main.asyncAfter(deadline: .now() + 2) { refresh() } }
+        } header: {
+            Text("Screens")
+        } footer: {
+            Text("Backlight: the MacBook's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some USB-C hubs). It doesn't show in screenshots or when you share your screen.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .disabled(!on)
+        .onAppear { refresh() }
+    }
+
+    private func refresh() { screens = BrightnessMenu.shared.info }
 }

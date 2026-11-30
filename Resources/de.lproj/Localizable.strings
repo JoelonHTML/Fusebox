@@ -1795,3 +1795,9 @@
 "System style" = "Systemstil";
 "backlight" = "Hintergrundbeleuchtung";
 "dimming" = "abdunkeln";
+"Always dim" = "Immer abdunkeln";
+"Backlight: the MacBook's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some USB-C hubs). It doesn't show in screenshots or when you share your screen." = "Hintergrundbeleuchtung: das eigene Licht des MacBook. DDC: Der Monitor ändert seine echte Helligkeit. Abdunkeln: eine dunkle Ebene über dem Bildschirm, für Monitore ohne DDC (DisplayLink, manche USB-C-Hubs). Sie erscheint nicht in Bildschirmfotos oder beim Teilen des Bildschirms.";
+"Looking for screens…" = "Suche Bildschirme…";
+"More settings…" = "Weitere Einstellungen…";
+"Screens" = "Bildschirme";
+"Turn brightness on to see your screens." = "Schalte die Helligkeit ein, um deine Bildschirme zu sehen.";

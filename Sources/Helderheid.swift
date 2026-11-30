@@ -173,11 +173,7 @@ final class BrightnessMenu: NSObject {
         m.addItem(top)
         m.addItem(.separator())
         for (i, s) in screens.enumerated() {
-            let method: String = switch s.kind {
-            case .builtin: L("backlight")
-            case .ddc: "DDC"
-            case .overlay: L("dimming")
-            }
+            let method = Self.method(s.kind)
             let (mi, slider, label) = row(s.kind == .builtin ? "MacBook" : s.name, value: s.own, tag: i, bold: false, method: method)
             s.slider = slider; s.valueLabel = label
             label.stringValue = "\(actual(s))%"
@@ -232,6 +228,11 @@ final class BrightnessMenu: NSObject {
         m.addItem(.separator())
         m.addItem(action(L("Find screens again")) { BrightnessMenu.shared.rebuild() })
         m.addItem(action(L("Hide from menu bar")) { UserDefaults.standard.set(false, forKey: "brightnessMenu") })
+        m.addItem(action(L("More settings…")) {
+            UserDefaults.standard.set("brightness", forKey: "settingsTab")
+            NSApp.activate()
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        })
         return m
     }
 
@@ -295,6 +296,28 @@ final class BrightnessMenu: NSObject {
         let mi = NSMenuItem()
         mi.view = view
         return (mi, slider, pct)
+    }
+
+    // MARK: Voor Instellingen › Helderheid
+
+    struct Info: Identifiable { let id: String; let name: String; let method: String; let external: Bool; let forced: Bool }
+
+    var info: [Info] {
+        let forced = d.dictionary(forKey: "brightMethod") as? [String: String] ?? [:]
+        return screens.map { s in
+            Info(id: s.key, name: s.kind == .builtin ? "MacBook" : s.name, method: Self.method(s.kind), external: s.kind != .builtin, forced: forced[s.key] == "overlay")
+        }
+    }
+
+    func force(_ key: String, overlay: Bool) {
+        var all = d.dictionary(forKey: "brightMethod") as? [String: String] ?? [:]
+        all[key] = overlay ? "overlay" : nil
+        d.set(all, forKey: "brightMethod")
+        rebuild()
+    }
+
+    static func method(_ k: Kind) -> String {
+        switch k { case .builtin: L("backlight"); case .ddc: "DDC"; case .overlay: L("dimming") }
     }
 
     // MARK: Hulpjes
