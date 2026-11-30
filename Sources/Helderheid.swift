@@ -101,7 +101,8 @@ final class BrightnessMenu: NSObject {
         guard item != nil else { return }
         let saved = d.dictionary(forKey: "brightOwn") as? [String: Int] ?? [:]
         let previous = Dictionary(screens.map { ($0.key, $0.own) }, uniquingKeysWith: { a, _ in a })
-        screens.forEach { $0.overlay?.orderOut(nil) }
+        // Bestaande dimlagen hergebruiken: weghalen en opnieuw maken laat het scherm even fel oplichten (knipperen)
+        var spare = Dictionary(screens.compactMap { s in s.overlay.map { (s.key, $0) } }, uniquingKeysWith: { a, _ in a })
         let m = max(master, 1)
         // Echte helderheid (MacBook, DDC) lezen we van het scherm zelf; de eigen stand is dat gedeeld door "alle schermen"
         func own(fromActual a: Int) -> Int { min(100, a * 100 / m) }
@@ -112,10 +113,15 @@ final class BrightnessMenu: NSObject {
             }
             if let x = ddc[id] { return Screen(id: id, kind: .ddc, key: key, name: name, own: previous[key] ?? own(fromActual: x.pct), port: x.port) }
             let s = Screen(id: id, kind: .overlay, key: key, name: name, own: previous[key] ?? saved[key] ?? 100, port: nil)
-            s.overlay = Self.overlayWindow(id)
+            let dark = Self.darkness(s.own * m / 100)
+            if let w = spare.removeValue(forKey: key), let frame = Self.screen(id)?.frame {
+                w.setFrame(frame, display: false); w.alphaValue = dark; s.overlay = w
+            } else {
+                s.overlay = Self.overlayWindow(id, alpha: dark)   // meteen op de juiste donkerte, niet eerst doorzichtig
+            }
             return s
         }
-        screens.filter { $0.kind == .overlay }.forEach { set($0, final: true) }   // dimmen herstellen (de rest staat al goed)
+        spare.values.forEach { $0.orderOut(nil) }   // scherm weg (of nu DDC): die laag mag weg
         menu()
     }
 
@@ -128,7 +134,7 @@ final class BrightnessMenu: NSObject {
         let v = actual(s)
         switch s.kind {
         case .builtin: Self.setBuiltin(s.id, max(v, minLevel))
-        case .overlay: s.overlay?.alphaValue = 0.8 * (1 - CGFloat(min(max(v, 0), 100)) / 100)   // hooguit 80% donker
+        case .overlay: s.overlay?.alphaValue = Self.darkness(v)
         case .ddc:
             guard final, let port = s.port else { return }
             let key = s.key, target = max(v, minLevel)
@@ -354,7 +360,10 @@ final class BrightnessMenu: NSObject {
     static func setBuiltin(_ id: CGDirectDisplayID, _ v: Int) { _ = setFn?(id, Float(min(max(v, 1), 100)) / 100) }
 
     /// Zwart, half-doorzichtig venster over het hele scherm: klikken gaan erdoorheen, boven menubalk en Dock, onder menu's.
-    static func overlayWindow(_ id: CGDirectDisplayID) -> NSWindow? {
+    /// Helderheid 0–100 → donkerte van de laag: hooguit 80% donker.
+    static func darkness(_ v: Int) -> CGFloat { 0.8 * (1 - CGFloat(min(max(v, 0), 100)) / 100) }
+
+    static func overlayWindow(_ id: CGDirectDisplayID, alpha: CGFloat) -> NSWindow? {
         guard let screen = screen(id) else { return nil }
         let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         w.setFrame(screen.frame, display: false)
@@ -366,7 +375,7 @@ final class BrightnessMenu: NSObject {
         w.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         w.sharingType = .none   // niet in schermopnames van Fusebox zelf
-        w.alphaValue = 0
+        w.alphaValue = alpha
         w.orderFrontRegardless()
         return w
     }
