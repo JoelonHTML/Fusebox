@@ -4,7 +4,8 @@ import SwiftUI
 // MARK: - Helderheid: eigen menubalk-item (zonnetje) met een regelaar per scherm en één voor alle schermen.
 // Per scherm de beste methode: MacBook = echte achtergrondverlichting (DisplayServices), externe monitor met DDC = echte
 // helderheid (DDC.swift), anders (DisplayLink, hubs zonder DDC) een zwart, klik-doorlatend venster erover ("dimmen").
-// "Alle schermen" is relatief: werkelijk = eigen stand × alle / 100. Instellingen staan in het eigen ⚙︎-submenu.
+// "Alle schermen" is relatief: werkelijk = eigen stand × alle / 100. De schermregelaars tonen de werkelijke stand en
+// bewegen dus mee; een scherm hoger zetten dan "Alle schermen" trekt die mee omhoog. Instellingen staan in het eigen ⚙︎-submenu.
 // Prefs: brightnessMenu (aan/uit), brightStyle ("fusebox"/"system"), brightMin (%), brightMaster, brightOwn
 // (eigen stand per scherm), brightMethod (per scherm "overlay" = altijd dimmen).
 
@@ -149,10 +150,17 @@ final class BrightnessMenu: NSObject {
         let v = slider.integerValue, final = NSApp.currentEvent?.type != .leftMouseDragged
         if slider.tag == -1 {
             master = v
-            screens.forEach { set($0, final: final) }
+            screens.forEach { set($0, final: final); $0.slider?.integerValue = actual($0) }   // schermregelaars bewegen mee
         } else if screens.indices.contains(slider.tag) {
             let s = screens[slider.tag]
-            s.own = v
+            if v <= master, master > 0 {
+                s.own = v * 100 / master
+            } else {
+                // Hoger dan "Alle schermen": die gaat mee omhoog, de andere schermen houden hun echte helderheid
+                for o in screens where o !== s { o.own = min(100, actual(o) * 100 / max(v, 1)) }
+                master = v; s.own = 100
+                masterSlider?.integerValue = v
+            }
             set(s, final: final)
         }
         masterLabel?.stringValue = "\(master)%"
@@ -162,19 +170,20 @@ final class BrightnessMenu: NSObject {
     // MARK: Menu
 
     private weak var masterLabel: NSTextField?
+    private weak var masterSlider: NSSlider?
 
     private func menu() {
         guard let item else { return }
         lastStyle = style; lastMin = minLevel
         actions = [:]
         let m = NSMenu()
-        let (top, _, label) = row(L("All screens"), value: master, tag: -1, bold: true, method: nil)
-        masterLabel = label
+        let (top, ms, label) = row(L("All screens"), value: master, tag: -1, bold: true, method: nil)
+        masterLabel = label; masterSlider = ms
         m.addItem(top)
         m.addItem(.separator())
         for (i, s) in screens.enumerated() {
             let method = Self.method(s.kind)
-            let (mi, slider, label) = row(s.kind == .builtin ? "MacBook" : s.name, value: s.own, tag: i, bold: false, method: method)
+            let (mi, slider, label) = row(s.kind == .builtin ? "MacBook" : s.name, value: actual(s), tag: i, bold: false, method: method)   // regelaar = echte helderheid
             s.slider = slider; s.valueLabel = label
             label.stringValue = "\(actual(s))%"
             m.addItem(mi)
