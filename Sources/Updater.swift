@@ -88,12 +88,14 @@ import CryptoKit
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Self.confirm() }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in Self.confirm() }
         announceIfUpdated()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.announceIfUpdated(retry: true) }   // release komt vaak net na de build
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.check(userInitiated: false) }
         let t = Timer(timeInterval: 15 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 // Low impact: één keer per uur is genoeg
                 if LowImpact.on, let last = self?.lastCheck, Date().timeIntervalSince(last) < 55 * 60 { return }
                 self?.check(userInitiated: false)
+                self?.announceIfUpdated(retry: true)   // release van deze build nog niet gezien? nu misschien wel
             }
         }
         t.tolerance = 60   // 4 vragen per uur; GitHub staat er 60 per uur toe zonder inloggen
@@ -138,11 +140,19 @@ import CryptoKit
     }
 
     /// Eerste start na een update: een venster in Fusebox met wat er nieuw is (WhatsNew), uit de release-notes op GitHub.
-    private func announceIfUpdated() {
-        let d = UserDefaults.standard, seen = d.integer(forKey: "lastSeenBuild"), now = Self.currentBuild
-        d.set(now, forKey: "lastSeenBuild")
-        // Verse installatie (setup nog niet gedaan): niets melden. Oudere versies onthielden de build nog niet (seen = 0).
-        guard now > seen, seen > 0 || d.bool(forKey: "setupDone"), let repo = Self.repo else { return }
+    /// Staat de release nog niet op GitHub (eigen build gestart vóór het publiceren)? Dan blijft hij "te melden" en kijkt
+    /// elke updatecheck opnieuw, hooguit een dag lang (een testbuild zonder release meldt dus nooit iets).
+    private func announceIfUpdated(retry: Bool = false) {
+        let d = UserDefaults.standard, now = Self.currentBuild
+        if !retry {
+            let seen = d.integer(forKey: "lastSeenBuild")
+            d.set(now, forKey: "lastSeenBuild")
+            // Verse installatie (setup nog niet gedaan): niets melden. Oudere versies onthielden de build nog niet (seen = 0).
+            guard now > seen, seen > 0 || d.bool(forKey: "setupDone") else { return }
+            d.set(now, forKey: "whatsNewPending"); d.set(Date(), forKey: "whatsNewSince")
+        }
+        guard d.integer(forKey: "whatsNewPending") == now, let repo = Self.repo else { return }
+        if let since = d.object(forKey: "whatsNewSince") as? Date, Date().timeIntervalSince(since) > 86400 { d.removeObject(forKey: "whatsNewPending"); return }
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=10")!, timeoutInterval: 20)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Fusebox-Updater", forHTTPHeaderField: "User-Agent")
@@ -150,6 +160,7 @@ import CryptoKit
             let list = Self.parseReleases(data)
             let mine = list.first { Self.buildNumber(in: $0.id) == now }   // eigen (test)build zonder release: geen venster
             guard let mine else { return }
+            UserDefaults.standard.removeObject(forKey: "whatsNewPending")
             let item = WhatsNew.Item(version: Self.pretty(mine.id), points: WhatsNew.points(mine.notes))
             Task { @MainActor in WhatsNew.shared.item = item }
         }.resume()
