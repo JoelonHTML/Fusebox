@@ -1,0 +1,8 @@
+/* Wording the Mac no longer uses but Windows still shows */
+"%lld mA power budget" = "%lld mA stroombudget";
+"Asks speed.cloudflare.com which address and provider you appear as" = "Vraagt speed.cloudflare.com met welk adres en welke provider je zichtbaar bent";
+"Fusebox updated" = "Fusebox bijgewerkt";
+"Fusebox updated to %@" = "Fusebox bijgewerkt naar %@";
+"The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare when you click." = "Het adres dat het internet ziet voor je hele huis of kantoor, gegeven door je provider. Fusebox vraagt het pas aan Cloudflare als je klikt.";
+"Hides items under 1% CPU and under 200 MB memory. \"Show all\" brings them back." = "Verbergt onderdelen onder 1% CPU en onder 200 MB geheugen. \"Toon alle\" haalt ze terug.";
+"Under 1% CPU" = "Onder 1% CPU";

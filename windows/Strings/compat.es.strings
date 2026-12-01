@@ -1,0 +1,6 @@
+/* Wording the Mac no longer uses but Windows still shows */
+"%lld mA power budget" = "%lld mA disponibles";
+"Asks speed.cloudflare.com which address and provider you appear as" = "Pregunta a speed.cloudflare.com con qué dirección y proveedor apareces";
+"Fusebox updated" = "Fusebox actualizado";
+"Fusebox updated to %@" = "Fusebox actualizado a %@";
+"The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare when you click." = "La dirección que internet ve para toda tu casa u oficina, asignada por tu proveedor. Fusebox solo la pide a Cloudflare cuando haces clic.";
