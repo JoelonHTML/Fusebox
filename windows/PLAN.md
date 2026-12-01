@@ -314,16 +314,15 @@ Vrijwel alle schermen worden opnieuw opgezet volgens de spec. Concreet de groots
 - Mac-main t/m **0.16.5 beta** is in de `windows`-branch gemerged (alleen die richting). Windows-release 0.2.7 is nog niet gemaakt: de Windows-code is hierbij niet aangepast en hier is geen .NET om te bouwen of te testen.
 - **Mac heeft de Windows-functies overgenomen** (gebouwd op main): opstart-items aan/uit, updates + herstart nodig, panics (kernel panics en 30-dagenstrook), SSD-details, update terugdraaien, sneltoets-recorder met conflictcontrole. Alleen **versleutelde DNS** ontbreekt nog op de Mac. Zie `docs/WINDOWS-TO-MAC.md`.
 - **Nieuw op de Mac sinds 0.13.2, kan ook op Windows (te doen voor 0.2.7):**
-  - Wifi en Bluetooth in de buurt (lijst met signaalsterkte; geen netwerknamen/BSSID in rapporten)
-  - Waar je verbinding vandaan komt (provider/land via de eigen publieke verbinding, alleen op aanvraag)
+  - Wifi en Bluetooth in de buurt (op Windows geen netwerknamen/BSSID tonen, zie 7.10)
+  - Waar je verbinding vandaan komt (details nog uit de Mac-code `Sources/` halen)
   - Batterijtijd die rekening houdt met schermhelderheid
   - Venster "Wat is er nieuw" na een update (de notities van de GitHub-release)
   - Gecomprimeerde logs
   - "Meer details" in Live (geheugen, schermen, chip, SSD, batterij en lader)
   - Wifi-beveiligingstype op de wifi-kaart; waarschuwing als de netwerkkabel onder de snelheid van de adapter draait
-  - Waarschuwing "Uit de beheerdersmap": n.v.t. (zie hieronder)
 - **PDF-rapporten:** de Mac heeft de rapporten opnieuw opgezet naar het voorbeeld van Windows (A4, At a glance, Stands out, tabellen, grafieken, tijdlijn). Verschillen die Windows kan overnemen:
-  - De uitleg ("What the numbers mean") komt op de Mac uit één bron; Windows heeft die tekst nog op meer plekken.
+  - De uitleg ("What the numbers mean") komt op de Mac uit één bron; Windows kan dat overnemen (nog uit te zoeken hoe Windows het nu doet).
   - De tabel met eerdere snelheidstests (datum, type, download, upload, vertraging) staat in het Mac-netwerkrapport.
-  - Y-as van de grafieken volgt de getekende (gemiddelde) lijn, niet één uitschieter in de ruwe data; controleer dat Windows dat ook zo doet.
+  - Y-as van de grafieken volgt de getekende (gemiddelde) lijn, niet één uitschieter in de ruwe data. Controleer of Windows dat al zo doet (niet nagekeken).
 - **Niet naar Windows (zinvol of mogelijk):** helderheid in de menubalk/dimlagen (Mac-eigen), Dock-icoon opent het venster (op Windows: taakbalkknop), "Docked" in gewone woorden met USB-vermogen per apparaat/hub/poort (Windows geeft dit niet), iPhone-app (`ios/`).
