@@ -8,7 +8,7 @@ public enum NetTerm
 {
     Router, Internet, Live, Jitter, Lost, P95, DnsLookup,
     Type, Vpn, Metered, Ipv4, Ipv6, Gateway, DnsServers, Ipv6Internet, PublicIp, Profile, EncryptedDns,
-    Signal, LinkSpeed, Channel, Standard, Cable,
+    Signal, LinkSpeed, Channel, Standard, Security, Cable,
     Download, Upload, Delay, BusyDelay, Stability, Kinds,
 }
 
@@ -20,7 +20,7 @@ public static class NetTerms
         NetTerm.Lost => L("Lost"), NetTerm.P95 => "95%", NetTerm.DnsLookup => L("DNS lookup"), NetTerm.Type => L("Type"), NetTerm.Vpn => "VPN",
         NetTerm.Metered => L("Metered"), NetTerm.Ipv4 => "IPv4", NetTerm.Ipv6 => "IPv6", NetTerm.Gateway => L("Router address"), NetTerm.DnsServers => "DNS",
         NetTerm.Ipv6Internet => L("IPv6 internet"), NetTerm.PublicIp => L("Public IP"), NetTerm.Profile => L("Network"), NetTerm.EncryptedDns => L("Encrypted DNS"),
-        NetTerm.Signal => L("Signal"), NetTerm.LinkSpeed => L("Link speed"), NetTerm.Channel => L("Channel"), NetTerm.Standard => L("Standard"), NetTerm.Cable => L("Cable"),
+        NetTerm.Signal => L("Signal"), NetTerm.LinkSpeed => L("Link speed"), NetTerm.Channel => L("Channel"), NetTerm.Standard => L("Standard"), NetTerm.Security => L("Security"), NetTerm.Cable => L("Cable"),
         NetTerm.Download => L("Download"), NetTerm.Upload => L("Upload"), NetTerm.Delay => L("Delay"), NetTerm.BusyDelay => L("Busy delay"),
         NetTerm.Stability => L("Stability"), NetTerm.Kinds => L("Quick and Full"),
         _ => "",
@@ -50,6 +50,7 @@ public static class NetTerms
         NetTerm.LinkSpeed => L("The speed between this PC and the router (or switch), not your internet speed. It's usually higher than a speed test shows; on Wi-Fi it drops when the signal is weak."),
         NetTerm.Channel => L("The radio channel, band and width. 5 and 6 GHz are faster and less crowded; 2.4 GHz reaches further but is often busy. Wider channels are faster."),
         NetTerm.Standard => L("The Wi-Fi generation in use. Wi-Fi 6 and 7 are faster and cope better with many devices than Wi-Fi 4 or 5."),
+        NetTerm.Security => L("How this Wi-Fi network is protected. WPA3 is the strongest and WPA2 is fine. With WEP, the first WPA or no security at all, others can listen in: change it in the router's settings."),
         NetTerm.Cable => L("A cable has no signal or interference to worry about, so it's usually faster and steadier than Wi-Fi. The link speed shows what the cable and port can do."),
         NetTerm.Download => L("How much data per second comes in: streaming, websites, downloads. Compare it with your subscription; over Wi-Fi you often get less than over a cable."),
         NetTerm.Upload => L("How much data per second goes out: video calls, sending files, backups. Usually lower than download."),
@@ -63,7 +64,7 @@ public static class NetTerms
     // The ⓘ of each card lists these (Mac NetTerm.connection / wifi / wired / speed, plus the Windows extras)
     public static readonly NetTerm[] Connection = [NetTerm.Router, NetTerm.Internet, NetTerm.Live, NetTerm.Jitter, NetTerm.Lost, NetTerm.DnsLookup, NetTerm.Type, NetTerm.Vpn, NetTerm.Metered,
         NetTerm.Ipv4, NetTerm.Ipv6, NetTerm.Gateway, NetTerm.DnsServers, NetTerm.Ipv6Internet, NetTerm.Profile, NetTerm.EncryptedDns, NetTerm.PublicIp];
-    public static readonly NetTerm[] Wifi = [NetTerm.Signal, NetTerm.LinkSpeed, NetTerm.Channel, NetTerm.Standard];
+    public static readonly NetTerm[] Wifi = [NetTerm.Signal, NetTerm.LinkSpeed, NetTerm.Channel, NetTerm.Standard, NetTerm.Security];
     public static readonly NetTerm[] Wired = [NetTerm.Cable, NetTerm.LinkSpeed];
     public static readonly NetTerm[] Speed = [NetTerm.Download, NetTerm.Upload, NetTerm.Delay, NetTerm.BusyDelay, NetTerm.Stability, NetTerm.Kinds];
 }

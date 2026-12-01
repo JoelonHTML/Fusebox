@@ -207,7 +207,7 @@ public class PdfTests
         var s = Encoding.Latin1.GetString(NetPdf.Build(NetSample(), Id, compress: false));
         foreach (var t in new[] { "Network report", "Router ping", "Internet ping", "Slow DNS lookups \\(140 ms\\)", "Weak Wi-Fi signal \\(-72 dBm\\)",
                      "bufferbloat", "Reply times, last 60 seconds", "Last 8 speed tests", "Find the problem", "Devices found",
-                     "Latest measurement, with the fastest and the average", "What the numbers mean", "Jitter" })
+                     "Latest measurement, with the fastest and the average", "What the numbers mean", "Jitter", "Tested" })
             Assert.Contains(t, s);
         Assert.DoesNotContain("Median", s);   // latest, fastest and average only
         Assert.DoesNotContain("middle of", s);

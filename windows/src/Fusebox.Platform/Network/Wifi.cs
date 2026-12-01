@@ -5,7 +5,7 @@ using Fusebox.Core.Network;
 namespace Fusebox.Platform.Network;
 
 /// <summary>Current Wi-Fi link. Ssid/Bssid are null when Windows withholds them (24H2+ needs location permission): then NameHidden is true.</summary>
-public sealed record WifiInfo(bool Connected, string? Ssid, string? Bssid, int? SignalPercent, int? Rssi, int? Channel, string? Band, string? Phy, int? RxMbps, int? TxMbps, bool NameHidden, int? WidthMhz = null);
+public sealed record WifiInfo(bool Connected, string? Ssid, string? Bssid, int? SignalPercent, int? Rssi, int? Channel, string? Band, string? Phy, int? RxMbps, int? TxMbps, bool NameHidden, int? WidthMhz = null, string? Security = null);
 
 /// <summary>wlanapi.dll: WlanQueryInterface(current_connection) + WlanGetNetworkBssList. Offsets follow wlanapi.h (x64/arm64 layout).</summary>
 public static unsafe partial class Wifi
@@ -45,7 +45,7 @@ public static unsafe partial class Wifi
 
             string? ssid = null, bssid = null, phy = null;
             int? quality = null, rx = null, tx = null, rssi = null, channel = null;
-            string? band = null;
+            string? band = null, security = null;
             int? width = null;
             byte[]? bssidBytes = null;
             if (WlanQueryInterface(h, &guid, OpCurrentConnection, 0, out _, out var data, 0) == 0 && data != 0)
@@ -62,6 +62,8 @@ public static unsafe partial class Wifi
                     quality = (int)*(uint*)(a + 56);
                     rx = (int)(*(uint*)(a + 60) / 1000);
                     tx = (int)(*(uint*)(a + 64) / 1000);
+                    // WLAN_SECURITY_ATTRIBUTES follows the 68-byte association attributes: enabled(4) oneX(4) auth algorithm(4) cipher(4)
+                    security = WifiMath.Security(*(uint*)(a + 68 + 8));
                 }
                 finally { WlanFreeMemory(data); }
             }
@@ -95,7 +97,7 @@ public static unsafe partial class Wifi
             if (rssi == null && quality != null) rssi = WifiMath.QualityToRssi(quality.Value);
             if (quality == null && rssi != null) quality = Math.Clamp((rssi.Value + 100) * 2, 0, 100);
 
-            return new WifiInfo(true, ssid, bssid, quality, rssi, channel, band, phy, rx, tx, string.IsNullOrEmpty(ssid), width);
+            return new WifiInfo(true, ssid, bssid, quality, rssi, channel, band, phy, rx, tx, string.IsNullOrEmpty(ssid), width, security);
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return null; }
         finally { if (h != 0) WlanCloseHandle(h, 0); }

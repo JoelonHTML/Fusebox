@@ -11,7 +11,7 @@ public sealed record NetReportInput(
     int? Rssi = null, int? LinkMbps = null, int? Channel = null, string? Band = null, int? WidthMhz = null, string? Standard = null,
     PingStats? Router = null, PingStats? Internet = null, double? DnsMs = null, bool? Ipv6Internet = null,
     Finding? Finding = null, SpeedEntry? Speed = null, int? Devices = null,
-    IReadOnlyList<SpeedEntry>? Speeds = null, IReadOnlyList<double>? LiveRouter = null, IReadOnlyList<double>? LiveInternet = null, string Pc = "");
+    IReadOnlyList<SpeedEntry>? Speeds = null, IReadOnlyList<double>? LiveRouter = null, IReadOnlyList<double>? LiveInternet = null, string Pc = "", string? Security = null);
 
 /// <summary>Plain-English network report for a helpdesk or provider (English on purpose, like the Checkup report). Sections without data are left out.</summary>
 public static class NetReport

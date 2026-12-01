@@ -193,6 +193,7 @@ public class QualityTests
         Assert.Equal((1, "6 GHz"), (WifiMath.Channel(5_955_000)!.Value, WifiMath.Band(5_955_000)));
         Assert.Null(WifiMath.Band(1_000_000));
         Assert.Equal("Wi-Fi 6 (802.11ax)", WifiMath.Phy(10));
+        Assert.Equal("WPA3 Personal", WifiMath.Security(9)); Assert.Equal("WPA2 Personal", WifiMath.Security(7)); Assert.Equal("WEP", WifiMath.Security(2)); Assert.Null(WifiMath.Security(5));
         Assert.Equal(-50, WifiMath.QualityToRssi(100)); Assert.Equal(-100, WifiMath.QualityToRssi(0)); Assert.Equal(-75, WifiMath.QualityToRssi(50));
     }
 

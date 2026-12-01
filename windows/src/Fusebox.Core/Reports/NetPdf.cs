@@ -84,7 +84,7 @@ public static class NetPdf
         if (i.Devices is { } dev) facts.Add((L("Devices found"), dev.ToString(C)));
         doc.Section(L("Connection"));
         doc.Facts(facts);
-        if (i.Rssi != null || i.LinkMbps != null || i.Channel != null || i.Standard != null)
+        if (i.Rssi != null || i.LinkMbps != null || i.Channel != null || i.Standard != null || i.Security != null)
         {
             var wf = new List<(string, string)>();
             if (i.Rssi is { } rs) wf.Add((L("Signal"), $"{rs} dBm ({WifiMath.Word(rs)})"));
@@ -93,6 +93,7 @@ public static class NetPdf
             if (i.Band != null) wf.Add((L("Band"), i.Band));
             if (i.WidthMhz is { } w) wf.Add((L("Channel width"), $"{w} MHz"));
             if (i.Standard != null) wf.Add((L("Standard"), i.Standard));
+            if (i.Security != null) wf.Add((L("Security"), i.Security));
             doc.Section("Wi-Fi");
             doc.Facts(wf);
             if (i.Rssi is { } sig) SignalBar(doc, sig);
@@ -158,25 +159,23 @@ public static class NetPdf
             }
             if (s.Variation is { } v) lf.Add((L("Stability"), v < 0.1 ? L("steady") : v < 0.25 ? L("varies a little") : L("unsteady")));
             doc.Facts(lf);
+            if (speeds.Count > 1)   // every saved test, newest first
+                doc.Table([L("Tested"), L("Type"), L("Download"), L("Upload"), L("Delay")],
+                    speeds.Select(t => new[] { t.Date.ToLocalTime().ToString("d MMM yyyy HH:mm", Culture), SpeedHistory.KindName(t.Kind), F(t.Down), F(t.Up), t.Ping is { } tp ? F(tp) + " ms" : "–" }).ToList(),
+                    [0.30, 0.22, 0.16, 0.16, 0.16], "LLRRR");
         }
 
         // ---- what the numbers mean ----
         doc.Section(L("What the numbers mean"));
-        void Term(string t, string d) => doc.Bullet(t, Rgb.Gray(0.6), d);
-        Term(L("Latest, fastest, average"), L("Latest is the most recent measurement. Fastest is the best one measured. Average is all measurements added up and divided by how many there are."));
-        Term(L("Ping (reply time)"), L("How long a small message takes to go there and back, in milliseconds (ms). Lower is better: under 20 ms is quick, above 100 ms you notice it in calls and games."));
-        Term(L("Router ping"), L("Reply time of your own router. A few ms is normal; much more points to your home network or Wi-Fi."));
-        Term(L("Internet ping"), L("Reply time of a server on the internet (Cloudflare). This includes your provider's line."));
-        Term(L("Download and upload"), L("How fast data comes in (websites, streaming) and goes out (video calls, sending files), in megabits per second. 8 Mbit/s is about 1 megabyte per second."));
-        Term(L("Jitter"), L("How much the reply times vary. Under 30 ms keeps calls and games smooth."));
-        Term(L("Lost"), L("Share of messages that got no answer. Anything above 0% can cause hiccups."));
-        Term("95%", L("95 of every 100 replies were this fast or faster: the slow moments, without the single worst one."));
-        Term(L("Bufferbloat"), L("Extra delay while the line is busy, for example during a download. Little extra delay means the router handles busy moments well."));
-        Term(L("DNS lookup"), L("Time to turn a website name into an address. Under 100 ms is quick."));
-        if (i.Rssi != null)
-            Term(L("Wi-Fi signal (dBm)"), L("Strength of the Wi-Fi signal. Closer to 0 is stronger: -50 is excellent, -70 is fair, below -75 is weak."));
-        if (i.LinkMbps != null)
-            Term(L("Link speed"), L("The speed the PC and the router agreed on over Wi-Fi or cable. The real internet speed is always lower."));
+        doc.Bullet(L("Latest, fastest, average"), Rgb.Gray(0.6), L("Latest is the most recent measurement. Fastest is the best one measured. Average is all measurements added up and divided by how many there are."));
+        // the same explanations as the (i) buttons on the Network page, from one source (NetTerms)
+        foreach (var t in new[] { NetTerm.Router, NetTerm.Internet, NetTerm.Jitter, NetTerm.Lost, NetTerm.P95, NetTerm.DnsLookup, NetTerm.Download, NetTerm.Upload,
+                                  NetTerm.Delay, NetTerm.BusyDelay, NetTerm.Stability, NetTerm.Signal, NetTerm.LinkSpeed })
+        {
+            if (t == NetTerm.Signal && i.Rssi == null) continue;
+            if (t == NetTerm.LinkSpeed && i.LinkMbps == null) continue;
+            doc.Bullet(NetTerms.Title(t), Rgb.Gray(0.6), NetTerms.Text(t));
+        }
 
         return doc.Save(L("Fusebox · Network report · %@", i.Now.ToString("d MMM yyyy", Culture)), L("Contains no Wi-Fi name, network addresses, computer name or user name."),
             L("Network report"));

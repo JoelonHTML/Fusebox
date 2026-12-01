@@ -314,6 +314,7 @@ public sealed partial class NetworkPage
             if (rate is > 0) c.Details.Children.Add(Kv(NetTerm.LinkSpeed, $"{rate} Mbit/s"));
             if (w.Channel is { } ch) c.Details.Children.Add(Kv(NetTerm.Channel, string.Join(" · ", new[] { ch.ToString(CultureInfo.InvariantCulture), w.Band, w.WidthMhz is { } wd ? wd + " MHz" : null }.OfType<string>())));
             if (w.Phy != null) c.Details.Children.Add(Kv(NetTerm.Standard, w.Phy));
+            if (w.Security != null) c.Details.Children.Add(Kv(NetTerm.Security, w.Security));
         }
         else if (net is { IsWifi: true })
         {
@@ -379,7 +380,7 @@ public sealed partial class NetworkPage
         var input = new NetReportInput(DateTime.Now, n == null ? null : Kind(n), x?.Vpn, x?.ProfileCategory, x?.EncryptedDns, x?.Metered,
             wide?.Rssi, (wide?.TxMbps ?? wide?.RxMbps) is > 0 and var rate ? rate : null, wide?.Channel, wide?.Band, wide?.WidthMhz, wide?.Phy,
             router, inet, dnsMs, v6, finding, history.FirstOrDefault(), all.Count > 0 ? all.Count : null,
-            history.ToArray(), liveRouter.Values.ToArray(), inet != null ? liveInternet.Values.ToArray() : null);   // copies: the rings keep moving
+            history.ToArray(), liveRouter.Values.ToArray(), inet != null ? liveInternet.Values.ToArray() : null, Security: wide?.Security);   // copies: the rings keep moving
         var pc = CheckupShare.PcLine();
         var text = await Task.Run(() => NetReport.Build(input, Fusebox.Platform.Checkup.CheckupReader.Identity()));
         if (!visible) return;

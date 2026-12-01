@@ -83,6 +83,13 @@ public static class WifiMath
         4 => "802.11a", 5 => "802.11b", 6 => "802.11g", 7 => "Wi-Fi 4 (802.11n)", 8 => "Wi-Fi 5 (802.11ac)", 10 => "Wi-Fi 6 (802.11ax)", 11 => "Wi-Fi 7 (802.11be)", _ => null,
     };
 
+    /// <summary>DOT11_AUTH_ALGORITHM → name as on the router. Unknown = null (then nothing is shown).</summary>
+    public static string? Security(uint auth) => auth switch
+    {
+        1 => L("None (open network)"), 2 => "WEP", 3 => "WPA Enterprise", 4 => "WPA Personal", 6 => "WPA2 Enterprise", 7 => "WPA2 Personal",
+        8 or 11 => "WPA3 Enterprise", 9 => "WPA3 Personal", 10 => "Enhanced Open (OWE)", _ => null,
+    };
+
     public static string Word(int rssi) => rssi >= -60 ? L("good") : rssi >= -70 ? L("fair") : L("weak");
 
     /// <summary>Windows "signal quality" 0..100 → approximate dBm (the documented linear mapping: 0 = -100, 100 = -50).</summary>
