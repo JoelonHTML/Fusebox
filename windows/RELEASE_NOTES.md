@@ -1,4 +1,4 @@
-- Window: after a restart it opens on the screen where you left it, at the right size when your screens use different scaling (for example 100 % and 200 %)
-- Network: a long network adapter name now wraps instead of being cut off
-- Steadier: the last minute of measurements is no longer lost when Fusebox quits at the same moment it saves, and the app page no longer waits while new apps are read
-- Checkup no longer asks Windows twice for the same reliability history when you switch quickly
+- Network: the Wi-Fi card now shows how the network is protected (WPA2, WPA3, …) under Details, and the network report includes it
+- Network report: a table with all earlier speed tests, and the explanations are now the same as the (i) buttons on the Network page
+- Reports: the graphs no longer get a far-too-high scale because of one single spike
+- Translations: a few texts that went missing after the last Mac update are back in Dutch, German, French and Spanish
