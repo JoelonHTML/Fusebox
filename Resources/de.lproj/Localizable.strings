@@ -34,7 +34,6 @@
 " · jitter %@" = " · Jitter %@";
 " · mostly %@" = " · meist %@";
 " · set by Fusebox" = " · von Fusebox gesteuert";
-" · top %@" = " · max. %@";
 " · woke briefly %lld×" = " · %lld× kurz aufgewacht";
 " — %@ is using %@ GB" = " — %@ belegt %@ GB";
 " — mostly because of %@" = " — vor allem wegen %@";
@@ -485,7 +484,6 @@
 "Fusebox tells you when an update is ready and when an app keeps your Mac busy. Notifications for Fusebox are off in System Settings." = "Fusebox sagt dir, wenn ein Update bereit ist und wenn eine App deinen Mac auslastet. Mitteilungen für Fusebox sind in den Systemeinstellungen aus.";
 "Fusebox update available (test)" = "Fusebox-Update verfügbar (Test)";
 "Fusebox uses very little power, so it's fine to keep it running." = "Fusebox braucht sehr wenig Energie, du kannst es also ruhig laufen lassen.";
-"Fusebox — %@" = "Fusebox — %@";
 "GB free" = "GB frei";
 "GB/s" = "GB/s";
 "GPU" = "GPU";
@@ -1519,7 +1517,6 @@
 "95 out of 100 replies were at least this fast. It shows the slow moments that an average hides." = "95 von 100 Antworten waren mindestens so schnell. So siehst du die langsamen Momente, die ein Durchschnitt verbirgt.";
 "All %lld saved speed tests are deleted. Fastest and average start fresh with your next test." = "Alle %lld gespeicherten Geschwindigkeitstests werden gelöscht. Schnellster Wert und Durchschnitt beginnen mit deinem nächsten Test neu.";
 "At a glance" = "Auf einen Blick";
-"Average (%lld tests)" = "Durchschnitt (%lld Tests)";
 "Busy delay" = "Verzögerung unter Last";
 "Clear history" = "Verlauf löschen";
 "Clear history…" = "Verlauf löschen …";
@@ -1834,7 +1831,7 @@
 
 /* PDF-rapporten (Checkup en Netwerk), zelfde teksten als Windows */
 "%@ GB, %@ GB free" = "%@ GB, %@ GB frei";
-"%@ grew from %@ to %@ GB in %lld h" = "%@ wuchs in %lld h von %@ auf %@ GB";
+"%@ grew from %@ to %@ GB in %lld h" = "%1$@ wuchs in %4$lld h von %2$@ auf %3$@ GB";
 "%@ ms while busy" = "%@ ms unter Last";
 "%@: reply times jump to %@ ms (average %@ ms)" = "%@: Antwortzeiten springen auf %@ ms (Durchschnitt %@ ms)";
 "%lld apps stopped responding" = "%lld Apps reagierten nicht mehr";

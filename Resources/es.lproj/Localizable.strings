@@ -34,7 +34,6 @@
 " · jitter %@" = " · jitter %@";
 " · mostly %@" = " · sobre todo %@";
 " · set by Fusebox" = " · ajustado por Fusebox";
-" · top %@" = " · máx. %@";
 " · woke briefly %lld×" = " · despertó brevemente %lld×";
 " — %@ is using %@ GB" = " — %@ usa %@ GB";
 " — mostly because of %@" = " — sobre todo por %@";
@@ -485,7 +484,6 @@
 "Fusebox tells you when an update is ready and when an app keeps your Mac busy. Notifications for Fusebox are off in System Settings." = "Fusebox te avisa cuando hay una actualización lista y cuando una app mantiene ocupado tu Mac. Las notificaciones de Fusebox están desactivadas en Ajustes del Sistema.";
 "Fusebox update available (test)" = "Actualización de Fusebox disponible (prueba)";
 "Fusebox uses very little power, so it's fine to keep it running." = "Fusebox consume muy poca energía, así que puedes dejarlo abierto.";
-"Fusebox — %@" = "Fusebox — %@";
 "GB free" = "GB libres";
 "GB/s" = "GB/s";
 "GPU" = "GPU";
@@ -1519,7 +1517,6 @@
 "95 out of 100 replies were at least this fast. It shows the slow moments that an average hides." = "95 de cada 100 respuestas fueron al menos así de rápidas. Muestra los momentos lentos que una media oculta.";
 "All %lld saved speed tests are deleted. Fastest and average start fresh with your next test." = "Se eliminarán las %lld pruebas de velocidad guardadas. La más rápida y la media empiezan de cero con tu próxima prueba.";
 "At a glance" = "De un vistazo";
-"Average (%lld tests)" = "Media (%lld pruebas)";
 "Busy delay" = "Retardo con carga";
 "Clear history" = "Borrar historial";
 "Clear history…" = "Borrar historial…";

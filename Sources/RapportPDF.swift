@@ -327,7 +327,7 @@ final class ReportPDF {
 
     /// Sleutel/waarde in twee kolommen; een waarde die niet in een halve breedte past krijgt een hele regel.
     func facts(_ list: [(key: String, value: String)]) {
-        let colW = (Self.contentWidth - 20) / 2, keyW = 104.0
+        let colW = (Self.contentWidth - 20) / 2, keyW = 118.0
         var col = 0
         for (key, value) in list {
             let v = s(value)
@@ -418,7 +418,7 @@ final class ReportPDF {
     /// Lijn/vlak-grafiek met rasterlijnen, y-labels, x-labels en een legenda. `yMax` nil = afgerond vanaf de data. y = .nan breekt de lijn.
     func chart(_ title: String, x0: Double, x1: Double, ticks: [(x: Double, label: String)], yLabel: (Double) -> String,
                _ series: [ReportSeries], yMax: Double? = nil, height: Double = 110, caption: String = "") {
-        let all = series.flatMap { $0.points.map(\.y) }.filter(\.isFinite)
+        let all = series.flatMap { Self.bucket($0.points, x0, x1).map(\.y) }.filter(\.isFinite)   // as van wat getekend wordt (gemiddelde per stukje), niet van één uitschieter
         guard let hi = all.max() else { return }
         need(height + 46)
         chartHead(title, series.map { (name: $0.name, color: $0.color, dashed: $0.dashed) })

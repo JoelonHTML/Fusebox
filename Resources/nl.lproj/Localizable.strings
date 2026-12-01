@@ -34,7 +34,6 @@
 " · jitter %@" = " · jitter %@";
 " · mostly %@" = " · vooral %@";
 " · set by Fusebox" = " · ingesteld door Fusebox";
-" · top %@" = " · top %@";
 " · woke briefly %lld×" = " · %lld× kort wakker";
 " — %@ is using %@ GB" = " — %@ gebruikt %@ GB";
 " — mostly because of %@" = " — vooral door %@";
@@ -485,7 +484,6 @@
 "Fusebox tells you when an update is ready and when an app keeps your Mac busy. Notifications for Fusebox are off in System Settings." = "Fusebox laat je weten als er een update klaarstaat en als een app je Mac bezighoudt. Meldingen voor Fusebox staan uit in Systeeminstellingen.";
 "Fusebox update available (test)" = "Fusebox-update beschikbaar (test)";
 "Fusebox uses very little power, so it's fine to keep it running." = "Fusebox gebruikt heel weinig stroom, dus je kunt het gerust aan laten.";
-"Fusebox — %@" = "Fusebox — %@";
 "GB free" = "GB vrij";
 "GB/s" = "GB/s";
 "GPU" = "GPU";
@@ -1519,7 +1517,6 @@
 "95 out of 100 replies were at least this fast. It shows the slow moments that an average hides." = "95 van de 100 antwoorden waren minstens zo snel. Zo zie je de trage momenten die een gemiddelde verbergt.";
 "All %lld saved speed tests are deleted. Fastest and average start fresh with your next test." = "Alle %lld bewaarde snelheidstests worden verwijderd. Snelste en gemiddelde beginnen opnieuw bij je volgende test.";
 "At a glance" = "In één oogopslag";
-"Average (%lld tests)" = "Gemiddeld (%lld tests)";
 "Busy delay" = "Vertraging bij drukte";
 "Clear history" = "Wis geschiedenis";
 "Clear history…" = "Wis geschiedenis…";
