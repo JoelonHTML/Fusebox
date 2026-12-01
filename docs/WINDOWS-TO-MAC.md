@@ -1,5 +1,7 @@
 # Windows → Mac hand-over
 
+> **Stand 1 dec. 2026 (Mac 0.16.5):** alles in dit document is gebouwd op main, behalve **6a. versleutelde DNS**. De rest hieronder is bewaard als beschrijving van het gewenste gedrag. Wat de Mac sinds 0.13.2 erbij kreeg en naar Windows moet: `windows/PLAN.md` §7.11.
+
 Features the Windows app (`windows/`, reference for behaviour) has and the Mac app (`Sources/`, 0.13.2) should get. Build them in one go, in the order at the end. The Mac target is **macOS 26, Apple Silicon only** (`build.sh`: `-target arm64-apple-macos26.0`), so no Intel/T2 cases.
 
 Rules that apply to everything:

@@ -309,3 +309,21 @@ Vrijwel alle schermen worden opnieuw opgezet volgens de spec. Concreet de groots
 - Netwerkgebruik per app (Mac: nettop): Windows geeft dit alleen aan programma's die als beheerder draaien (ETW), en Fusebox draait nooit als beheerder
 - Mac-vensterfixes, Liquid Glass (→ Mica/Acrylic), Dock-icoon (→ taakbalkknop), Sparkle (→ eigen updater met SHA-256)
 - Mac krijgt de Windows-functies via de Mac-chat (keuze Joël 24 nov.): opstart-items aan/uit, updates + herstart nodig, Checkup op dag één, SSD-gezondheid, update-terugdraaien, versleutelde DNS, sneltoets-conflicten. Opdracht: `docs/WINDOWS-TO-MAC.md`.
+
+### 7.11 Stand en vergelijking met de Mac (1 dec. 2026, Mac 0.16.5 ↔ Windows 0.2.6)
+- Mac-main t/m **0.16.5 beta** is in de `windows`-branch gemerged (alleen die richting). Windows-release 0.2.7 is nog niet gemaakt: de Windows-code is hierbij niet aangepast en hier is geen .NET om te bouwen of te testen.
+- **Mac heeft de Windows-functies overgenomen** (gebouwd op main): opstart-items aan/uit, updates + herstart nodig, panics (kernel panics en 30-dagenstrook), SSD-details, update terugdraaien, sneltoets-recorder met conflictcontrole. Alleen **versleutelde DNS** ontbreekt nog op de Mac. Zie `docs/WINDOWS-TO-MAC.md`.
+- **Nieuw op de Mac sinds 0.13.2, kan ook op Windows (te doen voor 0.2.7):**
+  - Wifi en Bluetooth in de buurt (lijst met signaalsterkte; geen netwerknamen/BSSID in rapporten)
+  - Waar je verbinding vandaan komt (provider/land via de eigen publieke verbinding, alleen op aanvraag)
+  - Batterijtijd die rekening houdt met schermhelderheid
+  - Venster "Wat is er nieuw" na een update (de notities van de GitHub-release)
+  - Gecomprimeerde logs
+  - "Meer details" in Live (geheugen, schermen, chip, SSD, batterij en lader)
+  - Wifi-beveiligingstype op de wifi-kaart; waarschuwing als de netwerkkabel onder de snelheid van de adapter draait
+  - Waarschuwing "Uit de beheerdersmap": n.v.t. (zie hieronder)
+- **PDF-rapporten:** de Mac heeft de rapporten opnieuw opgezet naar het voorbeeld van Windows (A4, At a glance, Stands out, tabellen, grafieken, tijdlijn). Verschillen die Windows kan overnemen:
+  - De uitleg ("What the numbers mean") komt op de Mac uit één bron; Windows heeft die tekst nog op meer plekken.
+  - De tabel met eerdere snelheidstests (datum, type, download, upload, vertraging) staat in het Mac-netwerkrapport.
+  - Y-as van de grafieken volgt de getekende (gemiddelde) lijn, niet één uitschieter in de ruwe data; controleer dat Windows dat ook zo doet.
+- **Niet naar Windows (zinvol of mogelijk):** helderheid in de menubalk/dimlagen (Mac-eigen), Dock-icoon opent het venster (op Windows: taakbalkknop), "Docked" in gewone woorden met USB-vermogen per apparaat/hub/poort (Windows geeft dit niet), iPhone-app (`ios/`).
