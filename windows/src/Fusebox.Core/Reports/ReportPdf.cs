@@ -280,7 +280,7 @@ public sealed class ReportPdf
     public void Chart(string title, double x0, double x1, IReadOnlyList<(double X, string Label)> ticks, Func<double, string> yLabel,
         IReadOnlyList<Series> series, double? yMax = null, double height = 110, string caption = "")
     {
-        var all = series.SelectMany(s => s.Points).Select(p => p.Y).Where(double.IsFinite).ToList();
+        var all = series.SelectMany(s => Bucket(s.Points, x0, x1)).Select(p => p.Y).Where(double.IsFinite).ToList();   // axis follows the drawn (averaged) line, not one raw outlier
         if (all.Count == 0) return;
         Need(height + 46);
         ChartHead(title, series.Select(s => (s.Name, s.Color, s.Dashed)).ToList());
