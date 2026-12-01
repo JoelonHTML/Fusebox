@@ -630,7 +630,9 @@ final class InternetStats: ObservableObject {
     /// Momentopname voor het PDF-rapport.
     func report(internetCheck: Bool) -> NetReport {
         NetReport(kind: conn?.kind, wifi: wifi, router: router, internet: internetCheck ? internet : nil, viaTCP: internetViaTCP,
-                  dnsMs: internetCheck ? dnsMs : nil, finding: finding, history: Array(history.prefix(10)))
+                  dnsMs: internetCheck ? dnsMs : nil, finding: finding, history: Array(history.prefix(10)),
+                  vpn: conn.map(\.vpn), metered: metered, ipv6Internet: conn.map(\.ipv6Internet), linkMbit: conn?.linkMbit,
+                  liveRouter: liveRouter, liveInternet: internetCheck ? liveInternet : [])
     }
 
     func cancelSpeedTest() {
@@ -879,6 +881,23 @@ final class InternetStats: ObservableObject {
         let rep = NetReport(kind: "Wi-Fi", wifi: nil, router: good, internet: net, viaTCP: false, dnsMs: 20, finding: nil,
                             history: [SpeedResult(date: Date(), down: 100, up: 10, ping: 9), SpeedResult(date: Date(), down: 300, up: 30, ping: 8)])
         precondition(rep.fastest?.down == 300 && rep.average?.down == 200 && rep.average?.up == 20, "snelste/gemiddelde")
+        // Rapport: wat opvalt, en een heel PDF
+        precondition(rep.marks().isEmpty, "rustig netwerk: niets \(rep.marks().map(\.text))")
+        var bad = NetReport(kind: "Wi-Fi", wifi: WifiDetail(rssi: -78, noise: -90, rate: 144, channel: 6, band: "2.4 GHz", width: "20 MHz", phy: nil),
+                            router: lossy, internet: PingStats([10, 60, 10, 60, 10, 60], sent: 6), viaTCP: false, dnsMs: 350, finding: f(rssi: -80, snr: 12, router: lossy),
+                            history: [SpeedResult(date: Date(), down: 20, up: 5, ping: 10, loadedPing: 150, variation: 0.3),
+                                      SpeedResult(date: Date(), down: 100, up: 10, ping: 9), SpeedResult(date: Date(), down: 100, up: 10, ping: 9)])
+        bad.vpn = true
+        bad.liveRouter = [3, 3, 3, 3, 3, 3, 3, 3, 3, 90]
+        let bm = bad.marks()
+        precondition(bm.first?.text.hasPrefix("Weak Wi-Fi signal (-80 dBm)") == true && bm.first?.level == 2 && bm.last?.text == "A VPN is on: all numbers go through it", "volgorde \(bm.map(\.text))")
+        precondition(bm.contains { $0.text == "20% of the replies from the router were lost" && $0.level == 2 } && bm.contains { $0.text == "Weak Wi-Fi signal (-78 dBm)" && $0.level == 2 }
+                     && bm.contains { $0.text == "Slow DNS lookups (350 ms)" && $0.level == 2 } && bm.contains { $0.text.hasPrefix("Router: reply times jump to 90 ms") }
+                     && bm.contains { $0.text.hasPrefix("Uneven reply times (jitter 50 ms)") } && bm.contains { $0.text == "Delay rises to 150 ms while the line is busy (bufferbloat)" && $0.level == 2 }
+                     && bm.contains { $0.text == "The speed was unsteady during the last test" } && bm.contains { $0.text == "The last speed test (20 Mbit/s) is well below the average 73 Mbit/s" }, "marks \(bm.map(\.text))")
+        let doc = bad.pdf()
+        precondition(doc.pageCount >= 2 && doc.data(title: "Network").count > 2000, "netwerk-pdf")
+        precondition(NetReport.stats([], PingStats([4, 6], sent: 2))?.avg == 5 && NetReport.stats([1, 2, 3, 4, 5], nil)?.median == 3 && NetReport.stats([], nil) == nil, "stats")
     }
 }
 
@@ -896,7 +915,10 @@ struct NetReport {
     let wifi: WifiDetail?
     let router: PingStats?, internet: PingStats?, viaTCP: Bool, dnsMs: Double?
     let finding: InternetStats.Finding?
-    let history: [SpeedResult]
+    let history: [SpeedResult]         // nieuwste eerst
+    var vpn: Bool? = nil, metered: Bool? = nil, ipv6Internet: Bool? = nil
+    var linkMbit: Double? = nil        // kabel: afgesproken snelheid
+    var liveRouter: [Double] = [], liveInternet: [Double] = []   // live grafiek, ongeveer één ping per seconde
     var date = Date()
 
     var fastest: (down: Double, up: Double)? {
@@ -907,165 +929,187 @@ struct NetReport {
         return (d, u)
     }
 
-    /// Twee A4-pagina's: de cijfers, en wat ze betekenen. false = schrijven mislukt.
-    @MainActor func writePDF(to url: URL) -> Bool {
-        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
-        guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else { return false }
-        for page in 0..<2 {
-            let v = NetReportPage(r: self, page: page).environment(\.theme, .minimal).environment(\.colorScheme, .light)
-            ImageRenderer(content: v).render { size, draw in   // A4, of langer als het er niet op past
-                var page = CGRect(origin: .zero, size: size)
-                pdf.beginPDFPage([kCGPDFContextMediaBox: Data(bytes: &page, count: MemoryLayout<CGRect>.size)] as CFDictionary)
-                draw(pdf); pdf.endPDFPage()
+    var kindText: String {
+        guard let k = kind else { return L("Not connected") }
+        #if os(iOS)
+        return k == NetConnection.mobile ? L("Mobile data") : k
+        #else
+        return k == "Wi-Fi" || k == "Ethernet" ? k : L("Other (\(k))")
+        #endif
+    }
+
+    /// Antwoordtijden voor de statistiek: de live grafiek als die een paar waarden heeft, anders de test van 10 pings.
+    static func stats(_ live: [Double], _ test: PingStats?) -> ReportStats? {
+        if live.count >= 5 { return ReportStats.of(live) }
+        guard let t = test, let avg = t.avg else { return nil }
+        return ReportStats(count: t.got, min: t.min ?? avg, median: avg, avg: avg, p95: t.p95 ?? t.max ?? avg, max: t.max ?? avg)
+    }
+
+    /// "Stands out": wat opvalt, belangrijkste eerst.
+    func marks() -> [ReportMark] {
+        let n = ReportPDF.number
+        var m: [ReportMark] = []
+        if let f = finding, f.ok == false { m.append(ReportMark(level: 2, text: f.text, detail: f.numbers)) }
+        func lost(_ t: PingStats?) -> Int { t.map { $0.sent > 0 ? Int(($0.loss * 100).rounded()) : 0 } ?? 0 }
+        if lost(router) > 0 { m.append(ReportMark(level: lost(router) >= 20 ? 2 : 1, text: L("\(lost(router))% of the replies from the router were lost"))) }
+        if lost(internet) > 0 { m.append(ReportMark(level: lost(internet) >= 20 ? 2 : 1, text: L("\(lost(internet))% of the pings to the internet were lost"))) }
+        if let r = wifi?.rssi, r < -70 {
+            m.append(ReportMark(level: r < -75 ? 2 : 1, text: L("Weak Wi-Fi signal (\(r) dBm)"), detail: L("Closer to the router, or fewer walls in between, usually helps.")))
+        }
+        if let d = dnsMs, d >= 100 { m.append(ReportMark(level: d >= 300 ? 2 : 1, text: L("Slow DNS lookups (\(n(d)) ms)"), detail: L("Websites take longer to start loading."))) }
+        for (name, s) in [(L("Router"), Self.stats(liveRouter, router)), ("Internet", Self.stats(liveInternet, internet))] {
+            if let s, s.count >= 5, s.max >= max(3 * s.avg, s.avg + 40) {
+                m.append(ReportMark(level: 1, text: L("\(name): reply times jump to \(n(s.max)) ms (average \(n(s.avg)) ms)")))
             }
         }
-        pdf.closePDF()
-        return true
+        if let j = internet?.jitter, j >= 30 { m.append(ReportMark(level: 1, text: L("Uneven reply times (jitter \(n(j)) ms): calls and games can stutter"))) }
+        if let last = history.first, let idle = last.ping, let busy = last.loadedPing, busy - idle >= 30 {
+            m.append(ReportMark(level: busy - idle >= 100 ? 2 : 1, text: L("Delay rises to \(n(busy)) ms while the line is busy (bufferbloat)"), detail: L("Normally \(n(idle)) ms.")))
+        }
+        if let v = history.first?.variation, v >= 0.25 { m.append(ReportMark(level: 1, text: L("The speed was unsteady during the last test"))) }
+        if let last = history.first, history.count >= 3, let avg = SpeedMath.mean(history.map(\.down)), last.down < 0.6 * avg {
+            m.append(ReportMark(level: 1, text: L("The last speed test (\(n(last.down)) Mbit/s) is well below the average \(n(avg)) Mbit/s")))
+        }
+        if vpn == true { m.append(ReportMark(level: 0, text: L("A VPN is on: all numbers go through it"))) }
+        return m.enumerated().sorted { $0.element.level != $1.element.level ? $0.element.level > $1.element.level : $0.offset < $1.offset }.map(\.element)
     }
-}
 
-private struct NetReportPage: View {
-    let r: NetReport, page: Int
-    @Environment(\.theme) private var theme
+    /// Het rapport: "At a glance" en "Stands out" bovenaan, dan verbinding, Wi-Fi, kwaliteit met de live grafiek, "Find the problem",
+    /// snelheidstests en wat de cijfers betekenen. Zelfde opbouw als Windows (windows/src/Fusebox.Core/Reports/NetPdf.cs).
+    func pdf() -> ReportPDF {
+        let n = ReportPDF.number
+        let df = DateFormatter(); df.locale = uiLocale; df.dateStyle = .long; df.timeStyle = .short
+        let doc = ReportPDF(title: L("Network report"), subtitle: df.string(from: date) + " · " + kindText, scrub: { Diag.scrub($0) })
+        let rs = Self.stats(liveRouter, router), inet = Self.stats(liveInternet, internet)
+        let down = ReportStats.of(history.map(\.down)), up = ReportStats.of(history.map(\.up))
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(page == 0 ? L("Network report") : L("What the numbers mean")).font(.system(size: 20, weight: .semibold))
-                Text(verbatim: "Fusebox · " + r.date.formatted(date: .long, time: .shortened)).font(.system(size: 11)).foregroundStyle(theme.secondary)
+        // ---- in één oogopslag: laatste waarde groot, snelste en gemiddelde eronder ----
+        var tiles: [ReportTile] = []
+        func best(_ b: Double, _ s: ReportStats) -> String { s.count > 1 ? L("fastest \(n(b)) · average \(n(s.avg))") : "" }
+        func latest(_ live: [Double], _ t: PingStats?) -> Double? { live.last { $0.isFinite && $0 > 0 } ?? t?.avg }
+        if let rs, let l = latest(liveRouter, router) { tiles.append(ReportTile(label: L("Router ping"), value: n(l), unit: "ms", note: best(rs.min, rs))) }
+        if let inet, let l = latest(liveInternet, internet) { tiles.append(ReportTile(label: L("Internet ping"), value: n(l), unit: "ms", note: best(inet.min, inet))) }
+        if let d = dnsMs { tiles.append(ReportTile(label: L("DNS lookup"), value: n(d), unit: "ms", note: d < 100 ? L("quick") : L("slow"))) }
+        if let w = wifi { tiles.append(ReportTile(label: L("Wi-Fi signal"), value: String(w.rssi), unit: "dBm", note: w.word)) }
+        if let last = history.first, let down, let up {
+            let wf = DateFormatter(); wf.locale = uiLocale; wf.setLocalizedDateFormatFromTemplate("d MMM HH:mm")
+            let when = wf.string(from: last.date)
+            tiles.append(ReportTile(label: L("Download, \(when)"), value: n(last.down), unit: "Mbit/s", note: best(down.max, down)))
+            tiles.append(ReportTile(label: L("Upload, \(when)"), value: n(last.up), unit: "Mbit/s", note: best(up.max, up)))
+        }
+        if tiles.count < 6, let link = wifi.map({ $0.rate }) ?? linkMbit, link > 0 { tiles.append(ReportTile(label: L("Link speed"), value: n(link), unit: "Mbit/s")) }
+        doc.glance(L("At a glance"), subtitle: L("Latest measurement, with the fastest and the average"), tiles)
+        let found = marks()
+        if !tiles.isEmpty || !found.isEmpty {   // niets gemeten: dan valt er ook niets op
+            doc.standsOut(L("Stands out"), subtitle: L("Unusual values, most important first"), found, nothing: L("Nothing unusual: no lost replies, slow lookups or weak signal."))
+        }
+
+        // ---- verbinding en Wi-Fi ----
+        func yesNo(_ b: Bool) -> String { b ? L("yes") : L("no") }
+        var facts: [(key: String, value: String)] = [(key: L("Type"), value: kindText)]
+        if let vpn { facts.append((key: "VPN", value: yesNo(vpn))) }
+        if let metered { facts.append((key: L("Metered"), value: yesNo(metered))) }
+        if let ipv6Internet { facts.append((key: L("IPv6 internet"), value: yesNo(ipv6Internet))) }
+        if wifi == nil, let linkMbit, linkMbit > 0 { facts.append((key: L("Link speed"), value: "\(n(linkMbit)) Mbit/s")) }
+        doc.section(L("Connection"))
+        doc.facts(facts)
+        if let w = wifi {
+            var wf: [(key: String, value: String)] = [(key: L("Signal"), value: "\(w.rssi) dBm (\(w.word))")]
+            if let snr = w.snr { wf.append((key: L("Noise"), value: "\(w.noise) dBm · SNR \(snr) dB")) }
+            if w.rate > 0 { wf.append((key: L("Link speed"), value: "\(Int(w.rate)) Mbit/s")) }
+            if let ch = w.channel { wf.append((key: L("Channel"), value: String(ch))) }
+            if let b = w.band { wf.append((key: L("Band"), value: b)) }
+            if let cw = w.width { wf.append((key: L("Channel width"), value: cw)) }
+            if let phy = w.phy { wf.append((key: L("Standard"), value: phy)) }
+            if let sec = w.security { wf.append((key: L("Security"), value: sec)) }
+            doc.section("Wi-Fi")
+            doc.facts(wf)
+            let rssi = Double(min(max(w.rssi, -90), -30))
+            doc.timeline(L("Signal strength (dBm)"), x0: -90, x1: -30, ticks: stride(from: -90, through: -30, by: 10).map { (x: Double($0), label: String($0)) },
+                         spans: [(from: -90, to: -70, color: ReportPDF.danger.tint(0.25)), (from: -70, to: -60, color: ReportPDF.warn.tint(0.3)), (from: -60, to: -30, color: ReportPDF.good.tint(0.3))],
+                         dots: [(x: rssi, color: ReportPDF.ink)],
+                         legend: [(name: L("weak"), color: ReportPDF.danger.tint(0.5)), (name: L("fair"), color: ReportPDF.warn.tint(0.5)), (name: L("good"), color: ReportPDF.good.tint(0.5))])
+        }
+
+        // ---- kwaliteit ----
+        var rows: [[String]] = []
+        for (name, s, test) in [(L("Router"), rs, router), (viaTCP ? L("Internet (TCP)") : "Internet", inet, internet)] {
+            guard let s else { if test != nil { rows.append([name, "–", "–", "–", "–", "–", L("no answer")]) }; continue }
+            rows.append([name, n(s.min), n(s.avg), n(s.p95), n(s.max), test?.jitter.map(n) ?? "–", test.map { $0.sent > 0 ? "\(Int(($0.loss * 100).rounded()))%" : "–" } ?? "–"])
+        }
+        if let d = dnsMs { rows.append([L("DNS lookup"), "", n(d), "", "", "", ""]) }
+        if !rows.isEmpty || liveRouter.count >= 2 || liveInternet.count >= 2 { doc.section(L("Quality")) }
+        doc.table([L("Reply time (ms)"), L("Fastest"), L("Average"), "95%", L("Slowest"), L("Jitter"), L("Lost")], rows, widths: [0.26, 0.12, 0.12, 0.12, 0.12, 0.13, 0.13])
+        func points(_ v: [Double]) -> [(x: Double, y: Double)] { v.enumerated().map { (x: Double($0.offset - (v.count - 1)), y: $0.element) } }
+        var series: [ReportSeries] = []
+        if liveInternet.count >= 2 { series.append(ReportSeries(name: "Internet", color: ReportPDF.accent, points: points(liveInternet), markMax: true)) }
+        if liveRouter.count >= 2 {
+            let first = series.isEmpty
+            series.append(ReportSeries(name: L("Router"), color: RGB.gray(0.45), points: points(liveRouter), fill: first, dashed: !first, markMax: first))
+        }
+        if let count = series.map({ $0.points.count }).max() {
+            var ticks: [(x: Double, label: String)] = []
+            var t = -((count - 1) / 15 * 15)
+            while t < 0 { ticks.append((x: Double(t), label: String(t))); t += 15 }
+            ticks.append((x: 0, label: L("now")))
+            doc.chart(L("Reply times, last \(count) measurements"), x0: Double(-(count - 1)), x1: 0, ticks: ticks, yLabel: { n($0) + " ms" }, series,
+                      caption: L("About one ping per second while the Network page was open. A lost reply repeats the value before it."))
+        }
+
+        // ---- het probleem zoeken ----
+        if let f = finding {
+            doc.section(L("Find the problem"))
+            doc.bullet(f.text, f.ok == false ? ReportPDF.danger : f.ok == true ? ReportPDF.good : ReportPDF.warn, detail: f.numbers)
+        }
+
+        // ---- snelheidstests ----
+        doc.section(L("Speed tests"))
+        if let s = history.first {
+            let old = Array(history.reversed())
+            let day = DateFormatter(); day.locale = uiLocale; day.setLocalizedDateFormatFromTemplate("d MMM")
+            if old.count > 1 {
+                doc.bars(L("Last \(old.count) speed tests (Mbit/s)"), labels: old.map { day.string(from: $0.date) },
+                         [(name: L("Download"), color: ReportPDF.accent, values: old.map(\.down)), (name: L("Upload"), color: ReportPDF.accent.tint(0.4), values: old.map(\.up))],
+                         yLabel: n, valueOnTop: true)
             }
-            if page == 0 { numbers } else { glossary }
-            Spacer(minLength: 0)
-            Text("Contains no network name, addresses, serial numbers or user names.").font(.system(size: 9)).foregroundStyle(theme.secondary)
-        }
-        .font(.system(size: 11))
-        .padding(.horizontal, 44).padding(.vertical, 28).frame(width: 595, alignment: .topLeading).frame(minHeight: 842, alignment: .topLeading)
-        .background(.white).foregroundStyle(theme.text)
-    }
-
-    // MARK: Pagina 1: de cijfers
-
-    @ViewBuilder private var numbers: some View {
-        section(L("Connection")) {
-            #if os(iOS)
-            row(L("Type"), r.kind.map { $0 == NetConnection.mobile ? L("Mobile data") : $0 } ?? L("Not connected"))
-            #else
-            row(L("Type"), r.kind.map { $0 == "Wi-Fi" || $0 == "Ethernet" ? $0 : L("Other (\($0))") } ?? L("Not connected"))
-            #endif
-        }
-        if let w = r.wifi {
-            section("Wi-Fi") {
-                row(L("Signal"), "\(w.rssi) dBm (\(w.word))")
-                if let snr = w.snr { row(L("Noise"), "\(w.noise) dBm · SNR \(snr) dB") }
-                if w.rate > 0 { row(L("Link speed"), "\(Int(w.rate)) Mbit/s") }
-                if let ch = w.channel { row(L("Channel"), ([String(ch)] + [w.band, w.width].compactMap { $0 }).joined(separator: " · ")) }
-                if let phy = w.phy { row(L("Standard"), phy) }
+            if let down, let up, down.count > 1 {
+                doc.table([L("Speed (Mbit/s)"), L("Last"), L("Fastest"), L("Average"), L("Slowest")],
+                          [[L("Download"), n(s.down), n(down.max), n(down.avg), n(down.min)], [L("Upload"), n(s.up), n(up.max), n(up.avg), n(up.min)]],
+                          widths: [0.36, 0.16, 0.16, 0.16, 0.16])
             }
-        }
-        section(L("Quality")) {
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 2) {
-                GridRow {
-                    Text(verbatim: "").frame(width: 130, alignment: .leading)
-                    ForEach([L("Average"), L("Jitter"), L("Lost"), "95%"], id: \.self) { Text($0).foregroundStyle(theme.secondary) }
-                }
-                pingRow(L("Router"), r.router)
-                if r.internet != nil { pingRow(r.viaTCP ? L("Internet (TCP)") : "Internet", r.internet) }
+            let full = DateFormatter(); full.locale = uiLocale; full.setLocalizedDateFormatFromTemplate("d MMM yyyy HH:mm")
+            var lf: [(key: String, value: String)] = [
+                (key: L("Last test"), value: full.string(from: s.date) + " · " + (s.kind.map { L("\($0.title) test") } ?? L("single connection"))),
+                (key: L("Download"), value: "\(n(s.down)) Mbit/s" + (s.downPeak.map { " " + L("(top \(n($0)))") } ?? "")),
+                (key: L("Upload"), value: "\(n(s.up)) Mbit/s" + (s.upPeak.map { " " + L("(top \(n($0)))") } ?? "")),
+            ]
+            if let p = s.ping { lf.append((key: L("Delay"), value: "\(n(p)) ms" + (s.loadedPing.map { " · " + L("\(n($0)) ms while busy") } ?? ""))) }
+            if let a = s.ping, let b = s.loadedPing {
+                let x = max(0, b - a)
+                lf.append((key: L("Bufferbloat"), value: (x < 30 ? L("none") : x < 100 ? L("some") : L("heavy")) + " (+\(n(x)) ms)"))
             }
-            if let d = r.dnsMs { row(L("DNS lookup"), "\(msText(d)) ms").padding(.top, 2) }
-        }
-        if let f = r.finding {
-            section(L("Find the problem")) {
-                Label { Text(Diag.scrub(f.text)).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: icon(f.ok)).foregroundStyle(color(f.ok)) }
-                if !f.numbers.isEmpty { Text(Diag.scrub(f.numbers)).foregroundStyle(theme.secondary).padding(.leading, 22).fixedSize(horizontal: false, vertical: true) }
+            if let v = s.variation { lf.append((key: L("Stability"), value: SpeedMath.stabilityText(v))) }
+            doc.facts(lf)
+            if history.count > 1 {   // alle tests, nieuwste eerst (de Mac bewaart er tien)
+                doc.table([L("Tested"), L("Type"), L("Download"), L("Upload"), L("Delay")],
+                          history.map { [full.string(from: $0.date), $0.kind?.title ?? L("single connection"), n($0.down), n($0.up), $0.ping.map { n($0) + " ms" } ?? "–"] },
+                          widths: [0.30, 0.22, 0.16, 0.16, 0.16], align: "LLRRR")
             }
+        } else {
+            doc.paragraph(L("No speed test yet"), color: ReportPDF.soft)
         }
-        section(L("Speed test")) {
-            if let last = r.history.first {
-                Text("At a glance").font(.system(size: 11, weight: .semibold)).padding(.bottom, 1)
-                row(L("Download"), mbitText(last.down) + (last.downPeak.map { L(" · top \(mbitText($0))") } ?? ""))
-                row(L("Upload"), mbitText(last.up) + (last.upPeak.map { L(" · top \(mbitText($0))") } ?? ""))
-                if let p = last.ping { row(L("Delay"), "\(msText(p)) ms") }
-                if let b = last.loadedPing { row(L("Busy delay"), "\(msText(b)) ms") }
-                if let v = last.variation { row(L("Stability"), SpeedMath.stabilityText(v)) }
-                row(L("Tested"), last.date.formatted(date: .abbreviated, time: .shortened) + " · " + (last.kind.map { L("\($0.title) test") } ?? L("single connection")))
-                if let f = r.fastest { row(L("Fastest"), "↓ \(mbitText(f.down)) · ↑ \(mbitText(f.up))") }
-                if let a = r.average { row(L("Average (\(r.history.count) tests)"), "↓ \(mbitText(a.down)) · ↑ \(mbitText(a.up))") }
-                if let idle = last.ping, let busy = last.loadedPing {
-                    let v = SpeedMath.loadVerdict(idle: idle, loaded: busy)
-                    Label { Text(v.text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: icon(v.ok)).foregroundStyle(color(v.ok)) }.padding(.top, 2)
-                }
-                if r.history.count > 1 { history }
-            } else {
-                Text("No speed test yet").foregroundStyle(theme.secondary)
-            }
-        }
+
+        // ---- wat de cijfers betekenen (zelfde uitleg als de ⓘ in de app) ----
+        doc.section(L("What the numbers mean"))
+        doc.bullet(L("Latest, fastest, average"), RGB.gray(0.6),
+                   detail: L("Latest is the most recent measurement. Fastest is the best one measured. Average is all measurements added up and divided by how many there are."))
+        for t in NetTerm.report where (t != .signal && t != .noise) || wifi != nil { doc.bullet(t.title, RGB.gray(0.6), detail: t.text) }
+
+        let day = DateFormatter(); day.locale = uiLocale; day.setLocalizedDateFormatFromTemplate("d MMM yyyy")
+        doc.finish(footer: L("Fusebox · Network report · \(day.string(from: date))"), note: L("Contains no network name, addresses, serial numbers or user names."))
+        return doc
     }
 
-    private var history: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("History").font(.system(size: 11, weight: .semibold))
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 1) {
-                GridRow {
-                    ForEach([L("Tested"), L("Type"), L("Download"), L("Upload"), L("Delay")], id: \.self) { Text($0).foregroundStyle(theme.secondary) }
-                }
-                ForEach(Array(r.history.enumerated()), id: \.offset) { _, h in
-                    GridRow {
-                        Text(h.date.formatted(date: .abbreviated, time: .shortened))
-                        Text(h.kind?.title ?? L("single connection"))
-                        Text(mbitText(h.down)).monospacedDigit()
-                        Text(mbitText(h.up)).monospacedDigit()
-                        Text(verbatim: h.ping.map { "\(msText($0)) ms" } ?? "–").monospacedDigit()
-                    }
-                }
-            }
-        }
-        .padding(.top, 6)
-    }
-
-    private func pingRow(_ name: String, _ s: PingStats?) -> some View {
-        let ok = s.map { $0.got > 0 } ?? false
-        func ms(_ v: Double?) -> String { ok ? v.map { "\(msText($0)) ms" } ?? "–" : "–" }
-        return GridRow {
-            Text(name).foregroundStyle(theme.secondary).frame(width: 130, alignment: .leading)
-            Text(verbatim: ok ? "\(msText(s?.avg)) ms" : s == nil ? "–" : L("no answer")).monospacedDigit()
-            Text(ms(s?.jitter)).monospacedDigit()
-            Text(s.map { "\(Int(($0.loss * 100).rounded()))%" } ?? "–").monospacedDigit()
-            Text(ms(s?.p95)).monospacedDigit()
-        }
-    }
-
-    // MARK: Pagina 2: uitleg
-
-    private var glossary: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            ForEach(NetTerm.report) { term($0.title, $0.text) }   // dezelfde uitleg als de ⓘ en de labels in de app
-        }
-    }
-
-    private func term(_ name: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(name).font(.system(size: 12, weight: .semibold))
-            Text(text).foregroundStyle(theme.text.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    // MARK: Bouwstenen
-
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.accent).padding(.bottom, 2)
-            content()
-        }
-        .padding(.top, 2)
-    }
-
-    private func row(_ k: String, _ v: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 18) {
-            Text(k).foregroundStyle(theme.secondary).frame(width: 130, alignment: .leading)
-            Text(v).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func icon(_ ok: Bool?) -> String { ok == false ? "exclamationmark.triangle" : ok == true ? "checkmark.circle" : "info.circle" }
-    private func color(_ ok: Bool?) -> Color { ok == false ? theme.warn : ok == true ? theme.good : theme.secondary }
+    /// Schrijft het PDF-bestand (meerdere A4-pagina's). false = schrijven mislukt.
+    func writePDF(to url: URL) -> Bool { pdf().write(to: url, title: L("Network report")) }
 }

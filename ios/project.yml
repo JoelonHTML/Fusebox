@@ -27,6 +27,7 @@ targets:
       - { path: ../Sources/NetwerkProbes.swift, group: Shared }
       - { path: ../Sources/NetwerkInternet.swift, group: Shared }
       - { path: ../Sources/NetwerkKaarten.swift, group: Shared }
+      - { path: ../Sources/RapportPDF.swift, group: Shared }
       - { path: "../Resources/Fonts/Montserrat[wght].ttf", group: Shared/Fonts, buildPhase: resources }
       - { path: ../Resources/Fonts/Ubuntu-Regular.ttf, group: Shared/Fonts, buildPhase: resources }
       - { path: ../Resources/Fonts/Ubuntu-Medium.ttf, group: Shared/Fonts, buildPhase: resources }
