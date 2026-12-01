@@ -320,9 +320,10 @@ Vrijwel alle schermen worden opnieuw opgezet volgens de spec. Concreet de groots
   - Venster "Wat is er nieuw" na een update (de notities van de GitHub-release)
   - Gecomprimeerde logs
   - "Meer details" in Live (geheugen, schermen, chip, SSD, batterij en lader)
-  - Wifi-beveiligingstype op de wifi-kaart; waarschuwing als de netwerkkabel onder de snelheid van de adapter draait
+  - ~~Wifi-beveiligingstype op de wifi-kaart~~ (gedaan 1 dec., ook in het netwerkrapport; CI groen, niet getest op een echte pc). Nog te doen: waarschuwing als de netwerkkabel onder de snelheid van de adapter draait
 - **PDF-rapporten:** de Mac heeft de rapporten opnieuw opgezet naar het voorbeeld van Windows (A4, At a glance, Stands out, tabellen, grafieken, tijdlijn). Verschillen die Windows kan overnemen:
-  - De uitleg ("What the numbers mean") komt op de Mac uit één bron; Windows kan dat overnemen (nog uit te zoeken hoe Windows het nu doet).
+  - **Gedaan 1 dec. (CI groen):** de uitleg komt nu ook op Windows uit één bron (`NetTerms`), de tabel met eerdere snelheidstests staat in het netwerkrapport, en de y-as volgt de getekende lijn.
+  - Oorspronkelijk verschil: de uitleg ("What the numbers mean") komt op de Mac uit één bron; Windows kan dat overnemen (nog uit te zoeken hoe Windows het nu doet).
   - De tabel met eerdere snelheidstests (datum, type, download, upload, vertraging) staat in het Mac-netwerkrapport.
   - Y-as van de grafieken volgt de getekende (gemiddelde) lijn, niet één uitschieter in de ruwe data. Controleer of Windows dat al zo doet (niet nagekeken).
 - **Niet naar Windows (zinvol of mogelijk):** helderheid in de menubalk/dimlagen (Mac-eigen), Dock-icoon opent het venster (op Windows: taakbalkknop), "Docked" in gewone woorden met USB-vermogen per apparaat/hub/poort (Windows geeft dit niet), iPhone-app (`ios/`).
