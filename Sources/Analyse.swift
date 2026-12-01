@@ -43,6 +43,8 @@ fileprivate struct Minute: Sendable {
     var offline = false            // ping-kolom bestaat, maar meer dan de helft leeg (geen internet)
     var wifi: Double? = nil        // gemiddeld Wi-Fi-signaal (dBm)
     var wifiDrop = false           // Wi-Fi viel weg in deze minuut
+    var gpu: Double? = nil         // gemiddelde %
+    var down: Double? = nil, up: Double? = nil   // gemiddelde bytes/s (voor de grafieken in het PDF-rapport)
 }
 
 fileprivate struct AppAgg: Sendable {
@@ -96,6 +98,7 @@ fileprivate struct Report: Sendable {
     var leaks: [Diag.Leak] = [], runaways: [Diag.Run] = []
     var jobMinutes: [String: Int] = [:]
     var crashes: Diag.Crashes?, battery: Diag.Battery?, boot: Date?
+    var updates = Updates.State()                   // klaarstaande software-updates (alleen als Checkup ze toont)
     var dusty = false                               // ventilator hard bij weinig werk (FanDust, 7 dagen)
     var when = L("today")                           // "today" / "yesterday" / "in the last 7 days" (vertaald)
     var uptimeDays: Int { boot.map { Int(Date().timeIntervalSince($0) / 86_400) } ?? 0 }
@@ -105,8 +108,8 @@ fileprivate struct Tip: Identifiable {
     enum Action { case stop(String), open(URL, String) }
     let id: String, text: String, action: Action?
 
-    /// Iets dat echt aandacht vraagt (crashlus, geheugen op, schijf vol, warm, versleten accu): waarschuwingsdriehoek i.p.v. lampje.
-    var serious: Bool { ["loop", "jetsam", "disk", "mem", "hot", "battery", "leak"].contains { id.hasPrefix($0) } }
+    /// Iets dat echt aandacht vraagt (crashlus, kernel panic, macOS-update, geheugen op, schijf vol, warm, versleten accu): waarschuwingsdriehoek i.p.v. lampje.
+    var serious: Bool { ["loop", "panic", "restart", "jetsam", "disk", "mem", "hot", "battery", "leak"].contains { id.hasPrefix($0) } }
 
     /// Wat er is (vet) en wat je kunt doen (klein): splitsen op " — ", anders op de eerste zin.
     var parts: (head: String, rest: String?) {
@@ -120,7 +123,7 @@ fileprivate struct Tip: Identifiable {
     /// In welke Checkup-categorie de tip staat (op het begin van de id): perf, power, stability, storage of history.
     var category: String {
         let starts = { (p: [String]) in p.contains { id.hasPrefix($0) } }
-        if starts(["loop", "crashed", "stopped", "jetsam", "wifidrop", "wifiweak"]) { return "stability" }
+        if starts(["loop", "panic", "restart", "crashed", "stopped", "jetsam", "wifidrop", "wifiweak"]) { return "stability" }
         if starts(["battery"]) { return "power" }
         if starts(["disk", "login", "orphan"]) { return "storage" }
         return "perf"   // geheugen, warmte, stof, zware apps, herstarten
@@ -153,15 +156,18 @@ enum Analysis {
         guard let iCPU = col["cpu_pct"] else { return [] }
         let iRAM = col["ram_gb"], iP = col["geheugendruk"], iT = col["temp_c"], iD = col["schijf_vrij_gb"]
         let iDT = col["schijf_totaal_gb"], iPing = col["ping_ms"], iW = col["wifi_dbm"]
+        let iG = col["gpu_pct"], iDown = col["down_Bps"], iUp = col["up_Bps"]
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"
         var out: [Minute] = []
         var key: Substring = "", time: Date?
         var n = 0.0, cpu = 0.0, ram = 0.0, p = 1, tSum = 0.0, tN = 0.0, disk: Double?, total: Double?, pSum = 0.0, pN = 0.0, wSum = 0.0, wN = 0.0, wDrop = false
+        var gSum = 0.0, gN = 0.0, dSum = 0.0, dN = 0.0, uSum = 0.0, uN = 0.0
         func close() {
             guard let time, n > 0 else { return }
             out.append(Minute(time: time, cpu: cpu / n, ramGB: ram / n, pressure: p, temp: tN > 0 ? tSum / tN : nil,
                               diskFreeGB: disk, diskTotalGB: total, ping: pN > 0 ? pSum / pN : nil, offline: iPing != nil && pN < n / 2,
-                              wifi: wN > 0 ? wSum / wN : nil, wifiDrop: wDrop))
+                              wifi: wN > 0 ? wSum / wN : nil, wifiDrop: wDrop,
+                              gpu: gN > 0 ? gSum / gN : nil, down: dN > 0 ? dSum / dN : nil, up: uN > 0 ? uSum / uN : nil))
         }
         for line in lines.dropFirst() {
             let v = line.split(separator: ",", omittingEmptySubsequences: false)
@@ -172,12 +178,16 @@ enum Analysis {
                 close()
                 key = k; time = f.date(from: String(k))
                 n = 0; cpu = 0; ram = 0; p = 1; tSum = 0; tN = 0; disk = nil; total = nil; pSum = 0; pN = 0; wSum = 0; wN = 0; wDrop = false
+                gSum = 0; gN = 0; dSum = 0; dN = 0; uSum = 0; uN = 0
             }
             n += 1; cpu += c; ram += d(iRAM) ?? 0
             p = max(p, d(iP).flatMap { Int(exactly: $0.rounded()) } ?? 1)   // "nan"/"inf" uit een bewerkt bestand: niet crashen
             if let t = d(iT) { tSum += t; tN += 1 }
             if let x = d(iPing) { pSum += x; pN += 1 }
             if let x = d(iW) { if x == 0 { wDrop = true } else if x < 0 { wSum += x; wN += 1 } }
+            if let x = d(iG), x.isFinite { gSum += x; gN += 1 }
+            if let x = d(iDown), x.isFinite { dSum += x; dN += 1 }
+            if let x = d(iUp), x.isFinite { uSum += x; uN += 1 }
             if let x = d(iD) { disk = x }
             if let x = d(iDT) { total = x }
         }
@@ -250,14 +260,14 @@ enum Analysis {
     fileprivate static func day(_ date: Date, dir: URL, withMain: Bool = true) -> Day {
         let name = dayName(date), key = withMain ? name : name + "~apps"
         let main = dir.appendingPathComponent("meterkast-\(name).csv"), apps = dir.appendingPathComponent("apps-\(name).csv")
-        func mtime(_ u: URL) -> String { ((try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970).map { "\($0)" } ?? "-" }
+        func mtime(_ u: URL) -> String { Logs.mtime(u) }
         let stamp = (withMain ? mtime(main) : "") + "|" + mtime(apps)
         cache.lock.lock()
         if let c = cache.days[key], c.stamp == stamp { cache.lock.unlock(); return c.day }
         cache.lock.unlock()
         var d = Day()
-        if withMain, let t = try? String(contentsOf: main, encoding: .utf8) { d.minutes = parseMain(t) }
-        if let t = try? String(contentsOf: apps, encoding: .utf8) {
+        if withMain, let t = Logs.read(main) { d.minutes = parseMain(t) }
+        if let t = Logs.read(apps) {
             parseApps(t, busy: Set(d.minutes.filter { $0.cpu >= busyCPU }.map(\.time)), into: &d)
         }
         cache.lock.lock(); cache.days[key] = (stamp, d); cache.lock.unlock()
@@ -292,23 +302,27 @@ enum Analysis {
         offsets.compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) }
     }
 
-    fileprivate static func load(_ p: Period, dir: URL, now: Date = Date()) -> Report {
+    /// `updates`: ook de klaarstaande software-updates lezen (alleen de Checkup-pagina, niet het menubalkpaneel).
+    fileprivate static func load(_ p: Period, dir: URL, now: Date = Date(), updates: Bool = false) -> Report {
         let current = dates(p.offsets, now: now)
         var r = report(merge(current.map { day($0, dir: dir) }))
         r.prevScore = score(merge(dates(p.previous, now: now).map { day($0, dir: dir) }).minutes).score
-        r.peaks = current.flatMap { Peaks.parse((try? String(contentsOf: dir.appendingPathComponent("peaks-\(dayName($0)).csv"), encoding: .utf8)) ?? "") }
+        r.peaks = current.flatMap { Peaks.parse((Logs.read(dir.appendingPathComponent("peaks-\(dayName($0)).csv"))) ?? "") }
         r.peakFrom = current.first.map { Calendar.current.startOfDay(for: $0) }
         r.peakDays = current.count
         r.files = current.flatMap { d in ["meterkast", "apps", "peaks"].compactMap { prefix -> LogFile? in
-            let name = "\(prefix)-\(dayName(d)).csv"
-            let size = (try? dir.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
-            return size.map { LogFile(name: name, bytes: $0) }
+            // Gewone CSV, of ingepakt (.csv.xz) als de dag ouder is dan een week
+            for name in ["\(prefix)-\(dayName(d)).csv", "\(prefix)-\(dayName(d)).csv.xz"] {
+                if let size = (try? dir.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil { return LogFile(name: name, bytes: size) }
+            }
+            return nil
         } }
         // Alleen bij openen/verversen: rapporten van macOS, batterij, opstarttijd
         let cal = Calendar.current
         r.crashes = Diag.crashes(from: cal.startOfDay(for: current.first ?? now), to: p == .yesterday ? cal.startOfDay(for: now) : .distantFuture)
         r.battery = Diag.battery()
         r.boot = Diag.bootDate()
+        if updates { r.updates = Updates.current(now: now) }
         r.dusty = FanDust.check(dir: dir, now: now)
         r.when = p.when
         return r
@@ -435,6 +449,9 @@ enum Analysis {
         return Array(out.sorted { $0.start > $1.start }.prefix(30))
     }
 
+    /// Systeeminstellingen › Algemeen › Software-update.
+    static let softwareUpdate = URL(string: "x-apple.systempreferences:com.apple.Software-Update-Settings.extension")!
+
     private static let browsers: Set<String> = ["Google Chrome", "Chrome", "Safari", "Brave Browser", "Brave", "Firefox", "Microsoft Edge", "Edge", "Arc"]
 
     @MainActor fileprivate static func tips(_ r: Report, current: [AppUsage]) -> [Tip] {
@@ -466,6 +483,10 @@ enum Analysis {
             out.append(Tip(id: "app" + a.name, text: text, action: stoppable ? .stop(a.name) : nil))
         }
         if let c = r.crashes {
+            if c.panics > 0 {
+                out.append(Tip(id: "panic", text: L("Your Mac restarted after a crash (kernel panic) \(c.panics)× \(r.when). Update macOS and unplug extra USB devices; if it keeps happening, contact Apple Support."),
+                               action: .open(softwareUpdate, L("Open Software Update"))))
+            }
             let loops = c.loops
             for (app, n) in loops.sorted(by: { $0.value > $1.value }).prefix(2) {
                 out.append(Tip(id: "loop" + app, text: L("\(app) keeps crashing and restarting (\(n)× in one hour) — that costs battery. Update or remove it."), action: nil))
@@ -480,6 +501,10 @@ enum Analysis {
                 out.append(Tip(id: "jetsam", text: c.jetsam == 1 ? L("macOS closed apps once \(r.when) because memory ran out. Quit apps you're not using, or restart your Mac.")
                                : L("macOS closed apps \(c.jetsam) times \(r.when) because memory ran out. Quit apps you're not using, or restart your Mac."), action: nil))
             }
+        }
+        if let u = r.updates.list.first(where: \.macOS) {
+            out.append(Tip(id: "restart", text: L("A macOS update is waiting (\(u.title)). Install it and restart to finish — updates fix security problems and crashes."),
+                           action: .open(softwareUpdate, L("Open Software Update"))))
         }
         if let b = r.battery, b.worn {
             let state = b.capacity.map { L("Your battery holds \($0)% of its original charge") } ?? L("Your battery may need attention")
@@ -565,7 +590,8 @@ enum Analysis {
     fileprivate static func mins(_ m: Int) -> String { m < 60 ? "\(m) min" : duration(m) }
 
     /// Platte tekst om te delen (~60 regels). Alleen namen van apps; geen gebruikersnaam, paden, computernaam of adressen.
-    fileprivate static func shareText(_ r: Report, period: Period, now: Date = Date()) -> String {
+    /// `startup` = namen van opstartitems die aan staan (alleen als Checkup ze al gelezen heeft; nooit labels of paden).
+    fileprivate static func shareText(_ r: Report, period: Period, startup: [String] = [], now: Date = Date()) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEE d MMM yyyy HH:mm"
         let v = ProcessInfo.processInfo.operatingSystemVersion
         func names(_ l: [AppStat]) -> String { l.isEmpty ? "–" : l.map(\.name).joined(separator: ", ") }
@@ -574,6 +600,7 @@ enum Analysis {
                  "Chip: \(Diag.sysctlString("machdep.cpu.brand_string") ?? "?")",
                  "Memory: \(Int((Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824).rounded())) GB",
                  "macOS: \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)" + (Diag.sysctlString("kern.osversion").map { " (\($0))" } ?? "")]
+        if !r.updates.list.isEmpty { o.append("Software updates available: \(r.updates.list.count)") }
         if let b = r.boot { o.append("On for: \(duration(Int(now.timeIntervalSince(b) / 60))) (since \(f.string(from: b)))") }
         if let free = r.diskFreeGB {
             let total = r.diskTotalGB.flatMap { $0 > 0 ? $0 : nil } ?? diskTotalGB
@@ -588,6 +615,7 @@ enum Analysis {
         let found = r.leaks.prefix(5).map { "- \($0.app) grew from \(one($0.from)) to \(one($0.to)) GB in \($0.hours) h" }
             + r.runaways.prefix(5).map { "- \($0.app) used a full processor core for \(mins($0.minutes)) (\(span($0.start, $0.end)))" }
         if !found.isEmpty { o += ["", "FINDINGS"] + found }
+        if !startup.isEmpty { o += ["", "STARTS AT LOGIN", startup.joined(separator: ", ")] }
         if let c = r.crashes, !c.isEmpty { o += ["", "CRASHES AND REPORTS FROM MACOS"] + c.rows.map { "- \($0.label): \($0.value)" } }
         if !r.jobMinutes.isEmpty {
             o += ["", "MACOS HOUSEKEEPING SEEN"] + r.jobMinutes.sorted { $0.value > $1.value }.map { "- \($0.key): \(duration($0.value))" }
@@ -595,12 +623,279 @@ enum Analysis {
         return Diag.scrub(o.joined(separator: "\n") + "\n")
     }
 
+    // MARK: PDF-rapport
+    // Zelfde opbouw als Windows (windows/src/Fusebox.Core/Reports/CheckupPdf.cs): score, "At a glance", "Stands out", statistieken,
+    // grafieken uit de minuutlog, CPU per uur, pieken en drukke momenten, top-apps, crashes, bevindingen, tips en "This Mac".
+    // Alleen namen van apps; elke tekst gaat door Diag.scrub.
+
+    /// Begin en eind van een periode (vandaag tot nu, gisteren heel, 7 dagen tot nu).
+    fileprivate static func range(_ p: Period, now: Date) -> (from: Date, to: Date) {
+        let cal = Calendar.current, today = cal.startOfDay(for: now)
+        switch p {
+        case .today: return (today, now)
+        case .yesterday: return (cal.date(byAdding: .day, value: -1, to: today) ?? today, today)
+        case .week: return (cal.date(byAdding: .day, value: -6, to: today) ?? today, now)
+        }
+    }
+
+    /// Minuten van de periode (uit dezelfde cache als het rapport).
+    fileprivate static func minutes(_ p: Period, dir: URL, now: Date = Date()) -> [Minute] {
+        merge(dates(p.offsets, now: now).map { day($0, dir: dir) }).minutes
+    }
+
+    /// Getal in het rapport: onder de 10 met hoogstens één decimaal ("2.5", "3"), daarboven heel.
+    fileprivate static func num(_ v: Double) -> String { ReportPDF.number(v) }
+
+    /// "Stands out": het opvallendste eerst (2 = probleem, 1 = het bekijken waard, 0 = ter info), hoogstens 14.
+    fileprivate static func marks(_ r: Report, _ log: [Minute], batteryCapacity: Int?) -> [ReportMark] {
+        var m: [ReportMark] = []
+        func lvl(_ minutes: Int, _ warn: Int = 1) -> Int { minutes * 10 >= max(r.minutes, 1) ? 2 : warn }   // ≥ 10% van de tijd = probleem
+        let cpuPeak = r.peaks.filter { $0.kind == .cpu }.max { $0.top < $1.top }
+        if let p = cpuPeak {
+            m.append(ReportMark(level: p.top >= 95 ? 1 : 0, text: L("Highest CPU: \(pct(p.top)) on \(span(p.at, p.at))") + (p.app.map { " · " + L("mostly \($0)") } ?? "")))
+        } else if let top = log.max(by: { $0.cpu < $1.cpu }), top.cpu >= 50 {
+            m.append(ReportMark(level: 0, text: L("Highest CPU: \(pct(top.cpu)) on \(span(top.time, top.time))"), detail: L("Average of that minute")))
+        }
+        if !r.peaks.isEmpty {
+            let kinds = PeakKind.allCases.compactMap { k -> String? in
+                let n = r.peaks.filter { $0.kind == k }.count
+                return n == 0 ? nil : "\(k.title) \(n)"
+            }
+            m.append(ReportMark(level: r.peaks.count >= 10 ? 1 : 0, text: (r.peaks.count == 1 ? L("1 peak \(r.when)") : L("\(r.peaks.count) peaks \(r.when)")) + ": " + kinds.joined(separator: ", ")))
+        }
+        if r.busyMin > 0 {
+            let last = r.busy.first { $0.app != nil }
+            m.append(ReportMark(level: lvl(r.busyMin), text: L("CPU busy (85% or more) for \(duration(r.busyMin))"),
+                                detail: last.map { L("Last time \(span($0.start, $0.end)), mostly \($0.app ?? "")") } ?? ""))
+        }
+        if r.pressureMin > 0 { m.append(ReportMark(level: lvl(r.pressureMin), text: L("Memory (almost) full for \(duration(r.pressureMin))"))) }
+        if r.hotMin > 0 { m.append(ReportMark(level: 2, text: L("Hot (95 °C or more) for \(duration(r.hotMin))"))) }
+        if diskLow(free: r.diskFreeGB, total: r.diskTotalGB), let free = r.diskFreeGB {
+            let total = r.diskTotalGB.flatMap { $0 > 0 ? $0 : nil } ?? diskTotalGB
+            m.append(ReportMark(level: 2, text: L("Disk almost full: \(num(free)) GB free of \(num(total)) GB")))
+        }
+        if let c = r.crashes {
+            if c.panics > 0 { m.append(ReportMark(level: 2, text: c.panics == 1 ? L("1 restart after a crash") : L("\(c.panics) restarts after a crash"))) }
+            if c.jetsam > 0 { m.append(ReportMark(level: 2, text: L("Out of memory warnings: \(c.jetsam)"))) }
+            if let worst = c.crashes.max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }) {
+                m.append(ReportMark(level: c.loops.isEmpty ? 1 : 2, text: c.crashes.count == 1 ? L("1 app crashed") : L("\(c.crashes.count) apps crashed"),
+                                    detail: L("Most: \(worst.key) (\(worst.value)×)")))
+            }
+            if !c.hangs.isEmpty { m.append(ReportMark(level: 1, text: c.hangs.count == 1 ? L("1 app stopped responding") : L("\(c.hangs.count) apps stopped responding"))) }
+        }
+        for l in r.leaks { m.append(ReportMark(level: 1, text: L("\(l.app) grew from \(one(l.from)) to \(one(l.to)) GB in \(l.hours) h"))) }
+        for (app, runs) in Dictionary(grouping: r.runaways, by: \.app).sorted(by: { $0.key < $1.key }) {
+            m.append(ReportMark(level: 1, text: L("\(app) used a full processor core for \(mins(runs.reduce(0) { $0 + $1.minutes }))")))
+        }
+        let slow = log.filter { !$0.offline && ($0.ping ?? 0) >= slowPing }.count
+        if slow > 0 { m.append(ReportMark(level: 1, text: L("Slow internet (ping 200 ms or more) for \(duration(slow))"))) }
+        if r.wifiDrops > 0 { m.append(ReportMark(level: r.wifiDrops >= 5 ? 2 : 1, text: L("Wi-Fi dropped \(r.wifiDrops)×"))) }
+        if r.weakWifiMin > 0 { m.append(ReportMark(level: lvl(r.weakWifiMin), text: L("Weak Wi-Fi (below −75 dBm) for \(duration(r.weakWifiMin))"))) }
+        let offline = log.filter(\.offline).count
+        if offline > 0 { m.append(ReportMark(level: offline >= 10 ? 1 : 0, text: L("No internet for \(duration(offline))"))) }
+        if let cap = batteryCapacity, cap < 80 { m.append(ReportMark(level: 1, text: L("Battery worn: \(pct(Double(cap))) of original capacity"))) }
+        if !r.updates.list.isEmpty { m.append(ReportMark(level: 1, text: L("Software updates available: \(r.updates.list.count)"))) }
+        if let s = r.score, let p = r.prevScore, s < p { m.append(ReportMark(level: 1, text: L("The score went down from \(p) to \(s)"))) }
+        // stabiel sorteren: zelfde niveau houdt de volgorde hierboven
+        return m.enumerated().sorted { $0.element.level != $1.element.level ? $0.element.level > $1.element.level : $0.offset < $1.offset }
+            .prefix(14).map(\.element)
+    }
+
+    /// Het Checkup-rapport als PDF. `minutes` = de minuutlog van de periode (voor statistiek en grafieken), `startupApps` = aantal
+    /// opstartitems dat aan staat (alleen als Checkup ze al gelezen heeft).
+    fileprivate static func checkupPDF(_ r: Report, minutes: [Minute], tips: [Tip], period: Period, startupApps: Int?, now: Date = Date()) -> ReportPDF {
+        let log = minutes.sorted { $0.time < $1.time }
+        let cal = Calendar.current
+        var (from, to) = range(period, now: now)
+        if period != .week, let first = log.first, let last = log.last {   // één dag: de uren dat er gemeten is, op hele uren
+            from = cal.dateInterval(of: .hour, for: first.time)?.start ?? first.time
+            to = min(to, cal.dateInterval(of: .hour, for: last.time)?.end ?? last.time)
+            if to.timeIntervalSince(from) < 3 * 3600 { to = from.addingTimeInterval(3 * 3600) }
+        }
+        let memGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        let macOS = "macOS \(v.majorVersion).\(v.minorVersion)" + (v.patchVersion > 0 ? ".\(v.patchVersion)" : "")
+        let chip = Diag.sysctlString("machdep.cpu.brand_string") ?? ""
+        let macLine = [chip, "\(Int(memGB.rounded())) GB", macOS].filter { !$0.isEmpty }.joined(separator: " · ")
+        let df = DateFormatter(); df.locale = uiLocale; df.dateStyle = .long; df.timeStyle = .short
+        let doc = ReportPDF(title: L("Checkup report · \(period.label)"), subtitle: df.string(from: now) + " · " + macLine, scrub: { Diag.scrub($0) })
+
+        // ---- score ----
+        var cmp = ""
+        if let s = r.score, let p = r.prevScore {
+            let t = s > p ? L("↑ better than \(period.previousName) (\(p))") : s < p ? L("↓ worse than \(period.previousName) (\(p))") : L("= same as \(period.previousName)")
+            let bare = t.drop { "↑↓= ".contains($0) }
+            cmp = bare.prefix(1).uppercased() + bare.dropFirst()
+        }
+        let detail = [r.minutes > 0 ? L("Measured: \(duration(r.minutes))") : "", cmp].filter { !$0.isEmpty }.joined(separator: " · ")
+        doc.score(r.score.map { String($0) } ?? "–", level: r.score.map { $0 >= 8 ? 0 : $0 >= 5 ? 1 : 2 } ?? 1, headline: r.reason, detail: detail)
+
+        let cpu = ReportStats.of(log.map(\.cpu))
+        let ram = ReportStats.of(log.map(\.ramGB))
+        let gpu = ReportStats.of(log.compactMap(\.gpu))
+        let ping = ReportStats.of(log.filter { !$0.offline }.compactMap(\.ping))
+        let wifi = ReportStats.of(log.filter { !$0.wifiDrop }.compactMap(\.wifi))
+        let down = ReportStats.of(log.compactMap(\.down)), up = ReportStats.of(log.compactMap(\.up))
+        let disk = ReportStats.of(log.compactMap(\.diskFreeGB))
+        let temp = ReportStats.of(log.compactMap(\.temp))
+        let diskFree = r.diskFreeGB ?? disk?.max
+        let diskTotal = r.diskTotalGB.flatMap { $0 > 0 ? $0 : nil } ?? (diskTotalGB > 0 ? diskTotalGB : nil)
+        var hours = [Double](repeating: .nan, count: 24)
+        for h in 0..<24 {
+            let c = log.filter { cal.component(.hour, from: $0.time) == h }.map(\.cpu)
+            if !c.isEmpty { hours[h] = c.reduce(0, +) / Double(c.count) }
+        }
+        let busiest = (0..<24).filter { hours[$0].isFinite }.max { hours[$0] < hours[$1] }
+        func rateUnit(_ max: Double) -> (div: Double, unit: String) { max >= 1e6 ? (1e6, "MB/s") : (1e3, "KB/s") }
+        func gb(_ v: Double) -> String { num(v) + " GB" }
+
+        // ---- typische waarden ----
+        var tiles: [ReportTile] = []
+        func below(_ s: ReportStats, _ f: (Double) -> String) -> String { L("95% of the time below \(f(s.p95))") }
+        if let cpu { tiles.append(ReportTile(label: L("Processor (CPU)"), value: num(cpu.median), unit: "%", note: below(cpu, pct))) }
+        if let ram { tiles.append(ReportTile(label: L("Memory in use"), value: num(ram.median), unit: "GB", note: L("of \(gb(memGB.rounded()))"))) }
+        if let down {
+            let u = rateUnit(down.median)
+            tiles.append(ReportTile(label: L("Network download"), value: num(down.median / u.div), unit: u.unit, note: up.map { L("upload \(rate($0.median))") } ?? ""))
+        }
+        if let ping { tiles.append(ReportTile(label: L("Internet ping"), value: num(ping.median), unit: "ms", note: below(ping) { num($0) + " ms" })) }
+        if let wifi {
+            let w = wifi.median
+            tiles.append(ReportTile(label: L("Wi-Fi signal"), value: num(w), unit: "dBm", note: w >= -60 ? L("good") : w >= -70 ? L("fair") : L("weak")))
+        }
+        if let diskFree { tiles.append(ReportTile(label: L("Disk free"), value: num(diskFree), unit: "GB", note: diskTotal.map { L("of \(gb($0.rounded()))") } ?? "")) }
+        if let b = busiest, period != .today || log.count >= 120 {
+            tiles.append(ReportTile(label: L("Busiest hour"), value: String(format: "%02d:00", b), note: L("CPU \(pct(hours[b])) on average")))
+        }
+        doc.glance(L("At a glance"), subtitle: L("Typical values: the middle of what was measured \(r.when)"), tiles)
+
+        // ---- wat opvalt ----
+        doc.standsOut(L("Stands out"), subtitle: L("Peaks and unusual values, most important first"), marks(r, log, batteryCapacity: r.battery?.capacity),
+                      nothing: L("Nothing unusual \(r.when)."))
+
+        // ---- statistiek ----
+        var rows: [[String]] = []
+        func row(_ name: String, _ s: ReportStats?, _ f: (Double) -> String) {
+            if let s { rows.append([name, f(s.min), f(s.median), f(s.avg), f(s.p95), f(s.max)]) }
+        }
+        row(L("CPU (%)"), cpu, num)
+        row(L("GPU (%)"), gpu, num)
+        row(L("Memory in use (GB)"), ram, num)
+        row(L("Download"), down, rate)
+        row(L("Upload"), up, rate)
+        row(L("Internet ping (ms)"), ping, num)
+        row(L("Wi-Fi signal (dBm)"), wifi, num)
+        row(L("Disk free (GB)"), disk, num)
+        row(L("Temperature (°C)"), temp, num)
+        if !rows.isEmpty {
+            doc.section(L("Statistics"))
+            doc.table([L("One value per minute"), L("Lowest"), L("Median"), L("Average"), "95%", L("Highest")], rows, widths: [0.30, 0.14, 0.14, 0.14, 0.14, 0.14])
+        }
+
+        // ---- grafieken ----
+        let x1 = to.timeIntervalSince(from) / 60
+        let ticks = ReportPDF.timeTicks(from: from, to: to, locale: uiLocale)
+        func pts(_ f: (Minute) -> Double?) -> [(x: Double, y: Double)] {
+            log.map { (x: $0.time.timeIntervalSince(from) / 60, y: f($0) ?? .nan) }
+        }
+        if log.count > 1 {
+            doc.section(L("Graphs"))
+            doc.chart(L("Processor (CPU)"), x0: 0, x1: x1, ticks: ticks, yLabel: pct,
+                      [ReportSeries(name: L("CPU"), color: ReportPDF.accent, points: pts { $0.cpu }, markMax: true)], yMax: 100)
+            if let ram {
+                doc.chart(L("Memory in use"), x0: 0, x1: x1, ticks: ticks, yLabel: gb,
+                          [ReportSeries(name: L("Memory"), color: ReportPDF.accent, points: pts { $0.ramGB }, markMax: true)],
+                          yMax: memGB >= ram.max ? memGB.rounded(.up) : nil)
+            }
+            if let down {
+                let u = rateUnit(max(down.max, up?.max ?? 0))
+                doc.chart(L("Network"), x0: 0, x1: x1, ticks: ticks, yLabel: { num($0) + " " + u.unit },
+                          [ReportSeries(name: L("Download"), color: ReportPDF.accent, points: pts { $0.down.map { $0 / u.div } }, markMax: true),
+                           ReportSeries(name: L("Upload"), color: RGB.gray(0.45), points: pts { $0.up.map { $0 / u.div } }, fill: false, dashed: true)])
+            }
+            if ping != nil {
+                doc.chart(L("Internet ping"), x0: 0, x1: x1, ticks: ticks, yLabel: { num($0) + " ms" },
+                          [ReportSeries(name: L("Ping"), color: ReportPDF.accent, points: pts { $0.offline ? nil : $0.ping }, markMax: true)])
+            }
+            if let disk {
+                doc.chart(L("Disk free"), x0: 0, x1: x1, ticks: ticks, yLabel: gb,
+                          [ReportSeries(name: L("Free"), color: ReportPDF.accent, points: pts { $0.diskFreeGB })], yMax: diskTotal.map { max(disk.max * 1.25, $0 * 0.25).rounded(.up) }, height: 70)
+            }
+            if let b = busiest {
+                doc.bars(L("CPU by hour of the day (average)"), labels: (0..<24).map { String(format: "%02d", $0) },
+                         [(name: L("CPU"), color: ReportPDF.accent.tint(0.4), values: hours)], yLabel: pct, labelEvery: 2, highlight: b)
+            }
+        }
+
+        // ---- pieken en drukke momenten ----
+        if !r.peaks.isEmpty || !r.busy.isEmpty {
+            doc.section(L("Peaks and busy moments"))
+            func x(_ d: Date) -> Double { d.timeIntervalSince(from) / 60 }
+            doc.timeline(L("When"), x0: 0, x1: x1, ticks: ticks,
+                         spans: r.busy.map { (from: x($0.start), to: x($0.end), color: ReportPDF.accent) },
+                         dots: r.peaks.map { (x: x($0.at), color: $0.kind == .mem || $0.kind == .temp ? ReportPDF.danger : ReportPDF.warn) },
+                         legend: [(name: L("Busy (CPU ≥ 85%)"), color: ReportPDF.accent), (name: L("Peak"), color: ReportPDF.warn)])
+            var list: [(start: Date, row: [String])] = r.busy.map { (start: $0.start, row: [span($0.start, $0.end), L("Busy"), pct($0.cpu), $0.app ?? ""]) }
+            list += r.peaks.map { (start: $0.start, row: [span($0.start, $0.end), $0.kind.title, $0.kind.format($0.top), $0.cause ?? ""]) }
+            doc.table([L("When"), L("What"), L("How high"), L("Mostly")], list.sorted { $0.start > $1.start }.prefix(20).map { $0.row },
+                      widths: [0.30, 0.18, 0.16, 0.36], align: "LLRL")
+        }
+
+        // ---- top-apps ----
+        if !r.topCPU.isEmpty || !r.topRAM.isEmpty {
+            doc.section(L("Top apps"))
+            doc.hbars(L("Top 5 CPU"), r.topCPU.map { (label: $0.name, value: $0.cpu, text: pct($0.cpu)) }, ReportPDF.accent)
+            doc.hbars(L("Top 5 RAM"), r.topRAM.map { (label: $0.name, value: $0.mem, text: one($0.mem) + " GB") }, ReportPDF.accent.tint(0.6))
+        }
+
+        // ---- crashes ----
+        if let c = r.crashes, !c.isEmpty {
+            doc.section(L("Crashes and reports from macOS"))
+            for row in c.rows { doc.bullet("\(row.label): \(row.value)", c.panics > 0 && row.label == L("Mac restarted by a crash") ? ReportPDF.danger : ReportPDF.warn) }
+        }
+
+        // ---- bevindingen en huishouding ----
+        if !r.leaks.isEmpty || !r.runaways.isEmpty || !r.jobMinutes.isEmpty {
+            doc.section(L("Findings"))
+            for l in r.leaks { doc.bullet(L("\(l.app) grew from \(one(l.from)) to \(one(l.to)) GB in \(l.hours) h"), ReportPDF.warn, detail: span(l.start, l.end)) }
+            for w in r.runaways { doc.bullet(L("\(w.app) used a full processor core for \(mins(w.minutes))"), ReportPDF.warn, detail: span(w.start, w.end)) }
+            for (job, m) in r.jobMinutes.sorted(by: { $0.value > $1.value }) { doc.bullet(L("macOS housekeeping: \(job) for \(duration(m))"), ReportPDF.accent) }
+        }
+
+        // ---- tips ----
+        let shown = tips.filter { $0.id != "login" }
+        if !shown.isEmpty {
+            doc.section(L("Tips"))
+            for t in shown { doc.bullet(t.text.replacingOccurrences(of: "\n", with: " "), t.serious ? ReportPDF.warn : ReportPDF.accent) }
+        }
+
+        // ---- deze Mac ----
+        var facts: [(key: String, value: String)] = []
+        if let model = Diag.sysctlString("hw.model") { facts.append((key: L("Model"), value: model)) }
+        if !chip.isEmpty { facts.append((key: L("Chip"), value: chip)) }
+        facts.append((key: L("Memory"), value: "\(Int(memGB.rounded())) GB"))
+        facts.append((key: "macOS", value: macOS + (Diag.sysctlString("kern.osversion").map { " (\($0))" } ?? "")))
+        if let b = r.boot { facts.append((key: L("On for"), value: duration(Int(now.timeIntervalSince(b) / 60)))) }
+        if let diskFree, let diskTotal { facts.append((key: L("Disk"), value: L("\(num(diskTotal.rounded())) GB, \(num(diskFree.rounded())) GB free"))) }
+        if let b = r.battery { facts.append((key: L("Battery"), value: b.summary)) }
+        if let n = startupApps { facts.append((key: L("Startup items"), value: String(n))) }
+        if !r.updates.list.isEmpty { facts.append((key: L("Software updates"), value: String(r.updates.list.count))) }
+        if let f = r.first { facts.append((key: L("Fusebox measuring since"), value: span(f, f))) }
+        doc.section(L("This Mac"))
+        doc.facts(facts)
+
+        let day = DateFormatter(); day.locale = uiLocale; day.setLocalizedDateFormatFromTemplate("d MMM yyyy")
+        doc.finish(footer: L("Fusebox · Checkup report · \(day.string(from: now))"),
+                   note: L("Contains no Wi-Fi name, network addresses, computer name or user name."))
+        return doc
+    }
+
     /// Hoofdlogs van de periode in één CSV, in de huidige kolomvolgorde (ontbrekende kolommen leeg).
     fileprivate static func combinedCSV(_ p: Period, dir: URL) -> String {
         let cols = Sample.csvHeader.dropLast().split(separator: ",").map(String.init)
         var out = Sample.csvHeader
         for date in dates(p.offsets, now: Date()) {
-            guard let text = try? String(contentsOf: dir.appendingPathComponent("meterkast-\(dayName(date)).csv"), encoding: .utf8) else { continue }
+            guard let text = Logs.read(dir.appendingPathComponent("meterkast-\(dayName(date)).csv")) else { continue }
             let lines = text.split(separator: "\n")
             guard let head = lines.first else { continue }
             let idx = head.split(separator: ",").map(String.init)
@@ -756,8 +1051,15 @@ enum Analysis {
         precondition(lk.text.hasPrefix("Leaky grew from 1.0 to 5.0 GB in 4 h") && lk.app?.name == "Leaky" && lk.text.contains("restarted for 20 days") == (20 >= Diag.restartDays), lk.text)
 
         // Deelrapport: geen thuismap of gebruikersnaam
-        r3.crashes = Diag.Crashes(crashes: ["OneDrive": 3])
+        r3.crashes = Diag.Crashes(crashes: ["OneDrive": 3], panics: 2)
         let txt = shareText(r3, period: .week)
+        precondition(txt.contains("Mac restarted by a crash: kernel panic 2×"), txt)
+        r3.updates = Updates.State(list: [Updates.Update(name: "Safari", version: "26.2"), Updates.Update(name: "macOS Tahoe 26.2", version: "26.2", macOS: true)])
+        let ut = MainActor.assumeIsolated { tips(r3, current: []) }.first { $0.id == "restart" }
+        precondition(ut?.serious == true && ut?.category == "stability" && ut?.parts.head == "A macOS update is waiting (macOS Tahoe 26.2). Install it and restart to finish", "update-tip \(ut?.text ?? "geen")")
+        precondition(shareText(r3, period: .week).contains("\nSoftware updates available: 2\n") && !shareText(r3, period: .week).contains("Safari") && !txt.contains("Software updates"), "alleen het aantal")
+        let pt = MainActor.assumeIsolated { tips(r3, current: []) }.first { $0.id == "panic" }
+        precondition(pt?.serious == true && pt?.category == "stability" && pt?.text.hasPrefix("Your Mac restarted after a crash (kernel panic) 2× ") == true, "panic-tip")
         precondition(txt.contains("OneDrive: crashed 3×") && txt.contains("Leaky grew from") && txt.contains("By energy: Hog"), txt)
         precondition(!txt.contains("/Users/") && !txt.contains(NSUserName()), "privacy")
 
@@ -786,6 +1088,26 @@ enum Analysis {
         precondition(AppMonitor.creatorPid("pid 35649, WindowServer") == 35649 && AppMonitor.creatorPid("kernel") == nil, "gpu-client pid")
         precondition(AppAbout.signer("Developer ID Application: Quillo Labs B.V. (AB12CD34EF)") == "Quillo Labs B.V. (AB12CD34EF)"
                      && AppAbout.signer("macOS Software Signing") == "Apple", "ondertekend door")
+
+        // PDF-rapport: nieuwe kolommen, getallen, periodes, "Stands out" en een heel rapport
+        let gm = parseMain("tijd,cpu_pct,gpu_pct,down_Bps,up_Bps\n2026-11-16 10:00:01,5,10,1000,,\n2026-11-16 10:00:03,5,30,3000,nan\n2026-11-16 10:01:01,5,,,\n")
+        precondition(gm.count == 2 && gm[0].gpu == 20 && gm[0].down == 2000 && gm[0].up == nil && gm[1].gpu == nil && gm[1].down == nil, "gpu/netwerk-kolommen")
+        precondition(num(2.54) == "2.5" && num(3.0) == "3" && num(12.6) == "13" && num(-75) == "-75" && num(.nan) == "–", "num")
+        let noon = fm.date(from: "2026-11-17 12:00:00")!
+        precondition(range(.today, now: noon).from == Calendar.current.startOfDay(for: noon) && range(.yesterday, now: noon).to == Calendar.current.startOfDay(for: noon)
+                     && range(.week, now: noon).from == Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: noon)), "periodes")
+        var mr = r                         // 10/15 min druk, 3 geheugen, 2 heet (zie boven)
+        mr.crashes = Diag.Crashes(crashes: ["OneDrive": 3, "Mail": 1], hangs: ["Notes": 1], panics: 1)
+        mr.wifiDrops = 6; mr.prevScore = 9
+        let mk = marks(mr, m, batteryCapacity: 70)
+        precondition(mk.first?.level == 2 && mk.map(\.level) == mk.map(\.level).sorted(by: >), "volgorde \(mk.map(\.level))")
+        precondition(mk.contains { $0.text == "CPU busy (85% or more) for 10m" && $0.level == 2 && $0.detail.hasSuffix("mostly Xcode") }, "druk \(mk.map(\.text))")
+        precondition(mk.contains { $0.text == "2 apps crashed" && $0.detail == "Most: OneDrive (3×)" } && mk.contains { $0.text == "1 restart after a crash" && $0.level == 2 }, "crashes")
+        precondition(mk.contains { $0.text == "Wi-Fi dropped 6×" && $0.level == 2 } && mk.contains { $0.text == "Battery worn: 70% of original capacity" }
+                     && mk.contains { $0.text == "The score went down from 9 to 2" } && mk.count <= 14, "overig \(mk.map(\.text))")
+        precondition(marks(Report(), [], batteryCapacity: 95).isEmpty, "rustig: niets")
+        let pdf = MainActor.assumeIsolated { checkupPDF(mr, minutes: m, tips: tips(mr, current: []), period: .today, startupApps: 4, now: m[14].time.addingTimeInterval(600)) }
+        precondition(pdf.pageCount >= 2 && pdf.data(title: "Checkup").count > 2000, "checkup-pdf \(pdf.pageCount)")
         print("analyse ok")
     }
 }
@@ -851,11 +1173,11 @@ private struct AnalysisPage: View, Equatable {
         .clipped()   // niet onder de doorzichtige werkbalk doorschuiven (dan verdwijnen de tab-iconen)
         .onGeometryChange(for: Int.self) { $0.size.width >= 620 ? 2 : 1 } action: { columns = $0 }
         .onAppear { if let p = Period(rawValue: start) { period = p } }   // vaste beginstand; "last" = laatst gekozen
-        .task(id: "\(period.rawValue)#\(reload)") {
+        .task(id: "\(period.rawValue)#\(reload)#\(shown("updates"))") {
             loading = true
-            let p = period, dir = meter.logDir
+            let p = period, dir = meter.logDir, updates = shown("updates")
             if let c = Self.cache[p] { report = c }
-            let r = await Task.detached(priority: .utility) { Analysis.load(p, dir: dir) }.value
+            let r = await Task.detached(priority: .utility) { Analysis.load(p, dir: dir, updates: updates) }.value
             Self.cache[p] = r
             if p == .today { Analysis.today = (Date(), r) }   // menubalkpaneel hoeft dan niet zelf in te lezen
             report = r
@@ -905,18 +1227,22 @@ private struct AnalysisPage: View, Equatable {
                            summary: parts.isEmpty ? L("What uses energy and what keeps your Mac awake") : parts.joined(separator: " · "),
                            warn: b?.worn ?? false))
         }
-        if shown("crashes") {
-            let c = r.crashes ?? Diag.Crashes()
-            let parts = [c.crashes.isEmpty ? nil : c.crashes.count == 1 ? L("1 app crashed") : L("\(c.crashes.count) apps crashed"),
+        if shown("crashes") || shown("updates") {
+            let c = shown("crashes") ? r.crashes ?? Diag.Crashes() : Diag.Crashes()
+            let n = shown("updates") ? r.updates.list.count : 0
+            let parts = [c.panics == 0 ? nil : c.panics == 1 ? L("1 restart after a crash") : L("\(c.panics) restarts after a crash"),
+                         c.crashes.isEmpty ? nil : c.crashes.count == 1 ? L("1 app crashed") : L("\(c.crashes.count) apps crashed"),
                          c.hangs.isEmpty ? nil : L("\(c.hangs.count) stopped responding"),
-                         c.jetsam > 0 ? L("out of memory \(c.jetsam)×") : nil].compactMap { $0 }
+                         c.jetsam > 0 ? L("out of memory \(c.jetsam)×") : nil,
+                         n == 0 ? nil : Updates.headline(r.updates, now: Date()).big].compactMap { $0 }
+            let calm = shown("crashes") ? L("No crashes or hangs \(r.when)") : Updates.headline(r.updates, now: Date()).big
             g.append(Group(id: "stability", title: L("Stability"), icon: "exclamationmark.triangle",
-                           summary: parts.isEmpty ? L("No crashes or hangs \(r.when)") : parts.joined(separator: " · "), warn: !c.crashes.isEmpty || !c.hangs.isEmpty))
+                           summary: parts.isEmpty ? calm : parts.joined(separator: " · "), warn: !c.crashes.isEmpty || !c.hangs.isEmpty || c.panics > 0))
         }
         if shown("startup") || shown("disk") || shown("ssdBench") {
             let items = StartupSection.cache
-            let login = items.map { l in L("\(l.filter { $0.atLogin && !$0.orphan }.count) items start at login") }
-            let orphans = items.map { $0.filter(\.orphan).count } ?? 0
+            let login = items.map { l in L("\(l.filter { $0.atLogin && !$0.orphan && $0.enabled }.count) items start at login") }
+            let orphans = items.map { $0.filter { $0.orphan && $0.enabled }.count } ?? 0
             let free = r.diskFreeGB.map { L("\(Int($0)) GB free") }
             let parts = [login, orphans > 0 ? L("\(orphans) left behind") : nil, free].compactMap { $0 }
             g.append(Group(id: "storage", title: L("Startup & storage"), icon: "internaldrive",
@@ -1000,19 +1326,31 @@ private struct AnalysisPage: View, Equatable {
                 if shown("awake") { AwakeSection(index: 14) }
             }
         case "stability":
-            if let c = r.crashes, !c.isEmpty { part(r, tips, .crashes) }
-            else {
-                VStack(alignment: .leading, spacing: 4) {
-                    CardTitle(icon: "checkmark.seal", title: L("Crashes"), tone: 3)
-                    Headline(big: L("None"), small: L("No apps crashed or stopped responding \(r.when)"), tone: 3)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).themedRow(theme, index: 8)
+            // Smal: updates, crashes, 30 dagen onder elkaar. Breed: de lange Crashes-kaart alleen in de rechterkolom.
+            if columns == 2 {
+                cols { if shown("updates") { updatesCard(r) }; if shown("crashes") { StabilityStrip(index: 9) } } right: { if shown("crashes") { crashCard(r, tips) } }
+            } else {
+                if shown("updates") { updatesCard(r) }
+                if shown("crashes") { crashCard(r, tips); StabilityStrip(index: 9) }
             }
         case "storage":
             cols { if shown("startup") { StartupSection(index: 9) } } right: { if shown("disk") { DiskSection(index: 10); SSDHealthCard(index: 11) }; if shown("ssdBench") { SSDSpeedCard(index: 12) } }
         default:
             cols { if shown("runtime") { part(r, tips, .runtime) } } right: { if shown("log") { part(r, tips, .log) } }
             exportBar(r, tips)
+        }
+    }
+
+    private func updatesCard(_ r: Report) -> some View { UpdatesCard(state: r.updates, index: 7) { reload += 1 } }
+
+    @ViewBuilder private func crashCard(_ r: Report, _ tips: [Tip]) -> some View {
+        if let c = r.crashes, !c.isEmpty { part(r, tips, .crashes) }
+        else {
+            VStack(alignment: .leading, spacing: 4) {
+                CardTitle(icon: "checkmark.seal", title: L("Crashes"), tone: 3)
+                Headline(big: L("None"), small: L("No apps crashed or stopped responding \(r.when)"), tone: 3)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).themedRow(theme, index: 8)
         }
     }
 
@@ -1089,7 +1427,7 @@ private struct AnalysisPage: View, Equatable {
     private func exportBar(_ r: Report, _ tips: [Tip]) -> some View {
         HStack(spacing: 8) {
             Spacer()
-            Button("Share report…") { share = Analysis.shareText(r, period: period) }
+            Button("Share report…") { share = Analysis.shareText(r, period: period, startup: Startup.loginNames(StartupSection.cache ?? [])) }
             Button("Export CSV") { exportCSV() }
             Button("Export PDF") { exportPDF(r, tips) }
         }
@@ -1140,22 +1478,14 @@ private struct AnalysisPage: View, Equatable {
 
     private func exportPDF(_ r: Report, _ tips: [Tip]) {
         guard let url = save(fileStem + ".pdf", .pdf) else { return }
-        let content = VStack(alignment: .leading, spacing: 12) {
-            Text("Fusebox — \(period.label)").font(.system(size: 20, weight: .semibold))
-            Text(Date().formatted(Date.FormatStyle(date: .long, time: .shortened).locale(Locale(identifier: "en_US")))).font(.system(size: 11)).foregroundStyle(.secondary)
-            ReportSections(report: r, tips: tips, previousName: period.previousName, parts: ReportSections.Part.allCases, logDir: nil, act: nil)
+        let p = period, dir = meter.logDir
+        let startup = StartupSection.cache.map { l in l.filter { $0.atLogin && !$0.orphan && $0.enabled }.count }
+        Task {
+            // Minuutlog uit dezelfde cache als het rapport (meestal al ingelezen); tekenen zelf is licht
+            let log = await Task.detached(priority: .utility) { Analysis.minutes(p, dir: dir) }.value
+            let doc = Analysis.checkupPDF(r, minutes: log, tips: tips, period: p, startupApps: startup)
+            if !doc.write(to: url, title: L("Checkup report")) { note = L("Creating the PDF failed") }
         }
-        .padding(32).frame(width: 595, alignment: .topLeading)
-        .background(.white)
-        .foregroundStyle(Theme.minimal.text)
-        .environment(\.theme, .minimal).environment(\.colorScheme, .light)
-        var failed = false
-        ImageRenderer(content: content).render { size, draw in
-            var box = CGRect(origin: .zero, size: size)
-            guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else { failed = true; return }
-            pdf.beginPDFPage(nil); draw(pdf); pdf.endPDFPage(); pdf.closePDF()
-        }
-        if failed { note = L("Creating the PDF failed") }
     }
 }
 
@@ -1280,7 +1610,7 @@ fileprivate struct ReportSections: View {
 
     private func crashes(_ c: Diag.Crashes) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            CardTitle(icon: "exclamationmark.octagon", title: L("Crashes"), tone: c.crashes.isEmpty && c.hangs.isEmpty ? 1 : 2)
+            CardTitle(icon: "exclamationmark.octagon", title: L("Crashes"), tone: c.crashes.isEmpty && c.hangs.isEmpty && c.panics == 0 ? 1 : 2)
             let n = c.crashes.count + c.hangs.count
             if n > 0 { Headline(big: n == 1 ? L("1 app") : L("\(n) apps"), small: L("crashed or stopped responding \(report.when)"), tone: 1) }
             Capped(items: Array(c.rows.enumerated()), id: \.offset, limit: limit) { item($0.element.label, $0.element.value) }

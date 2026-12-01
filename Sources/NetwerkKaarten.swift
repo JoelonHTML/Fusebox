@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Netwerk-kaarten: Verbinding, Wi-Fi (of kabel) en Snelheidstest, boven de LAN-scanner
 //
-// Op elke kaart alleen de kerngetallen; de rest onder "Details" (per kaart onthouden). Zeldzame acties in ⋯.
+// Op elke kaart alleen de kerngetallen; de rest onder "Details" (één knop voor alle kaarten, onthouden). Zeldzame acties in ⋯.
 // Elke waarde heeft een label met uitleg (zweven of klikken), de ⓘ in de kop toont alle uitleg van die kaart.
 // Geen eigen timers: alles komt uit InternetStats.
 
@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 enum NetTerm: String, CaseIterable, Identifiable {
     case router, internet, live, jitter, lost, p95, dnsLookup
     case type, vpn, metered, ipv4, ipv6, gateway, dnsServers, ipv6Internet, publicIP
-    case signal, noise, linkSpeed, channel, standard, cable
+    case signal, noise, linkSpeed, channel, standard, security, cable, adapterMax, duplex
     case download, upload, delay, busyDelay, stability, kinds
     var id: String { rawValue }
 
@@ -38,7 +38,10 @@ enum NetTerm: String, CaseIterable, Identifiable {
         case .linkSpeed: L("Link speed")
         case .channel: L("Channel")
         case .standard: L("Standard")
+        case .security: L("Security")
         case .cable: L("Cable")
+        case .adapterMax: L("Adapter can do")
+        case .duplex: L("Duplex")
         case .download: L("Download")
         case .upload: L("Upload")
         case .delay: L("Delay")
@@ -65,13 +68,16 @@ enum NetTerm: String, CaseIterable, Identifiable {
         case .gateway: L("The address of your router, the box between your network and the internet. Open it in a browser to reach the router's settings.")
         case .dnsServers: L("The servers that turn names like apple.com into addresses. Usually your router or provider; you can change them in System Settings › Network.")
         case .ipv6Internet: L("Whether you can reach the internet over IPv6. Nice to have; without it everything still works over IPv4.")
-        case .publicIP: L("The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare when you click.")
+        case .publicIP: L("The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare and the IP registry (RIPE) when you click.")
         case .signal: L("Wi-Fi signal strength in dBm; closer to 0 is stronger. −50 is excellent, −60 good, below −70 weak.")
         case .noise: L("Noise is background radio interference. SNR is the gap between signal and noise: above 25 dB is good, below 20 dB causes errors and slowdowns.")
         case .linkSpeed: L("The speed between this Mac and the router (or switch), not your internet speed. It's usually higher than a speed test shows; on Wi-Fi it drops when the signal is weak.")
         case .channel: L("The radio channel, band and width. 5 and 6 GHz are faster and less crowded; 2.4 GHz reaches further but is often busy. Wider channels are faster.")
         case .standard: L("The Wi-Fi generation in use. Wi-Fi 6 and 7 are faster and cope better with many devices than Wi-Fi 4 or 5.")
         case .cable: L("A cable has no signal or interference to worry about, so it's usually faster and steadier than Wi-Fi. The link speed shows what the cable and port can do.")
+        case .security: L("How this Wi-Fi network is protected. WPA3 is the strongest and WPA2 is fine. With WEP, the first WPA or no security at all, others can listen in: change it in the router's settings.")
+        case .adapterMax: L("The fastest speed this network adapter supports. If the link speed is lower, the cable or the port on the router or switch is holding it back. 100 Mbit/s on a 1 Gbit/s adapter usually means a damaged cable.")
+        case .duplex: L("Full duplex means both sides can send at the same time, which is normal. Half duplex is slow and points to a bad cable or a very old hub.")
         case .download: L("How much data per second comes in: streaming, websites, downloads. Compare it with your subscription; over Wi-Fi you often get less than over a cable.")
         case .upload: L("How much data per second goes out: video calls, sending files, backups. Usually lower than download.")
         case .delay: L("The delay to the test server while the line is quiet. Below 20 ms is very good, below 50 ms fine.")
@@ -82,18 +88,24 @@ enum NetTerm: String, CaseIterable, Identifiable {
     }
 
     static let connection: [NetTerm] = [.router, .internet, .live, .jitter, .lost, .dnsLookup, .type, .vpn, .metered, .ipv4, .ipv6, .gateway, .dnsServers, .ipv6Internet, .publicIP]
-    static let wifi: [NetTerm] = [.signal, .noise, .linkSpeed, .channel, .standard]
-    static let wired: [NetTerm] = [.cable, .linkSpeed]
+    static let wifi: [NetTerm] = [.signal, .noise, .linkSpeed, .channel, .standard, .security]
+    static let wired: [NetTerm] = [.cable, .linkSpeed, .adapterMax, .duplex]
     static let speed: [NetTerm] = [.download, .upload, .delay, .busyDelay, .stability, .kinds]
+    #if os(macOS)
     static let report: [NetTerm] = [.router, .internet, .jitter, .lost, .p95, .dnsLookup, .download, .upload, .delay, .busyDelay, .stability, .signal, .noise, .linkSpeed]
+    #else   // iPhone: geen wifi-signaal, ruis of linksnelheid (iOS geeft die niet)
+    static let report: [NetTerm] = [.router, .internet, .jitter, .lost, .p95, .dnsLookup, .download, .upload, .delay, .busyDelay, .stability]
+    #endif
 }
 
 // MARK: Uitleg-bouwstenen
 
 /// Label met uitleg: na 0,4 s zweven een klein popover (stippellijn als hint), klikken zet het vast (ook voor toetsenbord).
 struct TermLabel: View {
-    let term: NetTerm
-    var title: String? = nil
+    let label: String, item: (title: String, text: String)
+    init(term: NetTerm, title: String? = nil) { label = title ?? term.title; item = (term.title, term.text) }
+    /// Zelfde label voor een waarde die geen netwerkterm is ("More details" op Live).
+    init(_ title: String, hint: String) { label = title; item = (title, hint) }
     @Environment(\.theme) private var theme
     @State private var hover = false
     @State private var show = false
@@ -101,7 +113,7 @@ struct TermLabel: View {
 
     var body: some View {
         Button { pinned.toggle(); show = pinned } label: {
-            Text(title ?? term.title).underline(hover, pattern: .dot, color: theme.onRow(true).opacity(0.7))
+            Text(label).underline(hover, pattern: .dot, color: theme.onRow(true).opacity(0.7))
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -111,36 +123,41 @@ struct TermLabel: View {
             } else if !pinned { show = false }
         }
         .onChange(of: show) { if !show { pinned = false } }
-        .popover(isPresented: $show, arrowEdge: .bottom) { TermsPopover(terms: [term]) }
-        .accessibilityHint(term.text)
+        .popover(isPresented: $show, arrowEdge: .bottom) { TermsPopover(items: [item]) }
+        .accessibilityHint(item.text)
     }
 }
 
 /// Inhoud van de uitleg-popovers: één term (label) of alle termen van een kaart (ⓘ).
 struct TermsPopover: View {
     var title: String? = nil
-    let terms: [NetTerm]
+    let items: [(title: String, text: String)]
+    init(title: String? = nil, terms: [NetTerm], extra: [(title: String, text: String)] = []) {
+        self.title = title; items = terms.map { ($0.title, $0.text) } + extra
+    }
+    init(items: [(title: String, text: String)]) { self.items = items }
     @Environment(\.theme) private var theme
 
     var body: some View {
         let body = theme.font.font(11.5 * theme.scale, weight: .regular, style: theme.design)
         let list = VStack(alignment: .leading, spacing: 10) {
             if let title { Text(title).font(theme.label(13)).foregroundStyle(theme.text) }
-            ForEach(terms) { t in
+            ForEach(items.indices, id: \.self) { i in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).font(theme.label(11.5)).foregroundStyle(theme.text)
-                    Text(t.text).font(body).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(items[i].title).font(theme.label(11.5)).foregroundStyle(theme.text)
+                    Text(items[i].text).font(body).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(14).frame(width: 300, alignment: .leading)
         Group {
-            if terms.count > 3 { ScrollView { list }.frame(maxHeight: 460) } else { list }
+            if items.count > 3 { ScrollView { list }.frame(maxHeight: 460) } else { list }
         }
         .presentationBackground(theme.bg.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.regularMaterial))
     }
 }
 
+#if os(macOS)   // de kaarten hieronder zijn de Mac-indeling; de iPhone (ios/) deelt alleen de uitleg hierboven
 /// Kaartvorm per thema. Bij lijnen/kaal (Instrument, Minimal, Terminal) een eigen zacht kaartvlak; anders de themarij.
 private struct NetCardShape: ViewModifier {
     let theme: Theme, index: Int
@@ -164,9 +181,8 @@ struct InternetCards: View {
     @Environment(\.theme) private var theme
     @AppStorage("pingHost") private var pingHost = "1.1.1.1"
     @AppStorage("netFindNow") private var findNow = false   // gezet door "Network" in het menubalkpaneel
-    @AppStorage("netConnDetails") private var connOpen = false
-    @AppStorage("netLinkDetails") private var linkOpen = false
-    @AppStorage("netSpeedDetails") private var speedOpen = false
+    @AppStorage("netDetails") private var detailsOpen = false   // één knop klapt alle kaarten tegelijk open
+    @AppStorage("speedAllNets") private var allNets = false   // standaard alleen tests van dit netwerk
     @State private var confirmClear = false
     @State private var reportNote: String?
 
@@ -200,11 +216,11 @@ struct InternetCards: View {
     // MARK: Verbinding
 
     private var connection: some View {
-        card(L("Connection"), icon: stats.conn?.vpn == true ? "lock.shield" : "network", index: 0, terms: NetTerm.connection, open: $connOpen) {
+        card(L("Connection"), icon: stats.conn?.vpn == true ? "lock.shield" : "network", index: 0, terms: NetTerm.connection, open: $detailsOpen) {
             Button { stats.start() } label: { Label(stats.testing ? L("Testing…") : L("Test again"), systemImage: "arrow.clockwise") }
                 .disabled(stats.testing || stats.conn == nil)
-            Button { connOpen = true; stats.loadPublicIP() } label: { Label(L("Show public IP"), systemImage: "globe") }
-                .disabled(stats.publicIP != nil).help("Asks speed.cloudflare.com which address and provider you appear as")
+            Button { detailsOpen = true; stats.loadPublicIP() } label: { Label(L("Show public IP"), systemImage: "globe") }
+                .disabled(stats.publicIP != nil).help("Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to")
             Divider()
             reportItem
         } face: {
@@ -221,13 +237,14 @@ struct InternetCards: View {
             }
             if let reportNote { Text(reportNote).font(theme.label(10)).foregroundStyle(tone(false)) }
         } details: {
+            if let c = stats.conn { route(c) }
             if let c = stats.conn {
+                subhead(L("This Mac"))
                 kv(.type, c.kind == "VPN" ? "VPN" : "\(c.kind) (\(c.iface))")
                 kv(.vpn, c.vpn ? L("VPN on") : L("Off"))
                 if let m = stats.metered { kv(.metered, m ? L("Yes: macOS and apps may hold back big downloads and backups") : L("No")) }
                 kv(.ipv4, c.ipv4 ?? "–")
                 kv(.ipv6, c.ipv6.first.map { $0 + (c.ipv6.count > 1 ? " (+\(c.ipv6.count - 1))" : "") } ?? L("none"))
-                kv(.gateway, c.router.map(ipString) ?? L("unknown"), title: L("Router"))
                 kv(.dnsServers, c.dns.isEmpty ? L("unknown") : c.dns.prefix(3).joined(separator: ", "))
                 kv(.ipv6Internet, c.ipv6Internet ? L("Yes") : L("No"))
             }
@@ -239,14 +256,27 @@ struct InternetCards: View {
             } else {
                 kv(.internet, L("off (Settings)"))
             }
-            if let ip = stats.publicIP {
-                subhead(L("Public IP"))
-                kv(.publicIP, ip.ip)
-                if let isp = ip.isp { kv(.publicIP, isp, title: L("Provider")) }
-                if let place = ip.place { kv(.publicIP, place, title: L("Location")) }
-            } else if let state = stats.publicIPState {
-                status("globe", state, ok: nil).padding(.top, 4)
-            }
+        }
+    }
+
+    /// Waar je verbinding vandaan komt: Wi-Fi of kabel → router (merk, adres) → provider (naam, publiek adres, plaats).
+    @ViewBuilder private func route(_ c: NetConnection) -> some View {
+        subhead(L("Where it comes from"))
+        if let w = stats.wifi {
+            kv(.type, ["Wi-Fi", w.band, w.channel.map { L("channel \($0)") }, w.security].compactMap { $0 }.joined(separator: " · "), title: L("Via"))
+        } else {
+            kv(.type, c.kind == "Ethernet" ? L("Cable") : c.kind, title: L("Via"))
+        }
+        kv(.gateway, [stats.routerMaker, c.router.map(ipString)].compactMap { $0 }.joined(separator: " · ").ifEmpty(L("unknown")), title: L("Router"))
+        if let ip = stats.publicIP {
+            kv(.publicIP, ip.isp ?? L("unknown provider"), title: L("Provider"))
+            kv(.publicIP, ip.ip)
+            if let place = ip.place { kv(.publicIP, place, title: L("Location")) }
+        } else if let state = stats.publicIPState {
+            status("globe", state, ok: nil).padding(.top, 2)
+        } else {
+            Button { stats.loadPublicIP() } label: { NetPill(title: L("Show provider and public IP"), icon: "globe") }
+                .buttonStyle(.plain).help("Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to")
         }
     }
 
@@ -311,7 +341,7 @@ struct InternetCards: View {
 
     @ViewBuilder private var link: some View {
         if let w = stats.wifi {
-            card("Wi-Fi", icon: "wifi", index: 1, terms: NetTerm.wifi, open: $linkOpen) {
+            card("Wi-Fi", icon: "wifi", index: 1, terms: NetTerm.wifi, open: $detailsOpen) {
                 EmptyView()
             } face: {
                 HStack(alignment: .top, spacing: 18) {
@@ -338,13 +368,16 @@ struct InternetCards: View {
                 if w.rate > 0 { kv(.linkSpeed, "\(Int(w.rate)) Mbit/s") }
                 if let ch = w.channel { kv(.channel, ([String(ch)] + [w.band, w.width].compactMap { $0 }).joined(separator: " · ")) }
                 if let phy = w.phy { kv(.standard, phy) }
+                if let sec = w.security { kv(.security, sec) }
+                nearby(w)
             }
         } else {
             let c = stats.conn
             let wired = c?.kind == "Ethernet"
+            let note = c?.media?.note(linkMbit: c?.linkMbit)   // loopt de kabel onder wat de adapter kan?
             card(c == nil ? "Wi-Fi" : wired ? L("Cable") : c?.kind == "VPN" ? "VPN" : L("Network link"),
                  icon: c == nil ? "wifi.slash" : wired ? "cable.connector" : c?.kind == "VPN" ? "lock.shield" : "network",
-                 index: 1, terms: NetTerm.wired, open: nil) {
+                 index: 1, terms: NetTerm.wired, open: c?.media?.maxMbit != nil || c?.media?.duplex != nil ? $detailsOpen : nil) {
                 EmptyView()
             } face: {
                 if let c {
@@ -363,26 +396,82 @@ struct InternetCards: View {
                             Text(c.iface).font(theme.label(10)).foregroundStyle(theme.onRow(true))
                         }
                     }
+                    if let note, note.serious { status("exclamationmark.triangle.fill", note.text, ok: false) }
                 } else {
                     status("wifi.slash", L("Not connected"), ok: false)
                 }
             } details: {
-                EmptyView()
+                if let m = c?.media {
+                    if let now = c?.linkMbit { kv(.linkSpeed, EtherMedia.speed(Int(now))) }
+                    if let top = m.maxMbit { kv(.adapterMax, EtherMedia.speed(top)) }
+                    if let d = m.duplex { kv(.duplex, d) }
+                    if let note, !note.serious { Text(note.text).font(theme.label(10)).foregroundStyle(theme.onRow(true)).fixedSize(horizontal: false, vertical: true) }
+                }
             }
         }
     }
 
     private func signalOK(_ rssi: Int) -> Bool? { rssi >= -60 ? true : rssi >= -70 ? nil : false }
 
+    /// Netwerken in de buurt: een oordeel met uitleg, en de lijst (sterkste eerst). Pas na een klik (~6 s).
+    @ViewBuilder private func nearby(_ w: WifiDetail) -> some View {
+        subhead(L("Around you"))
+        let band = ["2.4 GHz": 1, "5 GHz": 2, "6 GHz": 3][w.band ?? ""]
+        if let n = stats.nearby {
+            let others = w.channel.flatMap { ch in band.map { max(0, n.crowd(channel: ch, band: $0) - 1) } }
+            let mine = n.nets.filter { $0.channel == w.channel && abs($0.rssi - w.rssi) <= 8 }.max { $0.rssi < $1.rssi }
+            VStack(alignment: .leading, spacing: 3) {
+                if let others {
+                    status(icon(others == 0 ? true : others >= 3 ? false : nil),
+                           others == 0 ? L("None share your channel") : band == 1 ? L("\(others) on or next to your channel") : L("\(others) on your channel"),
+                           ok: others == 0 ? true : others >= 3 ? false : nil)
+                        .help("Networks on the same channel take turns sending and slow each other down. Weak ones barely matter.")
+                }
+                if band == 1, let q = n.quietest24, q != w.channel {
+                    Text("Quietest 2.4 GHz channel: \(q). Your router can switch to it.").foregroundStyle(theme.onRow(true))
+                }
+                Text("\(n.nets.count) Wi-Fi networks in range").foregroundStyle(theme.onRow(true)).padding(.top, 2)
+                ForEach(Array(n.nets.sorted { $0.rssi > $1.rssi }.prefix(5).enumerated()), id: \.offset) { _, x in
+                    HStack(spacing: 6) {
+                        SignalBars(rssi: x.rssi, color: x.channel == w.channel ? theme.onRow() : theme.onRow(true))
+                        Text(L("channel \(x.channel)") + (x == mine ? " · " + L("probably yours") : ""))
+                            .foregroundStyle(x.channel == w.channel ? theme.onRow() : theme.onRow(true))
+                        Spacer(minLength: 4)
+                        Text(verbatim: "\(x.rssi) dBm").font(theme.number(10)).foregroundStyle(theme.onRow(true))
+                    }
+                }
+            }
+            .font(theme.label(11)).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: 6) {
+            Button { stats.scanNearby() } label: { NetPill(title: stats.nearby == nil ? L("Look around") : L("Look again"), icon: "dot.radiowaves.left.and.right") }
+                .buttonStyle(.plain).disabled(stats.nearbyBusy)
+                .help("Lists the Wi-Fi networks in range by channel and signal (about 6 s). Fusebox doesn't read their names.")
+            if stats.nearbyBusy { ProgressView().controlSize(.small) }
+        }
+        .padding(.top, 2)
+    }
+
     // MARK: Snelheidstest
 
+    /// Tests op de tegel: van dit netwerk, of alles ("Alle netwerken" in ⋯). Laatste 10.
+    private var shown: [SpeedResult] {
+        guard !allNets else { return Array(stats.history.prefix(10)) }
+        let here = NetInfo.current()?.networkKey
+        return Array(stats.history.filter { $0.place != nil && $0.place == here }.prefix(10))
+    }
+
     private var speed: some View {
-        card(L("Speed test"), icon: "speedometer", index: 2, terms: NetTerm.speed, open: stats.history.isEmpty ? nil : $speedOpen) {
+        let shown = shown
+        return card(L("Speed test"), icon: "speedometer", index: 2, terms: NetTerm.speed, open: shown.isEmpty ? nil : $detailsOpen,
+             extra: [(L("Data use"), L("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare)"))]) {
             reportItem
+            Toggle(L("All networks"), isOn: $allNets)
+                .help("Show speed tests from every network together, instead of only this one")
             Button(role: .destructive) { confirmClear = true } label: { Label(L("Clear history…"), systemImage: "trash") }
                 .disabled(stats.history.isEmpty).help("Deletes the saved speed tests, so fastest and average start fresh")
         } face: {
-            if let last = stats.history.first {
+            if let last = shown.first {
                 HStack(alignment: .top, spacing: 18) {
                     VStack(alignment: .leading, spacing: 1) {
                         TermLabel(term: .download, title: "↓ " + L("Download")).font(theme.label(10)).foregroundStyle(theme.onRow(true))
@@ -409,11 +498,11 @@ struct InternetCards: View {
                 Text(last.date.formatted(date: .abbreviated, time: .shortened) + " · " + kindName(last.kind))
                     .font(theme.label(10)).foregroundStyle(theme.onRow(true))
             } else if stats.speedPhase == nil {
-                Text("No speed test yet").font(theme.label(12)).foregroundStyle(theme.onRow(true))
+                Text(stats.history.isEmpty ? "No speed test yet" : "No speed test on this network yet").font(theme.label(12)).foregroundStyle(theme.onRow(true))
             }
             speedControls
         } details: {
-            if let last = stats.history.first {
+            if let last = shown.first {
                 if let d = last.downPeak { kv(.download, L("top \(mbitText(d))")) }
                 if let u = last.upPeak { kv(.upload, L("top \(mbitText(u))")) }
                 if let v = last.variation { kv(.stability, SpeedMath.stabilityText(v)) }
@@ -421,7 +510,7 @@ struct InternetCards: View {
                     let v = SpeedMath.loadVerdict(idle: idle, loaded: busy)
                     status(icon(v.ok), v.text, ok: v.ok).padding(.top, 2)
                 }
-                if stats.history.count > 1 { historyBars.padding(.top, 4) }
+                if shown.count > 1 { historyBars(shown).padding(.top, 4) }
             }
         }
         .confirmationDialog("Clear speed test history?", isPresented: $confirmClear) {
@@ -456,30 +545,28 @@ struct InternetCards: View {
                 Button { stats.requestSpeedTest(.full) } label: { NetPill(title: L("Full"), icon: "gauge.with.dots.needle.67percent") }
                     .buttonStyle(.plain).help("About 30 s, 6 connections: typical and top speed, delay while the line is busy (bufferbloat) and how steady it is.")
             }
-            Text("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare)").font(theme.label(9.5)).foregroundStyle(theme.onRow(true))
-                .fixedSize(horizontal: false, vertical: true)
         }
         if let e = stats.speedError { Text(e).font(theme.label(10)).foregroundStyle(tone(false)).fixedSize(horizontal: false, vertical: true) }
     }
 
     /// Laatste 10 metingen als staafjes (download), oudste links. Volledig = brede staaf.
-    private var historyBars: some View {
-        let list = Array(stats.history.reversed()), top = max(list.map(\.down).max() ?? 1, 1)
+    private func historyBars(_ shown: [SpeedResult]) -> some View {
+        let list = Array(shown.reversed()), top = max(list.map(\.down).max() ?? 1, 1)
         let color = blocks ? Color.white : theme.accent
         return HStack(alignment: .bottom, spacing: 3) {
             ForEach(Array(list.enumerated()), id: \.offset) { _, r in
-                Capsule().fill(color.opacity(r == stats.history.first ? 1 : 0.45))
+                Capsule().fill(color.opacity(r == shown.first ? 1 : 0.45))
                     .frame(width: r.kind == .full ? 9 : 5, height: max(3, 24 * r.down / top))
                     .help("\(r.date.formatted(date: .abbreviated, time: .shortened)) · \(kindName(r.kind)): ↓\(mbitText(r.down)) ↑\(mbitText(r.up))")
             }
-            Text("last \(list.count) · wide = Full").font(theme.label(9)).foregroundStyle(theme.onRow(true)).padding(.leading, 4)
+            Text(allNets ? "last \(list.count), all networks · wide = Full" : "last \(list.count) · wide = Full").font(theme.label(9)).foregroundStyle(theme.onRow(true)).padding(.leading, 4)
         }
         .frame(height: 26, alignment: .bottom)
     }
 
     /// Geschat verbruik: op basis van de vorige uitslag, anders het plafond (beide richtingen).
     private func usage(_ kind: SpeedKind) -> String {
-        SpeedMath.estimate(kind, last: stats.history.first).map { L("about \(bytes(Double($0)))") } ?? L("at most \(bytes(Double(kind.cap * 2)))")
+        SpeedMath.estimate(kind, last: shown.first).map { L("about \(bytes(Double($0)))") } ?? L("at most \(bytes(Double(kind.cap * 2)))")
     }
 
     private func kindName(_ k: SpeedKind?) -> String { k.map { L("\($0.title) test") } ?? L("single connection") }
@@ -505,8 +592,9 @@ struct InternetCards: View {
 
     /// Kaart: kop (icoon, titel, ⋯, ⓘ), de kerngetallen, en onderaan "Details" (alleen als er details zijn).
     private func card<M: View, F: View, D: View>(_ title: String, icon: String, index: Int, terms: [NetTerm], open: Binding<Bool>?,
+                                                  extra: [(title: String, text: String)] = [],
                                                   @ViewBuilder menu: () -> M, @ViewBuilder face: () -> F, @ViewBuilder details: () -> D) -> some View {
-        CardFrame(title: title, icon: icon, index: index, terms: terms, open: open, menu: menu(), face: face(), details: details())
+        CardFrame(title: title, icon: icon, index: index, terms: terms, open: open, extra: extra, menu: menu(), face: face(), details: details())
     }
 
     private func big(_ value: String, _ unit: String) -> some View {
@@ -555,6 +643,7 @@ struct InternetCards: View {
 private struct CardFrame<M: View, F: View, D: View>: View {
     let title: String, icon: String, index: Int, terms: [NetTerm]
     let open: Binding<Bool>?
+    var extra: [(title: String, text: String)] = []
     let menu: M, face: F, details: D
     @Environment(\.theme) private var theme
     @State private var info = false
@@ -576,7 +665,7 @@ private struct CardFrame<M: View, F: View, D: View>: View {
                     Image(systemName: "info.circle").font(.system(size: 12)).frame(width: 18, height: 18).contentShape(.rect)
                 }
                 .buttonStyle(.plain).foregroundStyle(theme.onRow(true)).help("What these numbers mean")
-                .popover(isPresented: $info, arrowEdge: .bottom) { TermsPopover(title: L("What the numbers mean"), terms: terms) }
+                .popover(isPresented: $info, arrowEdge: .bottom) { TermsPopover(title: L("What the numbers mean"), terms: terms, extra: extra) }
             }
             face
             if let open {
@@ -604,7 +693,7 @@ private struct CardFrame<M: View, F: View, D: View>: View {
 }
 
 /// Vier streepjes zoals in de menubalk: hoe sterker het signaal, hoe meer gevuld.
-private struct SignalBars: View {
+struct SignalBars: View {
     let rssi: Int, color: Color
     @Environment(\.theme) private var theme
     var body: some View {
@@ -618,3 +707,4 @@ private struct SignalBars: View {
         .accessibilityLabel(Text(verbatim: "\(level)/4"))
     }
 }
+#endif

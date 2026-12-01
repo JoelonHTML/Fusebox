@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import CryptoKit
 
 // MARK: - Automatisch bijwerken via GitHub Releases
@@ -18,12 +19,15 @@ import CryptoKit
     private var latest: (tag: String, build: Int, zip: URL)?
 
     static var repo: String? { Bundle.main.object(forInfoDictionaryKey: "FuseboxUpdateRepo") as? String }
-    static var currentBuild: Int { Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0 }
+    nonisolated static var currentBuild: Int { Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0 }
     static var currentVersion: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         return "\(v)\(v.hasPrefix("0.") ? " beta" : "") (\(currentBuild))"
     }
-    private var auto: Bool { UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true }
+    /// Vanzelf installeren alleen vanuit een Programma's-map (niet vanuit Downloads, een bouwmap of een door macOS verplaatste kopie): daar alleen melden.
+    private var auto: Bool {
+        (UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true) && Installer.isInApplications(Bundle.main.bundleURL.resolvingSymlinksInPath())
+    }
 
     // MARK: Changelog (release-notes van GitHub, zo hoef je ze maar op één plek te schrijven)
 
@@ -72,13 +76,27 @@ import CryptoKit
     /// Eén keer bij het opstarten aanroepen.
     func start() {
         guard Self.repo != nil, timer == nil else { return }
+        // Draaide de vorige update terug (waakhond of rollBackIfNeverConfirmed)? Die build niet nog eens vanzelf proberen, en één melding.
+        if let bad = Self.takeFailed(.live) {
+            UserDefaults.standard.set(bad.build, forKey: "failedUpdateBuild")
+            if UserDefaults.standard.bool(forKey: "notify") {
+                Notify.send(title: L("Fusebox went back to the previous version"),
+                            body: bad.version.isEmpty ? L("The update didn't start properly. Fusebox will not try that version again automatically.")
+                                : L("The update didn't start properly. Fusebox will not try version \(bad.version) again automatically."))
+            }
+        }
+        // 3 s in leven met een werkende main-runloop = deze versie start: marker en back-up weg. Netjes afsluiten binnen die 3 s telt ook.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Self.confirm() }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in Self.confirm() }
         announceIfUpdated()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.announceIfUpdated(retry: true) }   // release komt vaak net na de build
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.check(userInitiated: false) }
         let t = Timer(timeInterval: 15 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 // Low impact: één keer per uur is genoeg
                 if LowImpact.on, let last = self?.lastCheck, Date().timeIntervalSince(last) < 55 * 60 { return }
                 self?.check(userInitiated: false)
+                self?.announceIfUpdated(retry: true)   // release van deze build nog niet gezien? nu misschien wel
             }
         }
         t.tolerance = 60   // 4 vragen per uur; GitHub staat er 60 per uur toe zonder inloggen
@@ -122,22 +140,30 @@ import CryptoKit
                     body: auto ? L("Installing now. Fusebox restarts in a moment.") : L("Open Settings › About to install it."))
     }
 
-    /// Eerste start na een update: één melding met in een paar woorden wat er nieuw is, knop naar de changelog.
-    private func announceIfUpdated() {
-        let d = UserDefaults.standard, seen = d.integer(forKey: "lastSeenBuild"), now = Self.currentBuild
-        d.set(now, forKey: "lastSeenBuild")
-        // Verse installatie (setup nog niet gedaan): niets melden. Oudere versies onthielden de build nog niet (seen = 0).
-        guard now > seen, seen > 0 || d.bool(forKey: "setupDone"), d.bool(forKey: "notify"), let repo = Self.repo else { return }
+    /// Eerste start na een update: een venster in Fusebox met wat er nieuw is (WhatsNew), uit de release-notes op GitHub.
+    /// Staat de release nog niet op GitHub (eigen build gestart vóór het publiceren)? Dan blijft hij "te melden" en kijkt
+    /// elke updatecheck opnieuw, hooguit een dag lang (een testbuild zonder release meldt dus nooit iets).
+    private func announceIfUpdated(retry: Bool = false) {
+        let d = UserDefaults.standard, now = Self.currentBuild
+        if !retry {
+            let seen = d.integer(forKey: "lastSeenBuild")
+            d.set(now, forKey: "lastSeenBuild")
+            // Verse installatie (setup nog niet gedaan): niets melden. Oudere versies onthielden de build nog niet (seen = 0).
+            guard now > seen, seen > 0 || d.bool(forKey: "setupDone") else { return }
+            d.set(now, forKey: "whatsNewPending"); d.set(Date(), forKey: "whatsNewSince")
+        }
+        guard d.integer(forKey: "whatsNewPending") == now, let repo = Self.repo else { return }
+        if let since = d.object(forKey: "whatsNewSince") as? Date, Date().timeIntervalSince(since) > 86400 { d.removeObject(forKey: "whatsNewPending"); return }
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=10")!, timeoutInterval: 20)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Fusebox-Updater", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { data, _, _ in
             let list = Self.parseReleases(data)
-            let mine = list.first { Self.buildNumber(in: $0.id) == now } ?? list.first
-            let version = mine.map { Self.pretty($0.id) } ?? ""
-            Notify.send(title: version.isEmpty ? L("Fusebox updated") : L("Fusebox updated to \(version)"),
-                        body: mine.map { Self.summary($0.notes) }.flatMap { $0.isEmpty ? nil : $0 } ?? L("See what's new in Settings › About."),
-                        category: Notify.whatsNew)
+            let mine = list.first { Self.buildNumber(in: $0.id) == now }   // eigen (test)build zonder release: geen venster
+            guard let mine else { return }
+            UserDefaults.standard.removeObject(forKey: "whatsNewPending")
+            let item = WhatsNew.Item(version: Self.pretty(mine.id), points: WhatsNew.points(mine.notes))
+            Task { @MainActor in WhatsNew.shared.item = item }
         }.resume()
     }
 
@@ -198,22 +224,142 @@ import CryptoKit
     }
 
     private func replaceAndRelaunch(with newApp: URL) {
-        let current = Bundle.main.bundleURL
-        do {
-            _ = try FileManager.default.replaceItemAt(current, withItemAt: newApp, backupItemName: nil, options: [])
-        } catch {
-            try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
+        let p = Paths.live, fm = FileManager.default, tmp = newApp.deletingLastPathComponent()
+        func fail(_ why: String) {
+            try? fm.removeItem(at: tmp)
+            try? fm.removeItem(at: p.backup.deletingLastPathComponent())
             if let b = latest?.build { UserDefaults.standard.set(b, forKey: "failedUpdateBuild") }
-            state = .failed(L("Couldn't replace the app: \(error.localizedDescription)"))
-            return
+            state = .failed(why)
         }
-        try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())   // lege tijdelijke map opruimen
-        // Pas starten als dit proces echt weg is (afsluiten kan >1 s duren: logboek, ventilator-helper)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"", current.path, String(getpid())]
-        try? p.run()
+        // Eerst een kopie van de huidige app (APFS-kloon, kost niets). Lukt dat niet (schijf vol): niet bijwerken.
+        do { try Self.backUp(p) } catch { return fail(L("Couldn't back up the current version")) }
+        do {
+            _ = try fm.replaceItemAt(p.app, withItemAt: newApp, backupItemName: nil, options: [])
+        } catch {
+            return fail(L("Couldn't replace the app: \(error.localizedDescription)"))
+        }
+        try? fm.removeItem(at: tmp)   // lege tijdelijke map opruimen
+        let build = latest?.build ?? 0
+        try? JSONEncoder().encode(Marker(build: build, from: Self.currentBuild, at: Int(Date().timeIntervalSince1970))).write(to: p.marker)
+        Self.relaunch(p, failedNote: latest?.tag ?? String(build))
         NSApp.terminate(nil)
+    }
+
+    // MARK: Terugdraaien als een update niet start
+    //
+    // Vóór het vervangen gaat er een kopie van de huidige app naar update-previous/, daarna komt de marker update-pending.
+    // De nieuwe versie wist beide zodra ze 3 s draait (confirm). Staat de marker er dan nog, dan zet de waakhond in het
+    // herstartscript de vorige versie terug (na 20 s; vangt ook crashes vóór er Swift-code draait), en anders doet de
+    // volgende start dat (rollBackIfNeverConfirmed). Beide schrijven update-failed; de oude versie leest dat in start().
+
+    struct Paths {
+        let app: URL, dir: URL
+        var backup: URL { dir.appendingPathComponent("update-previous/Fusebox.app") }
+        var marker: URL { dir.appendingPathComponent("update-pending") }
+        var failed: URL { dir.appendingPathComponent("update-failed") }
+        static var live: Paths {
+            Paths(app: Bundle.main.bundleURL,
+                  dir: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Fusebox"))
+        }
+    }
+    /// update-pending: {"build": nieuw, "from": oud, "at": epoch}
+    struct Marker: Codable, Equatable { let build: Int, from: Int, at: Int }
+
+    nonisolated static func readMarker(_ p: Paths) -> Marker? {
+        (try? Data(contentsOf: p.marker)).flatMap { try? JSONDecoder().decode(Marker.self, from: $0) }
+    }
+
+    /// Spiegel van UpdateSafety.ShouldRollBack (Windows): marker van déze build, ouder dan 2 min, en er is iets om terug te zetten.
+    nonisolated static func shouldRollBack(markerAge: TimeInterval, backupExists: Bool, markerBuild: Int, currentBuild: Int) -> Bool {
+        backupExists && markerBuild == currentBuild && markerAge > 120
+    }
+
+    nonisolated static func backUp(_ p: Paths) throws {
+        let fm = FileManager.default, dir = p.backup.deletingLastPathComponent()
+        try? fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        do { try fm.copyItem(at: p.app, to: p.backup) } catch { try? fm.removeItem(at: dir); throw error }
+    }
+
+    /// Deze versie draait echt: marker, back-up en uitgepakte resten weg. Alleen op de main queue (bewijs dat de runloop werkt).
+    nonisolated static func confirm(_ p: Paths = .live, build: Int = currentBuild, temp: URL = FileManager.default.temporaryDirectory) {
+        let fm = FileManager.default
+        if let m = readMarker(p), m.build != build { return }   // marker van een andere build (de update die nu klaarstaat): niet van ons
+        try? fm.removeItem(at: p.marker)
+        try? fm.removeItem(at: p.backup.deletingLastPathComponent())
+        for f in (try? fm.contentsOfDirectory(atPath: temp.path)) ?? [] where f.hasPrefix("fusebox-update-") {
+            try? fm.removeItem(at: temp.appendingPathComponent(f))
+        }
+    }
+
+    /// Vorige versie terugzetten: slechte app opzij, back-up op zijn plek, marker weg, update-failed voor de oude versie.
+    /// false = niets veranderd (back-up zonder geldige handtekening, of verplaatsen lukte niet): dan blijft de nieuwe staan.
+    nonisolated static func restore(_ p: Paths, badBuild: Int, verify: (URL) -> Bool = signed) -> Bool {
+        let fm = FileManager.default, bad = p.backup.appendingPathExtension("bad")
+        guard verify(p.backup) else { return false }
+        try? fm.removeItem(at: bad)
+        do { try fm.moveItem(at: p.app, to: bad) } catch { return false }
+        do { try fm.moveItem(at: p.backup, to: p.app) } catch { try? fm.moveItem(at: bad, to: p.app); return false }
+        try? fm.removeItem(at: p.marker)
+        try? Data(String(badBuild).utf8).write(to: p.failed)
+        try? fm.removeItem(at: p.backup.deletingLastPathComponent())   // met de slechte versie erin
+        return true
+    }
+
+    nonisolated static func signed(_ app: URL) -> Bool {
+        (try? run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])) != nil
+    }
+
+    /// Tweede laag, vóór er UI is (Entry.main): deze build is ooit gestart maar heeft nooit bevestigd → vorige versie terug en die starten.
+    nonisolated static func rollBackIfNeverConfirmed(_ p: Paths = .live) {
+        guard let m = readMarker(p), Installer.isInApplications(p.app.resolvingSymlinksInPath()),
+              shouldRollBack(markerAge: Date().timeIntervalSince1970 - Double(m.at), backupExists: FileManager.default.fileExists(atPath: p.backup.path),
+                             markerBuild: m.build, currentBuild: currentBuild),
+              restore(p, badBuild: m.build) else { return }
+        relaunch(p)
+        exit(0)
+    }
+
+    /// Wacht tot dit proces echt weg is (afsluiten kan >1 s duren: logboek, ventilator-helper) en start de app.
+    /// Na een update (met $2…) ook de waakhond: staat de marker er na 20 s nog en draait de app niet, dan startte de nieuwe
+    /// versie niet → vorige versie terugzetten (alleen met geldige handtekening) en die openen. Het script gooit zelf niets weg:
+    /// de teruggezette versie ruimt op (takeFailed wist de marker, confirm de map update-previous met de slechte kopie erin).
+    /// "Draait niet" = geen proces uit Contents/MacOS van die app (de ventilator-helper staat in Resources); letterlijk vergeleken,
+    /// want pgrep -f leest haakjes of een + in de mapnaam als patroon. Zo telt een app die nog bezig is met starten niet als mislukt.
+    /// $0 app, $1 pid, $2 marker, $3 back-up, $4 update-failed, $5 wat daarin komt (tag of bouwnummer). Paden nooit in de scripttekst.
+    nonisolated static let relaunchScript = """
+        while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+        /usr/bin/open "$0"
+        [ -n "$2" ] || exit 0
+        sleep 20
+        [ -e "$2" ] || exit 0
+        /bin/ps -axo comm= | /usr/bin/grep -qF -- "$0/Contents/MacOS/" && exit 0
+        /usr/bin/codesign --verify --deep --strict "$3" || exit 0
+        mv "$0" "$3.bad" || exit 0
+        mv "$3" "$0" || { mv "$3.bad" "$0"; exit 0; }
+        printf %s "$5" > "$4"
+        /usr/bin/open "$0"
+        """
+
+    nonisolated static func relaunch(_ p: Paths, failedNote: String? = nil) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", relaunchScript, p.app.path, String(getpid())]
+            + (failedNote.map { [p.marker.path, p.backup.path, p.failed.path, $0] } ?? [])
+        try? proc.run()
+    }
+
+    /// update-failed lezen en weggooien, samen met de marker van die update → (bouwnummer, "0.14 beta" of "" als alleen het nummer bekend is).
+    nonisolated static func takeFailed(_ p: Paths) -> (build: Int, version: String)? {
+        guard let s = try? String(contentsOf: p.failed, encoding: .utf8) else { return nil }
+        try? FileManager.default.removeItem(at: p.failed)
+        try? FileManager.default.removeItem(at: p.marker)
+        return failedInfo(s)
+    }
+    nonisolated static func failedInfo(_ s: String) -> (build: Int, version: String)? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let b = Int(t) { return (b, "") }
+        return buildNumber(in: t).map { ($0, pretty(t)) }
     }
 
     // MARK: Puur (testbaar)
@@ -288,6 +434,128 @@ import CryptoKit
         precondition(parseRelease(Data(evil.utf8)) == nil, "alleen https van GitHub")
         let other = #"{"tag_name":"v9-209912312359","assets":[{"name":"Fusebox.zip","browser_download_url":"https://github.com/someone/else/releases/download/v9/Fusebox.zip"}]}"#
         precondition(parseRelease(Data(other.utf8), repo: "x/y") == nil && parseRelease(Data(json.utf8), repo: "x/y") != nil, "alleen eigen repo")
+        rollbackSelfTest()
         print("updater ok")
+    }
+
+    /// Terugdraaien: beslissing, marker, en back-up → bevestigen / terugzetten in een tijdelijke map (nooit de echte paden).
+    nonisolated static func rollbackSelfTest() {
+        precondition(!shouldRollBack(markerAge: 30, backupExists: true, markerBuild: 7, currentBuild: 7), "marker te vers")
+        precondition(shouldRollBack(markerAge: 180, backupExists: true, markerBuild: 7, currentBuild: 7), "3 min, zelfde build")
+        precondition(!shouldRollBack(markerAge: 180, backupExists: false, markerBuild: 7, currentBuild: 7), "geen back-up")
+        precondition(!shouldRollBack(markerAge: 180, backupExists: true, markerBuild: 8, currentBuild: 7), "andere build")
+        precondition(failedInfo("v0.14-beta-202611241200\n").map { $0 == (202611241200, "0.14 beta") } == true
+                     && failedInfo("1").map { $0 == (1, "") } == true && failedInfo("rommel") == nil, "update-failed")
+
+        let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent("fusebox-selftest-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let p = Paths(app: root.appendingPathComponent("cur/Fusebox.app"), dir: root.appendingPathComponent("data"))
+        let x = p.app.appendingPathComponent("x"), temp = root.appendingPathComponent("tmp")
+        func put(_ text: String) { try! fm.createDirectory(at: p.app, withIntermediateDirectories: true); try! Data(text.utf8).write(to: x) }
+        func marker(_ build: Int) { try! JSONEncoder().encode(Marker(build: build, from: 6, at: 1_795_000_000)).write(to: p.marker) }
+        let exists = { (u: URL) in fm.fileExists(atPath: u.path) }
+
+        // Zoals replaceAndRelaunch: back-up van "old", app wordt "new", marker erbij
+        put("old"); try! backUp(p); put("new"); marker(7)
+        precondition(readMarker(p) == Marker(build: 7, from: 6, at: 1_795_000_000), "marker heen en terug")
+        precondition((try? JSONDecoder().decode(Marker.self, from: Data(#"{"build": 7, "from": 6, "at": 1795000000}"#.utf8))) == readMarker(p), "marker-JSON")
+
+        // Bevestigen: niet door een andere build; wel door de nieuwe (marker, back-up en uitgepakte resten weg)
+        try! fm.createDirectory(at: temp.appendingPathComponent("fusebox-update-rest"), withIntermediateDirectories: true)
+        confirm(p, build: 6, temp: temp)
+        precondition(exists(p.marker) && exists(p.backup), "andere build bevestigt niet")
+        confirm(p, build: 7, temp: temp)
+        precondition(!exists(p.marker) && !exists(p.backup) && (try! fm.contentsOfDirectory(atPath: temp.path)).isEmpty, "bevestigd")
+
+        // Terugzetten: ongeldige back-up → niets veranderd; geldige → "old" terug, slechte kopie en marker weg, update-failed voor de oude versie
+        put("old"); try! backUp(p); put("new"); marker(7)
+        precondition(!restore(p, badBuild: 7, verify: { _ in false }) && (try! String(contentsOf: x, encoding: .utf8)) == "new" && exists(p.backup), "ongeldige back-up")
+        precondition(restore(p, badBuild: 7, verify: { _ in true }) && (try! String(contentsOf: x, encoding: .utf8)) == "old", "teruggezet")
+        precondition(!exists(p.marker) && !exists(p.backup.deletingLastPathComponent()), "opgeruimd")
+        precondition(takeFailed(p).map { $0 == (7, "") } == true && !exists(p.failed) && takeFailed(p) == nil, "update-failed één keer")
+
+        // Na de waakhond (script): marker staat er nog, update-failed bevat de tag, slechte kopie in update-previous → de oude versie ruimt op
+        marker(7); try! Data("v0.14-beta-202611241200".utf8).write(to: p.failed)
+        try! fm.createDirectory(at: p.backup.appendingPathExtension("bad"), withIntermediateDirectories: true)
+        precondition(takeFailed(p).map { $0 == (202611241200, "0.14 beta") } == true && !exists(p.marker), "waakhond: marker weg")
+        confirm(p, build: 6, temp: temp)
+        precondition(!exists(p.backup.deletingLastPathComponent()), "waakhond: slechte kopie weg")
+    }
+}
+
+// MARK: - Wat is er nieuw: rustig venster na een update (over het hoofdvenster)
+
+@MainActor
+final class WhatsNew: ObservableObject {
+    static let shared = WhatsNew()
+    struct Item: Identifiable { let id = UUID(); let version: String; let points: [Point] }
+    struct Point: Equatable { let title: String; var texts: [String] }
+    @Published var item: Item?
+
+    /// Release-notes → punten: "- Titel: uitleg" wordt titel + uitleg; zonder ":" alleen een titel. Losse regels tellen ook.
+    /// Zelfde titel vaker (twee keer "Network: …"): één kopje met de uitleg eronder, op volgorde van eerste keer.
+    nonisolated static func points(_ notes: String) -> [Point] {
+        var out: [Point] = []
+        for line in notes.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.isEmpty && !line.hasPrefix("#") {
+            let b = line.hasPrefix("- ") || line.hasPrefix("* ") ? String(line.dropFirst(2)) : line
+            let r = b.firstRange(of: ": ") ?? b.firstRange(of: " — ")
+            let title = r.map { String(b[..<$0.lowerBound]) } ?? b, text = r.map { String(b[$0.upperBound...]) }
+            if let i = out.firstIndex(where: { $0.title == title }) { if let text { out[i].texts.append(text) } }
+            else { out.append(Point(title: title, texts: text.map { [$0] } ?? [])) }
+        }
+        return out
+    }
+
+    static func selfTest() {
+        let p = points("- Network: old scans turn grey\n- Faster tab switch\n- Network: speed per network\n\n## Fixes\nAverage never wraps — on all tiles")
+        precondition(p == [Point(title: "Network", texts: ["old scans turn grey", "speed per network"]), Point(title: "Faster tab switch", texts: []),
+                           Point(title: "Average never wraps", texts: ["on all tiles"])], "wat is er nieuw \(p)")
+    }
+}
+
+struct WhatsNewView: View {
+    let item: WhatsNew.Item
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("What's new").font(.system(size: 17, weight: .semibold))
+                    Text(verbatim: "Fusebox \(item.version)").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(item.points.enumerated()), id: \.offset) { _, p in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Circle().fill(theme.accent).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.title).font(.system(size: 13, weight: .medium))
+                                ForEach(Array(p.texts.enumerated()), id: \.offset) { _, t in
+                                    Text(t).font(.system(size: 12)).foregroundStyle(.secondary)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 360)
+            HStack {
+                Button("All changes") {
+                    UserDefaults.standard.set("about", forKey: "settingsTab")
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                    dismiss()
+                }
+                Spacer()
+                Button("Continue") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
     }
 }

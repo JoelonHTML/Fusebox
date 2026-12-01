@@ -44,12 +44,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if UserDefaults.standard.bool(forKey: "notify") { Notify.ask() }
         // Eén keer (nieuwe installatie of deze update): actief om meldingen vragen, even na het openen van het venster
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { Notify.askOnce() } }
+        // Ook de andere systeemvragen meteen (na elkaar, niet tegelijk): lokaal netwerk alleen als nog nooit gevraagd, Bluetooth zolang onbeslist
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if !UserDefaults.standard.bool(forKey: "lanAsked") { LocalNetworkNudge.ask(); UserDefaults.standard.set(true, forKey: "lanAsked") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { BluetoothNudge.ask() } }
         MainActor.assumeIsolated { Updater.shared.start() }   // automatisch bijwerken via GitHub Releases
+        MainActor.assumeIsolated { BrightnessMenu.shared.start() }   // zonnetje in de menubalk (instelling "brightnessMenu")
         let d = UserDefaults.standard
         guard !d.bool(forKey: "loginRefreshedFusebox") else { return }
         d.set(true, forKey: "loginRefreshedFusebox")
         if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister(); try? SMAppService.mainApp.register() }
     }
+    /// Klik op het Dock-icoon: hoofdvenster terug. De dim-lagen van Helderheid zijn ook "zichtbare vensters",
+    /// waardoor macOS anders denkt dat er al iets openstaat en niets doet.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            guard !sender.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return true }
+            Hotkey.openMain?()
+            sender.activate()
+            return false
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !UserDefaults.standard.bool(forKey: "keepRunning")
     }
@@ -119,7 +136,9 @@ struct MeterkastApp: App {
     static func main() {
         Prefs.register()
         LaunchOnce.launched = Date()
+        if CommandLine.arguments.contains("--check-docked") { PortReader.check(); return }   // scripts/check-docked.sh: alleen lezen, geen venster
         guard CommandLine.arguments.contains("--selftest") else {
+            Updater.rollBackIfNeverConfirmed()   // update die nooit goed startte: vorige versie terug, vóór er iets van UI is
             NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { Prefs.applyDock() }
             }
@@ -129,13 +148,19 @@ struct MeterkastApp: App {
         Prefs.selfTest()
         Alert.selfTest()
         LowImpact.selfTest()
+        WifiNearby.selfTest()
+        WhatsNew.selfTest()
+        Logs.selfTest()
+        DDC.selfTest()
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
         LiveLayout.selfTest()
+        ReportPDF.selfTest()
         Analysis.selfTest()
         DiskScan.selfTest()
         Diag.selfTest()
         Diag.healthSelfTest()
+        Updates.selfTest()
         FanController.selfTest()
         FanDust.selfTest()
         ChargeLimit.selfTest()
@@ -155,6 +180,7 @@ struct MeterkastApp: App {
         precondition(LinkRate.signalText(-52, 36) == "Excellent · −52 dBm · ch 36" && LinkRate.signalText(-70, 0) == "Fair · −70 dBm", "wifi-signaal")
         precondition(NSNumber(value: UInt64(18446744073709551122)).int64Value == -494, "accustroom met teken")
         Ports.selfTest()
+        PortTree.describeSelfTest()
         SelfLog.selfTest()
         Spark.selfTest()
         Peaks.selfTest()
@@ -162,6 +188,8 @@ struct MeterkastApp: App {
         Installed.selfTest()
         Efficiency.selfTest()
         NetConnection.selfTest()
+        EtherMedia.selfTest()
+        MoreInfo.selfTest()
         Power.selfTest()
         let s = Sampler()
         _ = s.sample()

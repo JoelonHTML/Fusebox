@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreBluetooth
 
 // MARK: - Docked-pagina: bovenaan wat de Mac binnenkrijgt, daaronder per poort een korte lijst poort → kabel → lader/dock → apparaten
 //
@@ -35,7 +36,10 @@ struct PortsContent: View {
     var body: some View {
         let sums = PortSum.all(snap), displays = showDisplays ? snap.displays : []
         VStack(alignment: .leading, spacing: 14) {
-            IntoMac(snap: snap, sums: sums, displays: displays, bt: btCount).padding(.top, 2)
+            let jack = AudioJack.read()
+            let groups = PortTree.build(sums, internals: internals, displays: displays) + (jack.plugged ? [Self.jackNode(jack)] : [])
+            IntoMac(snap: snap, sums: sums, displays: displays, bt: btCount,
+                    words: PortTree.build(sums, internals: false, displays: displays).map(PortTree.describe)).padding(.top, 2)
             // Bovenaan (onder de kop): hubs en interne onderdelen van een dock tonen/verbergen
             HStack(spacing: 14) {
                 Spacer(minLength: 0)
@@ -48,9 +52,7 @@ struct PortsContent: View {
             if loaded && snap.ports.isEmpty {
                 Text("No USB-C or MagSafe ports found on this Mac.").font(theme.label(12)).foregroundStyle(theme.secondary).padding(.vertical, 20)
             }
-            // Mini-jack (3,5 mm): bij elke vernieuwing opnieuw gelezen (CoreAudio, verwaarloosbaar)
-            let jack = AudioJack.read()
-            DockedList(groups: PortTree.build(sums, internals: internals, displays: displays) + (jack.plugged ? [Self.jackNode(jack)] : []),
+            DockedList(groups: groups,
                        empty: showEmpty ? sums.filter { !$0.port.connected } : [], emptyExtra: showEmpty && !jack.plugged ? [L("Headphone jack")] : [], sums: sums,
                        wireless: wireless.groups, paired: wireless.paired)
             otherDevices
@@ -89,6 +91,7 @@ struct PortsContent: View {
 private struct IntoMac: View {
     let snap: PortsSnapshot, sums: [PortSum], displays: [DisplayInfo]
     var bt = 0
+    var words: [String] = []   // per poort één zin in gewone woorden (altijd zonder hubs, ook als die zichtbaar zijn)
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -118,6 +121,12 @@ private struct IntoMac: View {
                 if devices > 0 { stat("point.3.connected.trianglepath.dotted", "\(devices)", devices == 1 ? L("device") : L("devices")) }
                 if bt > 0 { stat("antenna.radiowaves.left.and.right", "\(bt)", "Bluetooth") }
                 if screens > 0 { stat("display.2", "\(screens)", screens == 1 ? L("display") : L("displays")).help(displays.map(Displays.line).joined(separator: "\n")) }
+            }
+            if !words.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(words, id: \.self) { Text($0) }
+                }
+                .font(theme.label(11)).foregroundStyle(theme.onRow(true)).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -282,9 +291,14 @@ enum PortTree {
     private static func device(_ d: USBDev) -> TNode {
         // USB 3-apparaat dat op USB 2-snelheid hangt: betrouwbaar teken van een rem (kabel, hub of poort)
         let slow = (d.bcd ?? 0) >= 0x300 && (d.bps ?? 0) > 0 && (d.bps ?? 0) <= 480e6
+        let power = Ports.powerNote(d)   // vroeg meer stroom dan de poort geeft, of krijgt duidelijk minder dan het kan
+        let net = d.ether?.note()        // netwerkadapter: kabel loopt onder wat de adapter kan
+        let infos = [power?.serious == false ? power?.text : nil, net?.serious == false ? net?.text : nil].compactMap { $0 }
         return TNode(id: "usb:\(d.id)", kind: .device, icon: deviceIcon(d), title: d.name, main: LinkLoad(now: d.bps, max: nil, slow: slow),
                      facts: [d.maker, d.bps.map(shortSpeed)].compactMap { $0 },
-                     warn: slow ? L("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.") : nil, usb: d)
+                     warn: slow ? L("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.")
+                         : net?.serious == true ? L("Network cable: ") + (net?.text ?? "") : power?.serious == true ? power?.text : nil,
+                     info: infos.isEmpty ? nil : infos.joined(separator: "\n\n"), usb: d)
     }
 
     /// Met "internals": de echte USB-boom. Hubs zonder iets erachter vallen weg; een hub met alleen één hub eronder wordt één regel.
@@ -297,12 +311,77 @@ enum PortTree {
         if d.leaves.isEmpty { return nil }
         if d.children.count == 1, d.children[0].hub { return usb(d.children[0], via: via + 1) }
         return TNode(id: "usb:\(d.id)", kind: .hub, icon: deviceIcon(d), title: d.name, main: LinkLoad(now: d.bps, max: nil),
-                     facts: [d.maker, via > 0 ? L("\(via + 1) hubs") : nil].compactMap { $0 }, dim: true,
+                     facts: [d.maker, via > 0 ? L("\(via + 1) hubs") : nil].compactMap { $0 },
+                     warn: Ports.budget(d.children, supplyMA: d.poolMA)?.over == true ? L("Its devices ask for more power than this hub can supply.") : nil, dim: true,
                      children: d.children.compactMap { usb($0, via: 0) }, usb: d)
     }
 
     static func shortSpeed(_ b: Double) -> String {
         switch b { case ..<100e6: "USB 1"; case ..<1e9: "USB 2"; default: "USB 3" }
+    }
+
+    /// Eén regel gewone tekst per poort, in gewone woorden i.p.v. merknamen:
+    /// "USB-C links: kabel naar dock. Laadt de Mac op. Daaraan: 2 monitoren, internetkabel, toetsenbord."
+    static func describe(_ g: TNode) -> String {
+        // Hubs zijn tussenstations, een adapter met schermen erachter telt als die schermen; grijze binnenkant (Billboard) weg.
+        func things(_ ns: [TNode]) -> [TNode] {
+            ns.flatMap { n -> [TNode] in n.kind == .hub || !n.children.isEmpty ? things(n.children) : n.dim ? [] : [n] }
+        }
+        func list(_ ns: [TNode]) -> String {
+            var order: [String] = [], count: [String: (Int, String)] = [:]
+            for n in things(ns) {
+                let w = word(n)
+                if count[w.one] == nil { order.append(w.one) }
+                count[w.one] = ((count[w.one]?.0 ?? 0) + 1, w.many)
+            }
+            return order.map { let (k, many) = count[$0]!; return k == 1 ? $0 : "\(k) \(many)" }.joined(separator: ", ")
+        }
+        let cable = g.children.first { $0.kind == .cable }
+        guard let src = cable?.children.first ?? g.children.first(where: { $0.kind == .source }) else {
+            return "\(g.title): \(list(g.children))."
+        }
+        let what = word(src).one
+        var out = cable == nil ? "\(g.title): \(what)." : L("\(g.title): cable to \(what).")
+        if src.main?.power == true { out += " " + L("It charges the Mac.") }
+        let on = list(src.children)
+        if !on.isEmpty { out += " " + L("Connected to it: \(on).") }
+        return out
+    }
+
+    /// Gewoon woord (enkel, meervoud) voor een regel, op soort en icoon.
+    static func word(_ n: TNode) -> (one: String, many: String) {
+        if n.kind == .display { return (L("monitor"), L("monitors")) }
+        if n.usb?.ether != nil { return (L("internet cable"), L("internet cables")) }
+        switch n.icon {
+        case "display": return (L("monitor"), L("monitors"))
+        case "network": return (L("internet cable"), L("internet cables"))
+        case "keyboard": return (L("keyboard"), L("keyboards"))
+        case "computermouse": return (L("mouse"), L("mice"))
+        case "rectangle.and.hand.point.up.left": return (L("trackpad"), L("trackpads"))
+        case "hifispeaker": return (L("speaker or sound card"), L("speakers or sound cards"))
+        case "headphones", "headset": return (L("headset"), L("headsets"))
+        case "sdcard": return (L("card reader"), L("card readers"))
+        case "externaldrive": return (L("external drive"), L("external drives"))
+        case "web.camera": return (L("webcam"), L("webcams"))
+        case "iphone": return (L("phone"), L("phones"))
+        case "dock.rectangle": return n.title == L("Hub") ? (L("hub"), L("hubs")) : (L("dock"), L("docks"))
+        case "powerplug.fill": return (L("charger"), L("chargers"))
+        case "bolt.horizontal.fill": return (L("Thunderbolt device"), L("Thunderbolt devices"))
+        default: return (L("USB device"), L("USB devices"))
+        }
+    }
+
+    static func describeSelfTest() {
+        var dock = TNode(id: "src", kind: .source, icon: "dock.rectangle", title: "Dock", main: LinkLoad(now: 90, max: nil, power: true))
+        var hub = TNode(id: "h", kind: .hub, icon: "", title: "Hub")
+        hub.children = [TNode(id: "k", kind: .device, icon: "keyboard", title: "Logi K120"), TNode(id: "b", kind: .device, icon: "info.circle", title: "Billboard", dim: true),
+                        TNode(id: "e", kind: .device, icon: "network", title: "AX88179")]
+        var dl = TNode(id: "dl", kind: .device, icon: "cable.connector.horizontal", title: "DisplayLink")
+        dl.children = [TNode(id: "d", kind: .display, icon: "", title: "LG"), TNode(id: "d2", kind: .display, icon: "", title: "AOC")]
+        dock.children = [dl, hub]
+        var cable = TNode(id: "c", kind: .cable, icon: "", title: "Cable"); cable.children = [dock]
+        var port = TNode(id: "p", kind: .port, icon: "", title: "USB-C"); port.children = [cable]
+        precondition(describe(port) == "USB-C: cable to dock. It charges the Mac. Connected to it: 2 monitors, keyboard, internet cable.", "docked tekst \(describe(port))")
     }
 
     static func find(_ id: String, in nodes: [TNode]) -> TNode? {
@@ -383,7 +462,7 @@ private struct DockedList: View {
                     if let picked { NodeDetails(node: picked, sums: sums) }
                     else { Text("Click a row for its details.").font(theme.label(11)).foregroundStyle(theme.onRow(true)) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).themedRow(theme)
+                .frame(maxWidth: .infinity, alignment: .leading).clipped().themedRow(theme)
             }
             .frame(minWidth: 900)
             list(inline: true).frame(maxWidth: 600, alignment: .leading)   // getallen niet ver van de namen
@@ -411,6 +490,7 @@ private struct DockedList: View {
                     }
                     .padding(.leading, 4)
                 }
+                BLENearbyView().padding(.leading, 4)
             }
         }
     }
@@ -480,6 +560,7 @@ private struct PortGroupList: View {
             // Smal venster: details onder de regel, binnen dezelfde lijnen
             if on && inline { NodeDetails(node: n, sums: sums).padding(.leading, 29).padding(.bottom, 8).transition(.opacity) }
             }
+            .clipped()   // dichtklappen: details verdwijnen achter de rand in plaats van door de regels eronder te schuiven
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -652,6 +733,97 @@ private struct Disclosure<Content: View>: View {
             .buttonStyle(.plain)
             if open { content.transition(.opacity) }
         }
+        .clipped()
+    }
+}
+
+// MARK: - Bluetooth in de buurt (alleen na een klik)
+
+/// Luistert 8 s naar Bluetooth LE-uitzendingen in de buurt: hoeveel apparaten, hoe dichtbij, en een naam als ze die zelf uitzenden.
+/// De manager pas maken bij de klik, want dan vraagt macOS één keer om Bluetooth-toestemming. Niets wordt opgeslagen.
+@MainActor
+final class BLENearby: NSObject, ObservableObject, CBCentralManagerDelegate {
+    struct Seen: Identifiable { let id: UUID; var name: String?; var rssi: Int }
+    @Published private(set) var seen: [Seen]?
+    @Published private(set) var busy = false
+    @Published private(set) var denied = false
+    private var central: CBCentralManager?
+    private var found: [UUID: Seen] = [:]
+
+    func scan() {
+        guard !busy else { return }
+        busy = true; found = [:]
+        guard let central else { central = CBCentralManager(delegate: self, queue: .main); return }   // start volgt in didUpdateState
+        if central.state == .poweredOn { start(central) } else { centralManagerDidUpdateState(central) ; busy = false }
+    }
+
+    private func start(_ c: CBCentralManager) {
+        c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self else { return }
+            c.stopScan()
+            self.seen = self.found.values.sorted { $0.rssi > $1.rssi }
+            self.busy = false
+        }
+    }
+
+    nonisolated func centralManagerDidUpdateState(_ c: CBCentralManager) {
+        MainActor.assumeIsolated {
+            switch c.state {
+            case .poweredOn: if busy { start(c) }
+            case .unauthorized: denied = true; busy = false
+            case .poweredOff, .unsupported: busy = false; seen = []
+            default: break
+            }
+        }
+    }
+
+    nonisolated func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData a: [String: Any], rssi: NSNumber) {
+        let r = rssi.intValue, name = (a[CBAdvertisementDataLocalNameKey] as? String) ?? p.name, id = p.identifier
+        MainActor.assumeIsolated {
+            guard r < 0, r > -100 else { return }   // 127 = onbekend
+            var s = found[id] ?? Seen(id: id, rssi: r)
+            s.rssi = max(s.rssi, r)
+            if let name, !name.isEmpty { s.name = String(name.prefix(40)) }
+            found[id] = s
+        }
+    }
+}
+
+/// Ingeklapte regel onder WIRELESS: "Bluetooth nearby", met een knop om te luisteren.
+private struct BLENearbyView: View {
+    @StateObject private var ble = BLENearby()
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Disclosure(title: L("Bluetooth · nearby"), count: ble.seen?.count) {
+            VStack(alignment: .leading, spacing: 4) {
+                if ble.denied {
+                    Text("Fusebox may not use Bluetooth. Allow it under Privacy & Security › Bluetooth.").foregroundStyle(theme.warn)
+                } else if let seen = ble.seen {
+                    let close = seen.filter { $0.rssi >= -60 }.count
+                    Text(seen.isEmpty ? "Nothing nearby is sending Bluetooth signals" : "\(seen.count) devices nearby, \(close) of them close (within a few metres)")
+                        .foregroundStyle(theme.onRow())
+                    ForEach(seen.prefix(12)) { d in
+                        HStack(spacing: 6) {
+                            SignalBars(rssi: d.rssi + 10, color: theme.onRow(true))   // BLE is zwakker dan Wi-Fi: iets ruimer schalen
+                            Text(d.name ?? L("Unnamed device")).foregroundStyle(d.name == nil ? theme.onRow(true) : theme.onRow()).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(verbatim: "\(d.rssi) dBm").font(theme.number(10)).foregroundStyle(theme.onRow(true))
+                        }
+                    }
+                    if seen.count > 12 { Text("and \(seen.count - 12) more").foregroundStyle(theme.onRow(true)) }
+                }
+                HStack(spacing: 6) {
+                    Button { ble.scan() } label: { NetPill(title: ble.seen == nil ? L("Listen") : L("Listen again"), icon: "antenna.radiowaves.left.and.right") }
+                        .buttonStyle(.plain).disabled(ble.busy)
+                        .help("Listens for 8 s to Bluetooth devices around you: phones, watches, headphones, trackers. Nothing is saved.")
+                    if ble.busy { ProgressView().controlSize(.small) }
+                }
+                .padding(.top, 2)
+            }
+            .font(theme.label(11)).padding(.leading, 14)
+        }
     }
 }
 
@@ -663,10 +835,37 @@ private struct DeviceCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(dev.name, systemImage: deviceIcon(dev)).font(theme.label(14).weight(.semibold))
             if let b = dev.bps { let x = speedParts(b); BigNum(value: x.0, unit: x.1, size: 22) }
-            Text([dev.maker, dev.bps.map(Ports.usbSpeedName), dev.powerMA.map { "\($0) mA" }, String(format: "ID %04X:%04X", dev.vid, dev.pid)]
+            Text([dev.maker, dev.bps.map(Ports.usbSpeedName), String(format: "ID %04X:%04X", dev.vid, dev.pid)]
                     .compactMap { $0 }.joined(separator: " · "))
                 .font(theme.label(11)).foregroundStyle(theme.onRow(true)).fixedSize(horizontal: false, vertical: true)
+            if let n = Ports.powerNote(dev) { NoteBox(note: n) }
+            if let n = dev.ether?.note() { NoteBox(note: PortNote(text: n.text, level: n.serious ? .warn : .info)) }
+            USBPowerFacts(dev: dev)
+            if let e = dev.ether, e.linked || e.maxMbit != nil {
+                PortGroup(L("Network cable"), icon: "network") {
+                    PortFact(NetTerm.linkSpeed.title, e.linked ? e.activeMbit.map(EtherMedia.speed) ?? "–" : L("no cable connected"), help: NetTerm.linkSpeed.text)
+                    if let top = e.maxMbit { PortFact(L("Maximum"), EtherMedia.speed(top), help: NetTerm.adapterMax.text) }
+                    if e.linked, let d = e.duplex { PortFact(NetTerm.duplex.title, d, help: NetTerm.duplex.text) }
+                }
+            }
             Disclosure(title: L("All values")) { RawList(lines: dev.raw) }
+        }
+    }
+}
+
+/// USB-stroom van één apparaat of hub: toegewezen, wat het kan opnemen, wat de poort geeft. Niets als de Mac het niet meldt.
+private struct USBPowerFacts: View {
+    let dev: USBDev
+    var body: some View {
+        let shared = dev.hub ? Ports.budget(dev.children, supplyMA: dev.poolMA) : nil
+        if dev.powerMA != nil || dev.canSinkMA != nil || dev.failedMA != nil || shared != nil {
+            PortGroup(L("USB power"), icon: "bolt.fill") {
+                if let a = dev.powerMA { PortFact(L("Allocated"), Ports.powerText(a), help: L("The power this device may draw from the port (USB runs at 5 V). Most devices use less than this.")) }
+                if let c = dev.canSinkMA { PortFact(L("Can take"), Ports.powerText(c), help: L("The most this device can draw. Only Apple devices such as an iPhone or iPad report this. If it gets less, it charges slower.")) }
+                if let f = dev.failedMA, f > 1 { PortFact(L("Asked for"), Ports.powerText(f), help: L("What the device asked for but did not get, because the port or hub couldn't supply it.")) }
+                if let p = dev.portMA { PortFact(L("Port gives"), L("up to \(Ports.powerText(p))"), help: L("The most the port this device is plugged into can supply. A hub without its own power adapter has to share what it gets from the Mac.")) }
+                if let b = shared { PortFact(L("Shared out"), b.text, help: L("What this hub has allocated to the devices plugged into it, and (if the hub reports it) how much it has to share.")) }
+            }
         }
     }
 }
@@ -684,7 +883,8 @@ private struct DisplayCard: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14, alignment: .top)], alignment: .leading, spacing: 12) {
                 PortGroup(L("Picture"), icon: "display") {
                     PortFact(L("Resolution"), Displays.res(d.w, d.h) + (d.maxW == 0 ? "" : (d.maxW, d.maxH) == (d.w, d.h) ? L(" (native)") : L(" (native \(Displays.res(d.maxW, d.maxH)))")))
-                    if d.lw > 0 && (d.lw, d.lh) != (d.w, d.h) { PortFact(L("Looks like"), Displays.res(d.lw, d.lh)) }
+                    if d.lw > 0 && (d.lw, d.lh) != (d.w, d.h) { PortFact(L("Looks like"), Displays.res(d.lw, d.lh),
+                        help: L("The size macOS draws everything at. A smaller size here makes text and windows bigger; the display still uses all its pixels.")) }
                     if d.hz > 0 { PortFact(L("Refresh"), Displays.hz(d.hz) + (d.maxHz > d.hz + 1 ? L(" (can do \(Displays.hz(d.maxHz)))") : "")) }
                     PortFact(L("Scale"), d.scale >= 2 ? "\(trim(d.scale))× (Retina)" : L("1× (not Retina)"))
                     if let i = d.inches { PortFact(L("Size"), "\(trim(i))″ (\(Int(d.mmW)) × \(Int(d.mmH)) mm)") }
@@ -723,6 +923,7 @@ private struct PortDetails: View {
                 if topics.contains(.cable) && !port.isMagSafe && port.connected { cableSection }
                 if topics.contains(.power) && (!port.sources.isEmpty || port.charger != nil) { chargerSection }
                 if topics.contains(.data) && port.connected { linkSection }
+                if topics.contains(.power) && (Ports.portBudget(sum.roots) != nil || sum.devices.contains { $0.powerMA != nil }) { usbPowerSection }
                 if topics.contains(.port) { factsSection }
             }
             if topics.contains(.devices) && (!sum.roots.isEmpty || !sum.tb.isEmpty) {
@@ -787,6 +988,23 @@ private struct PortDetails: View {
         }
     }
 
+    /// Wat de apparaten in deze poort samen aan stroom toegewezen kregen, en per apparaat.
+    private var usbPowerSection: some View {
+        PortGroup(L("USB power"), icon: "bolt.fill") {
+            if let b = Ports.portBudget(sum.roots) {
+                PortFact(L("Allocated"), b.text, help: L("What the Mac has allocated to what's plugged into this port, and the most the port can supply (USB runs at 5 V). Devices usually use less than their allocation."))
+            }
+            ForEach(sum.devices.filter { $0.powerMA != nil }) { d in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(d.name).foregroundStyle(theme.onRow(true)).lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Text(Ports.powerText(d.powerMA ?? 0)).foregroundStyle(theme.onRow()).lineLimit(1).layoutPriority(1)
+                }
+                .font(theme.label(11))
+            }
+        }
+    }
+
     private var linkSection: some View {
         PortGroup(L("Measured by the Mac"), icon: "gauge.with.needle") {
             ForEach(port.links, id: \.self) { l in
@@ -839,11 +1057,15 @@ private struct PortGroup<Content: View>: View {
 /// "Naam   waarde", de waarde loopt door op de volgende regel als het smal wordt.
 private struct PortFact: View {
     let key: String, value: String
+    var help: String? = nil   // uitleg bij aanwijzen (stippellijn als hint, zoals TermLabel)
+    @State private var hover = false
     @Environment(\.theme) private var theme
-    init(_ key: String, _ value: String) { self.key = key; self.value = value }
+    init(_ key: String, _ value: String, help: String? = nil) { self.key = key; self.value = value; self.help = help }
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(key).foregroundStyle(theme.onRow(true)).frame(width: 84, alignment: .leading)
+            Text(key).underline(hover && help != nil, pattern: .dot, color: theme.onRow(true).opacity(0.7))
+                .foregroundStyle(theme.onRow(true)).frame(width: 84, alignment: .leading)
+                .onHover { hover = $0 }.help(help ?? "")
             Text(value).foregroundStyle(theme.onRow()).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
         .font(theme.label(11))
@@ -939,6 +1161,7 @@ private struct USBRow: View {
             .help("Click for all values")
             if open.contains(dev.id) { RawList(lines: dev.raw).padding(.leading, 34).transition(.opacity) }
         }
+        .clipped()
         .padding(.leading, CGFloat(min(depth, 6)) * 14)
     }
     private var detail: String {
@@ -946,7 +1169,7 @@ private struct USBRow: View {
         if let b = dev.bps { parts.append(Ports.usbSpeedName(b)) }
         if dev.hub { parts.append(dev.children.count == 1 ? L("1 device on it") : L("\(dev.children.count) devices on it")) }
         if hubs > 0 { parts.append(hubs == 1 ? L("via 1 hub") : L("via \(hubs) hubs")) }
-        if let p = dev.powerMA { parts.append(L("\(p) mA power budget")) }
+        if let p = dev.powerMA { parts.append(Ports.powerText(p)) }
         if dev.billboard { parts.append(L("billboard (mode info)")) }
         parts.append(String(format: "ID %04X:%04X", dev.vid, dev.pid))
         return parts.joined(separator: " · ")
@@ -969,8 +1192,9 @@ private struct TBRow: View {
             }
             .contentShape(.rect)
             .onTapGesture { withAnimation(.snappy(duration: 0.2)) { toggle(&open, dev.id) } }
-            if open.contains(dev.id) { RawList(lines: dev.raw).padding(.leading, 22) }
+            if open.contains(dev.id) { RawList(lines: dev.raw).padding(.leading, 22).transition(.opacity) }
         }
+        .clipped()
     }
 }
 

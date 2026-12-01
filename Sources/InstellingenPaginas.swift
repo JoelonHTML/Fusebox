@@ -107,12 +107,12 @@ struct ProcessesSettings: View {
         }
         Section("Small items") {
             Picker("Hide", selection: $small) {
-                Text("Nothing").tag("all"); Text("Idle").tag("idle"); Text("Under 1% CPU").tag("light")
+                Text("Nothing").tag("all"); Text("Idle").tag("idle"); Text("Small").tag("light")
             }
             .pickerStyle(.segmented)
             caption(small == "all" ? "Every process is listed."
                     : small == "idle" ? "Hides items using almost no CPU (< 0.05%) and under 20 MB memory. \"Show all\" brings them back."
-                    : "Hides items under 1% CPU and under 200 MB memory. \"Show all\" brings them back.")
+                    : "Hides items that use under 1% CPU and under 200 MB memory. Anything holding more memory stays visible, even when it's quiet. \"Show all\" brings them back.")
         }
     }
 }
@@ -124,12 +124,12 @@ struct CheckupSettings: View {
     @AppStorage("checkupHide") private var hide = ""
     @AppStorage("restartDays") private var restartDays = 14
 
-    /// Zelfde ids als ReportSections.Part in Analyse.swift (+ startup/disk uit Opstart.swift, drain/sleep/awake/health uit Accu.swift).
+    /// Zelfde ids als ReportSections.Part in Analyse.swift (+ startup/disk uit Opstart.swift, drain/sleep/awake/health uit Accu.swift, updates uit Stabiliteit.swift).
     /// Volgorde zoals op de pagina: samenvatting, Performance, Battery & power, Stability, Startup & storage, History.
     private static let parts = [("score", L("Health score")), ("tips", L("Tips")),
                                 ("tops", L("Top apps")), ("peaks", L("Peaks")), ("busy", L("Busy moments")), ("background", L("macOS background")),
                                 ("battery", L("Battery")), ("health", L("Battery health")), ("drain", L("Battery drain")), ("sleep", L("Sleep drain")), ("awake", L("Keeps awake")),
-                                ("crashes", L("Crashes")), ("startup", L("Startup items")), ("disk", L("Disk space")), ("ssdBench", L("SSD speed test")), ("runtime", L("Running time")), ("log", L("Log"))]
+                                ("updates", L("Software Update")), ("crashes", L("Crashes")), ("startup", L("Startup items")), ("disk", L("Disk space")), ("ssdBench", L("SSD speed test")), ("runtime", L("Running time")), ("log", L("Log"))]
 
     var body: some View {
         Section("When you open Checkup") {
