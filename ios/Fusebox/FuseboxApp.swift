@@ -61,6 +61,7 @@ enum SelfTest {
         SpeedMath.selfTest()
         InternetStats.findSelfTest()
         NetConnection.selfTest()
+        ReportPDF.selfTest()
         // Bonjour-diensten moeten vooraf in Info.plist staan, anders weigert iOS het zoeken
         let declared = Bundle.main.object(forInfoDictionaryKey: "NSBonjourServices") as? [String] ?? []
         precondition(Set(declared) == Set(NetScanner.serviceTypes), "NSBonjourServices in project.yml loopt niet gelijk met NetScanner.serviceTypes")

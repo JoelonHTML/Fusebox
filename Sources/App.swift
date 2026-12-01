@@ -155,6 +155,7 @@ struct MeterkastApp: App {
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
         LiveLayout.selfTest()
+        ReportPDF.selfTest()
         Analysis.selfTest()
         DiskScan.selfTest()
         Diag.selfTest()
