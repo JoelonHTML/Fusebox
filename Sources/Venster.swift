@@ -47,6 +47,11 @@ enum Page: String, CaseIterable, Identifiable {
 /// dan doet dit niets en is het oude gedrag terug. Weghalen zodra AppKit dit zelf goed doet.
 @MainActor enum FreeMove {
     private static var done = false
+    /// Laatste moment waarop het venster met de knop ingedrukt verplaatst werd.
+    static var dragged = Date.distantPast
+    /// Slepen, of net losgelaten: AppKit voert zijn correctie soms pas ná het loslaten uit, en dan verspringt het alsnog.
+    static var dragging: Bool { holding(pressed: NSEvent.pressedMouseButtons & 1 != 0, sinceDrag: Date().timeIntervalSince(dragged)) }
+    static func holding(pressed: Bool, sinceDrag: TimeInterval) -> Bool { pressed || sinceDrag < 1.5 }
     static func apply() {
         guard !done else { return }
         done = true
@@ -56,7 +61,7 @@ enum Page: String, CaseIterable, Identifiable {
         typealias Fn = @convention(c) (AnyObject, Selector, NSRect, AnyObject?, UnsafeMutableRawPointer?, Bool) -> Void
         let original = unsafeBitCast(method_getImplementation(m), to: Fn.self)
         let block: @convention(block) (AnyObject, NSRect, AnyObject?, UnsafeMutableRawPointer?, Bool) -> Void = { obj, r, screen, anchor, animate in
-            if NSEvent.pressedMouseButtons & 1 != 0 { return }
+            if FreeMove.dragging { return }
             original(obj, sel, r, screen, anchor, animate)
         }
         method_setImplementation(m, imp_implementationWithBlock(block))
@@ -76,10 +81,21 @@ enum Page: String, CaseIterable, Identifiable {
         typealias Fn = @convention(c) (AnyObject, Selector, NSRect, NSScreen?) -> NSRect
         let original = unsafeBitCast(method_getImplementation(m), to: Fn.self)
         let block: @convention(block) (AnyObject, NSRect, NSScreen?) -> NSRect = { obj, r, screen in
-            NSEvent.pressedMouseButtons & 1 != 0 ? r : original(obj, sel, r, screen)
+            FreeMove.dragging ? r : original(obj, sel, r, screen)
         }
         class_replaceMethod(cls, sel, imp_implementationWithBlock(block), types)
     }
+}
+
+/// Eigen (geanimeerde) maatwissel bij een tabwissel. AppKit meldt die als "live resize": zonder deze vlag werd de maat van het
+/// vorige tabblad opgeslagen als je snel wisselde, en werd de nieuwe maat overgeslagen (het venster bleef op de oude maat,
+/// de pagina viel er gedeeltelijk buiten).
+@MainActor enum OwnResize {
+    static var until = Date.distantPast
+    static var target = NSRect.zero          // waar de lopende animatie heen gaat
+    static var busy: Bool { Date() < until }
+    /// Het frame waar het venster nu staat of heen gaat: midden in een animatie meldt AppKit nog het oude frame.
+    static func frame(_ w: NSWindow) -> NSRect { busy ? target : w.frame }
 }
 
 /// Eén uitgestelde opslag van de vensterplek: elke nieuwe beweging schuift hem op, en zolang de muis nog
@@ -88,7 +104,9 @@ enum Page: String, CaseIterable, Identifiable {
     private static var pending: DispatchWorkItem?
     static func later(_ save: @escaping @MainActor () -> Void) {
         pending?.cancel()
-        let item = DispatchWorkItem { MainActor.assumeIsolated { NSEvent.pressedMouseButtons == 0 ? save() : later(save) } }
+        let item = DispatchWorkItem { MainActor.assumeIsolated {
+            if NSEvent.pressedMouseButtons == 0 { save() } else { FreeMove.dragged = Date(); later(save) }   // stil vasthouden telt ook als slepen
+        } }
         pending = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
     }
@@ -226,10 +244,11 @@ struct RootView: View {
             guard let w = window, n.object as? NSWindow === w, !w.inLiveResize else { return }
             // Tijdens het slepen komt dit bij elke pixel; elke opslag laat alle @AppStorage-weergaven en de meter
             // opnieuw rekenen en dan loopt het venster achter je muis aan. Pas na loslaten opslaan.
+            if NSEvent.pressedMouseButtons & 1 != 0 { FreeMove.dragged = Date() }
             MoveSave.later { saveTopLeft(w) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification)) { n in
-            guard let w = window, n.object as? NSWindow === w, !fullScreen(w) else { return }
+            guard let w = window, n.object as? NSWindow === w, !fullScreen(w), !OwnResize.busy else { return }   // alleen wat jij sleept
             saveTopLeft(w)
             // Live heeft zijn eigen grootte; de andere tabbladen delen er samen één
             UserDefaults.standard.set(NSStringFromSize(w.frame.size), forKey: page == .overview ? "liveSize" : "windowSize")
@@ -353,11 +372,12 @@ struct RootView: View {
     /// Naar Live: terug naar de Live-grootte die je zelf gaf. Naar een ander tabblad: de gedeelde grootte van
     /// die tabbladen (nog nooit gesleept: de huidige), minstens zo groot als dat tabblad nodig heeft. Linksboven blijft staan.
     private func resize(to p: Page) {
-        guard let w = window, !fullScreen(w), !w.inLiveResize else { return }
+        // Niet terwijl jij de maat sleept; wel midden in onze eigen animatie (de nieuwe vervangt de oude)
+        guard let w = window, !fullScreen(w), !w.inLiveResize || OwnResize.busy else { return }
         let d = UserDefaults.standard
         let saved = d.string(forKey: p == .overview ? "liveSize" : "windowSize").map(NSSizeFromString) ?? w.frame.size
         let s = NSSize(width: max(saved.width, p.minSize.width), height: max(saved.height, p.minSize.height))
-        guard s != w.frame.size else { return }
+        guard s != OwnResize.frame(w).size else { return }
         // Wordt het venster te smal voor de namen: eerst de balk inklappen, dan pas krimpen. Anders past de balk
         // onderweg niet meer, haalt macOS hem weg en zet hem met een schaal-animatie terug.
         if wide, s.width < Self.iconsWidth { setWide(false) }
@@ -389,7 +409,8 @@ struct RootView: View {
     /// tot een strookje als het laag op het scherm stond.
     private func place(_ w: NSWindow, size: NSSize, animate: Bool, topLeft: NSPoint? = nil) {
         var size = size
-        var top = topLeft?.y ?? w.frame.maxY, left = topLeft?.x ?? w.frame.minX
+        let now = OwnResize.frame(w)
+        var top = topLeft?.y ?? now.maxY, left = topLeft?.x ?? now.minX
         // Bij een opgegeven plek (opstarten): het scherm waar die plek op ligt, niet het scherm waar het venster toevallig opent
         let target = topLeft.flatMap { p in NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(NSPoint(x: p.x + 20, y: p.y - 20)) } }
         if let vf = (target ?? w.screen ?? NSScreen.main)?.visibleFrame {
@@ -398,6 +419,7 @@ struct RootView: View {
         let f = NSRect(x: left, y: top - size.height, width: size.width, height: size.height)
         // `wide` niet hier zetten: dan bouwt de werkbalk al met namen op terwijl het venster nog smal is (">>", scheve druppel)
         guard animate else { w.setFrame(f, display: true); return }
+        OwnResize.until = Date().addingTimeInterval(0.45); OwnResize.target = f
         NSAnimationContext.runAnimationGroup { ctx in      // soepel, ~0,2 s
             ctx.duration = 0.2
             ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -422,6 +444,62 @@ extension RootView {
         let (_, t2, s2) = fit(left: 10, top: 790, size: NSSize(width: 2000, height: 1200), in: vf)
         precondition(s2 == NSSize(width: 1440, height: 800) && t2 == 800, "groter dan scherm")
         print("vensterplek ok")
+    }
+}
+
+/// Het hoofdvenster blijft waar je het laatst had. Alleen als die plek op geen enkel aangesloten scherm meer ligt
+/// (MacBook van de externe schermen gehaald), komt het linksboven op het scherm waar je muis is: anders opende het
+/// "nergens". Ook bij een klik op het Dock-icoon terwijl het geminimaliseerd of op een ander bureaublad staat.
+@MainActor enum BringBack {
+    static var main: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true && $0.canBecomeMain } }
+
+    /// Venster naar voren (Dock-icoon, sneltoets). false = er is geen open hoofdvenster: dan moet de aanroeper het openen.
+    @discardableResult static func show() -> Bool {
+        guard let w = main, w.isVisible || w.isMiniaturized else { return false }
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        rescue(w)
+        // Ander bureaublad (alleen zonder "Altijd bovenop", dat staat al op elk bureaublad): even meeverhuizen
+        let behavior = w.collectionBehavior
+        if !w.isOnActiveSpace, !behavior.contains(.canJoinAllSpaces) {
+            w.collectionBehavior = behavior.union(.moveToActiveSpace)
+            w.makeKeyAndOrderFront(nil)
+            w.collectionBehavior = behavior
+        } else {
+            w.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+
+    /// Ligt het venster buiten alle schermen, dan terug in beeld. Na het openen en na elke schermwijziging.
+    static func rescue(_ window: NSWindow? = nil) {
+        guard let w = window ?? main, w.isVisible, !w.styleMask.contains(.fullScreen),
+              lost(w.frame, screens: NSScreen.screens.map(\.frame)) else { return }
+        let mouse = NSEvent.mouseLocation
+        guard let target = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        w.setFrame(placed(w.frame.size, in: target.visibleFrame), display: true)
+    }
+
+    /// Kwijt = de titelbalk (linksboven) ligt op geen enkel scherm: dan kun je het venster ook niet terugslepen.
+    static func lost(_ f: NSRect, screens: [NSRect]) -> Bool {
+        let grip = NSPoint(x: f.minX + 20, y: f.maxY - 20)
+        return !screens.contains { $0.insetBy(dx: -1, dy: -1).contains(grip) }
+    }
+
+    static func placed(_ size: NSSize, in vf: NSRect) -> NSRect {
+        let (l, t, s) = RootView.fit(left: vf.minX + 40, top: vf.maxY - 40, size: size, in: vf)
+        return NSRect(x: l, y: t - s.height, width: s.width, height: s.height)
+    }
+
+    static func selfTest() {
+        let mac = NSRect(x: 0, y: 0, width: 1710, height: 1107), ext = NSRect(x: 1710, y: 0, width: 2560, height: 1440)
+        let onExt = NSRect(x: 2200, y: 500, width: 970, height: 730)
+        precondition(!lost(onExt, screens: [mac, ext]), "op het externe scherm: blijft staan")
+        precondition(lost(onExt, screens: [mac]), "extern scherm weg: kwijt")
+        precondition(!lost(NSRect(x: 1500, y: 300, width: 970, height: 730), screens: [mac]), "half buiten beeld maar titelbalk zichtbaar: blijft staan")
+        let p = placed(onExt.size, in: NSRect(x: 0, y: 0, width: 1710, height: 1040))
+        precondition(p.minX == 40 && p.maxY == 1000 && p.size == onExt.size, "terug linksboven op de MacBook")
+        precondition(FreeMove.holding(pressed: false, sinceDrag: 0.5) && !FreeMove.holding(pressed: false, sinceDrag: 3), "net losgelaten: niet corrigeren")
+        print("venster terughalen: ok")
     }
 }
 

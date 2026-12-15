@@ -77,12 +77,15 @@ final class AppMonitor: ObservableObject {
     @Published var apps: [AppUsage] = []      // hoogste processor eerst; gezet door Meter
     private var last: [pid_t: (cpu: UInt64, energy: UInt64, rd: UInt64, wr: UInt64, gpu: UInt64)] = [:]
     private var lastTime = DispatchTime.now()
-    private var info: [pid_t: (key: String, path: String)] = [:]
+    private var info: [pid_t: (key: String, own: String, owner: pid_t, ownerPath: String)] = [:]
     private var names: [String: (name: String, explanation: String, kind: AppUsage.Kind, icon: NSImage?)] = [:]
     private let cores = Double(ProcessInfo.processInfo.activeProcessorCount)
     private let tick: Double = { var t = mach_timebase_info(); mach_timebase_info(&t); return Double(t.numer) / Double(t.denom) }()
     private typealias Resp = @convention(c) (pid_t) -> pid_t
-    private let responsible: Resp? = dlsym(dlopen(nil, RTLD_NOW), "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: Resp.self) }
+    private static let responsible: Resp? = dlsym(dlopen(nil, RTLD_NOW), "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: Resp.self) }
+    // Los van de meting, zodat de zelftest een programmawissel kan naspelen
+    var pathOf: (pid_t) -> String = AppMonitor.path
+    var ownerOf: (pid_t) -> pid_t = { AppMonitor.responsible?($0) ?? $0 }
     // Internet per proces via nettop: Programs-pagina (elke meting) en Live (minuutmeting, zolang iemand kijkt),
     // alleen met de instelling aan. `netMaxAge`: hoe oud de vorige nettop-telling mag zijn om een snelheid te geven.
     var network: Bool
@@ -117,7 +120,7 @@ final class AppMonitor: ObservableObject {
             let cpuNs = UInt64(Double(ri.ri_user_time + ri.ri_system_time) * tick)
             let gpuTotal = gpuNs[pid] ?? 0
             seen[pid] = (cpuNs, ri.ri_energy_nj, ri.ri_diskio_bytesread, ri.ri_diskio_byteswritten, gpuTotal)
-            let (key, _) = identity(pid)
+            let key = identity(pid)
             let meta = describe(key: key, pid: pid)
             let prev = last[pid]
             // Teller lager dan vorige keer (pid hergebruikt / exec): als nieuw proces behandelen, niet laten omslaan
@@ -256,15 +259,23 @@ final class AppMonitor: ObservableObject {
     }
 
     // Groepeer op de app die verantwoordelijk is (WebContent → Safari, Chrome Helper → Chrome)
-    private func identity(_ pid: pid_t) -> (String, String) {
-        if let i = info[pid] { return (i.key, i.path) }
-        let owner = responsible?(pid) ?? pid
-        let path = Self.path(owner > 0 ? owner : pid).isEmpty ? Self.path(pid) : Self.path(owner > 0 ? owner : pid)
+    // Onthouden, maar alleen zolang het programma achter de pid hetzelfde is: macOS start apps via xpcproxy, dat daarna
+    // zélf de app wordt (exec, zelfde pid). Zonder deze controle bleef bijv. Premiere Pro de hele tijd "xpcproxy" heten.
+    // Is de verantwoordelijke app gestopt (leeg pad), dan houdt het hulpproces zijn oude groep.
+    func identity(_ pid: pid_t) -> String {
+        let own = pathOf(pid)
+        if let i = info[pid], i.own == own {
+            let now = i.owner == pid ? own : pathOf(i.owner)
+            if now.isEmpty || now == i.ownerPath { return i.key }
+        }
+        let r = ownerOf(pid), owner = r > 0 ? r : pid
+        let ownerPath = owner == pid ? own : pathOf(owner)
+        let path = ownerPath.isEmpty ? own : ownerPath
         let key: String
         if let r = path.range(of: ".app/") { key = String(path[..<r.lowerBound]) + ".app" }
         else { key = path.isEmpty ? "pid\(pid)" : path }
-        info[pid] = (key, path)
-        return (key, path)
+        info[pid] = (key, own, owner, ownerPath)
+        return key
     }
 
     private static func path(_ pid: pid_t) -> String {
@@ -281,9 +292,11 @@ final class AppMonitor: ObservableObject {
             let isRegular = Bundle(path: key)?.object(forInfoDictionaryKey: "LSUIElement") == nil && !key.contains("/CoreServices/") && !key.contains("/Library/Frameworks/")
             r = (name, "", system && !isRegular ? .macos : (isRegular ? .app : .background), NSWorkspace.shared.icon(forFile: key))
         } else {
-            // procesnaam van de kernel; padnaam kan "(deleted)" zijn als het bestand vervangen is
+            // De groep heet naar het programma van de groep (key), niet naar het onderdeel dat toevallig als eerste langskomt:
+            // anders heette de hele iPhone-simulator "passwordbreachd". Procesnaam van de kernel alleen als pid dat programma is.
             var buf = [CChar](repeating: 0, count: 256)
-            let proc = proc_name(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : (key as NSString).lastPathComponent
+            let isSelf = key == "pid\(pid)" || pathOf(pid) == key
+            let proc = isSelf && proc_name(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : (key as NSString).lastPathComponent
             let friendly = Self.friendly.first { proc.hasPrefix($0.key) }?.value
             r = (friendly?.0 ?? proc, friendly?.1 ?? (system ? L("Part of macOS") : L("Background process")), system ? .macos : .background,
                  NSImage(systemSymbolName: system ? "gearshape" : "terminal", accessibilityDescription: nil))
@@ -324,5 +337,23 @@ final class AppMonitor: ObservableObject {
         "SystemUIServer": ("Menu bar", L("Icons in the menu bar")),
         "ControlCenter": ("Control Center", L("Control Center and menu bar")),
         "NotificationCenter": ("Notification Center", L("Notifications and widgets")),
+        "SimulatorTrampoline": ("iPhone Simulator", L("A simulated iPhone, iPad or Apple Watch for testing apps")),
     ]
+
+    static func selfTest() {
+        let m = AppMonitor()
+        var paths: [pid_t: String] = [10: "/usr/libexec/xpcproxy", 20: "/x/SimulatorTrampoline", 21: "/x/passwordbreachd"]
+        m.pathOf = { paths[$0] ?? "" }
+        m.ownerOf = { $0 == 21 ? 20 : $0 }
+        precondition(m.identity(10) == "/usr/libexec/xpcproxy", "starthulpje")
+        paths[10] = "/Applications/Premiere.app/Contents/MacOS/Premiere"
+        precondition(m.identity(10) == "/Applications/Premiere.app", "xpcproxy wordt de app: opnieuw opzoeken")
+        let key = m.identity(21)
+        precondition(key == "/x/SimulatorTrampoline" && m.describe(key: key, pid: 21).name == "iPhone Simulator", "groep heet naar de eigenaar")
+        paths[20] = nil
+        precondition(m.identity(21) == key, "eigenaar gestopt: zelfde groep")
+        paths[20] = "/Applications/Ander.app/Contents/MacOS/Ander"
+        precondition(m.identity(21) == "/Applications/Ander.app", "eigenaar werd een ander programma")
+        print("programmanamen: ok")
+    }
 }

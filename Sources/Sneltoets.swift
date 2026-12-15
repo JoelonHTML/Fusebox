@@ -41,7 +41,7 @@ enum Hotkey {
             NSApp.hide(nil)
         } else {
             NSApp.unhide(nil)
-            openMain?()
+            if !BringBack.show() { openMain?() }
             NSApp.activate()
         }
     }

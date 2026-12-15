@@ -187,6 +187,7 @@ Icons:
 | Always on top | `onTop` (false) | window level `.floating`; joins all Spaces and can sit next to full-screen apps (`canJoinAllSpaces`, `fullScreenAuxiliary`). Off restores the original behaviour. **Windows:** `OverlappedPresenter.IsAlwaysOnTop = true` |
 | Global hotkey | `hotkeyCode` 3 / `hotkeyMods` 6400 / label "⌃⌥⌘F" | shows/hides Fusebox from anywhere; details §11.3 |
 | Dock icon | `dockIcon` (true) | off = accessory app (no Dock icon, no app menu). **Rule: never both Dock icon off and menu bar style "off"** — if both, Dock icon is forced back on (the app would be unreachable) |
+| Window lost off-screen | — | the main window stays where it was last. Only when its title bar (top-left) is on no connected screen — after unplugging external displays, on reopening, or on a Dock click/hotkey — it moves to the top-left (+40 pt) of the screen under the mouse, keeping its size (fitted to that screen). A Dock click/hotkey also un-minimizes it and moves it to the current Space if it isn't on all Spaces. The dimming layers don't count as open windows |
 | Keep running | `keepRunning` (true) | closing the window does not quit; measuring and logging continue; only ⌘Q quits. Off = quitting after last window closes. **Windows:** close → hide to tray |
 | Open at login | (system state, `SMAppService`) | toggle in Settings; re-registered once after the Meterkast→Fusebox rename |
 | Notifications in foreground | — | banners + sound are shown even when Fusebox is frontmost |
@@ -1004,13 +1005,14 @@ If a counter is lower than last time (a reused pid), the process is treated as n
 **Group key ("responsible app"):**
 
 - The macOS responsible pid is resolved, and then its executable path. If the path contains `.app/`, the key is the path up to and including the first `.app`, so helpers inside the bundle join the app. Otherwise the key is the executable path, or `pid{N}`.
+- The result is cached per pid, but only while the executable path of the pid (and of its responsible pid) stays the same. macOS launches apps through `xpcproxy`, which then becomes the app under the same pid.
 - Windows: walk the parent chain to the process that owns the top-level window. Alternatively, group by AppX package or by the install folder of the exe, so that browser children, Electron helpers and WebView2 fold into their app.
 
 **Kinds:**
 
 - An `.app` bundle is "regular" (kind **app**) unless its Info.plist has `LSUIElement`, or its path contains `/CoreServices/` or `/Library/Frameworks/`.
 - A bundle under a system prefix (`/System/`, `/usr/`, `/sbin/`, `/bin/`, `/Library/Apple/`) that isn't regular becomes **macos**. Any other non-regular bundle becomes **background**.
-- **Non-bundle processes** are named by the process name, with friendly names where known (table below). Their explanation is "Part of macOS" for system paths and "Background process" otherwise.
+- **Non-bundle processes** are named by the process name of the responsible program (not of whichever helper is measured first), with friendly names where known (table below). Their explanation is "Part of macOS" for system paths and "Background process" otherwise.
 
 **Remainder row "macOS itself":**
 
@@ -1055,6 +1057,7 @@ If a counter is lower than last time (a reused pid), the process is treated as n
 | SystemUIServer | Menu bar | Icons in the menu bar |
 | ControlCenter | Control Center | Control Center and menu bar |
 | NotificationCenter | Notification Center | Notifications and widgets |
+| SimulatorTrampoline | iPhone Simulator | A simulated iPhone, iPad or Apple Watch for testing apps |
 
 Suggested Windows set (same pattern):
 

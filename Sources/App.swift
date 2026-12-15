@@ -38,6 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        // Scherm losgekoppeld (MacBook van de externe schermen): venster dat daar stond terug in beeld.
+        // Even wachten: macOS zet de nieuwe schermindeling in stappen neer.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { BringBack.rescue() } }
+        }
         Notify.registerCategories()
         Hotkey.apply()   // sneltoets om Fusebox te tonen/verbergen
         // Meldingen aan maar nog nooit toestemming gevraagd? Dan laat macOS ze stil vallen. Vraagt alleen de eerste keer echt.
@@ -56,12 +61,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         d.set(true, forKey: "loginRefreshedFusebox")
         if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister(); try? SMAppService.mainApp.register() }
     }
-    /// Klik op het Dock-icoon: hoofdvenster terug. De dim-lagen van Helderheid zijn ook "zichtbare vensters",
-    /// waardoor macOS anders denkt dat er al iets openstaat en niets doet.
+    /// Klik op het Dock-icoon: hoofdvenster terug, waar het laatst stond. De dim-lagen van Helderheid zijn ook
+    /// "zichtbare vensters", waardoor macOS anders denkt dat er al iets openstaat en niets doet. Ligt die plek op een
+    /// scherm dat niet meer aangesloten is, dan haalt `BringBack` het terug in beeld.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         MainActor.assumeIsolated {
-            guard !sender.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return true }
-            Hotkey.openMain?()
+            if !BringBack.show() {
+                Hotkey.openMain?()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { BringBack.rescue() } }
+            }
             sender.activate()
             return false
         }
@@ -154,6 +162,7 @@ struct MeterkastApp: App {
         DDC.selfTest()
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
+        BringBack.selfTest()
         LiveLayout.selfTest()
         ReportPDF.selfTest()
         Analysis.selfTest()
@@ -187,6 +196,7 @@ struct MeterkastApp: App {
         PeakAlert.selfTest()
         Installed.selfTest()
         Efficiency.selfTest()
+        AppMonitor.selfTest()
         NetConnection.selfTest()
         EtherMedia.selfTest()
         MoreInfo.selfTest()
