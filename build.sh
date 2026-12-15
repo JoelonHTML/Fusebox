@@ -27,7 +27,9 @@ cp "$TMP/1024.png" icon/AppIcon-1024.png
 WAS_RUNNING=$( (pgrep -x Fusebox || pgrep -x Meterkast) >/dev/null && echo 1 || true)
 osascript -e 'tell application id "local.meterkast" to quit' 2>/dev/null || true
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+# Eigen naam per ontwerp: macOS onthoudt iconen per bestandsnaam en liet na een nieuw ontwerp het oude in de Dock staan
+rm -f "$APP/Contents/Resources/AppIcon.icns"
+iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/FuseboxBars.icns"
 cp "$TMP/Fusebox" "$APP/Contents/MacOS/Fusebox"
 cp "$TMP/fusebox-fand" "$APP/Contents/Resources/fusebox-fand"
 for l in Resources/*.lproj; do rm -rf "$APP/Contents/Resources/${l:t}" && cp -R "$l" "$APP/Contents/Resources/"; done   # vertalingen (nl, de, fr, es)
@@ -54,7 +56,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleDisplayName</key><string>Fusebox</string>
   <key>CFBundleIdentifier</key><string>local.meterkast</string>
   <key>CFBundleExecutable</key><string>Fusebox</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconFile</key><string>FuseboxBars</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.16.5</string>
   <key>CFBundleVersion</key><string>1</string>
