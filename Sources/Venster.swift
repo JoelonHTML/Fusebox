@@ -226,7 +226,7 @@ struct RootView: View {
             }
         })
         .onAppear {
-            Hotkey.openMain = { [openWindow] in openWindow(id: "main") }
+            Hotkey.opener = { [openWindow] in openWindow(id: "main") }
             if !pages.contains(page) { page = pages[0] }
             shown = page
             meter.programsVisible = page == .programs

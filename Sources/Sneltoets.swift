@@ -8,7 +8,16 @@ import Carbon.HIToolbox
 
 enum Hotkey {
     /// Gezet door RootView (die heeft openWindow); werkt ook nadat het venster dicht is.
-    @MainActor static var openMain: (() -> Void)?
+    @MainActor static var opener: (() -> Void)?
+    /// Hoofdvenster openen. Is het sinds de start nog nooit open geweest (gestart zonder venster, bijv. bij het inloggen),
+    /// dan is er nog geen `opener` en deed een klik op het Dock-icoon niets: dan via het item "Fusebox" in het Venster-menu,
+    /// dat SwiftUI voor elk Window maakt.
+    @MainActor static var openMain: (() -> Void)? { opener ?? { openFromMenu() } }
+
+    @MainActor static func openFromMenu() {
+        guard let menu = NSApp.windowsMenu, let i = menu.items.firstIndex(where: { $0.title == "Fusebox" && $0.action != nil }) else { return }
+        menu.performActionForItem(at: i)
+    }
     nonisolated(unsafe) private static var ref: EventHotKeyRef?
     nonisolated(unsafe) private static var handler: EventHandlerRef?
     /// Tijdens het opnemen in Instellingen: niets geregistreerd, anders zet de huidige combinatie het venster weg.
