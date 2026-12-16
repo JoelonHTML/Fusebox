@@ -243,13 +243,15 @@ struct MeterkastApp: App {
 /// (`com.apple.dock.iconcache` in de gebruikerscache) en ververst die niet als een app zichzelf vervangt.
 /// Eén keer per icoonbestand (`CFBundleIconFile` krijgt per ontwerp een eigen naam, zie build.sh): de Dock-tegel van
 /// de draaiende app meteen goed zetten, macOS het nieuwe icoon laten registreren, de Dock-cache weggooien en de Dock
-/// herstarten (die komt binnen een seconde vanzelf terug; vensters blijven open). Nooit bij een verse installatie
+/// en het Berichtencentrum herstarten (die komen binnen een seconde vanzelf terug; vensters en meldingen blijven). Nooit bij een verse installatie
 /// (dan staat er nog geen oud icoon) of zonder Dock-icoon.
 @MainActor enum DockIconRefresh {
     static let key = "dockIconRefreshed"
+    /// Ophogen als de verversing zelf iets nieuws doet: dan draait hij ook bij wie hem al eens had.
+    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·2" } }   // ·2: ook het Berichtencentrum
 
     static func needed(done: String?, icon: String?, setupDone: Bool, dockIcon: Bool) -> Bool {
-        guard let icon, !icon.isEmpty, done != icon else { return false }
+        guard let icon, !icon.isEmpty, done != mark(icon) else { return false }
         return setupDone && dockIcon
     }
 
@@ -258,7 +260,7 @@ struct MeterkastApp: App {
         let bundle = Bundle.main.bundleURL
         guard Installer.isInApplications(bundle.resolvingSymlinksInPath()) else { return }   // geen testbuild elders
         let go = needed(done: d.string(forKey: key), icon: icon, setupDone: d.bool(forKey: "setupDone"), dockIcon: d.bool(forKey: "dockIcon"))
-        d.set(icon, forKey: key)
+        d.set(mark(icon), forKey: key)
         guard go else { return }
         if let img = NSImage(contentsOf: bundle.appendingPathComponent("Contents/Resources/\(icon ?? "").icns")) { NSApp.applicationIconImage = img }
         LSRegisterURL(bundle as CFURL, true)
@@ -269,16 +271,18 @@ struct MeterkastApp: App {
             if confstr(_CS_DARWIN_USER_CACHE_DIR, &buf, buf.count) > 0 {
                 try? FileManager.default.removeItem(atPath: String(cString: buf) + "com.apple.dock.iconcache")
             }
+            // Dock en Berichtencentrum (meldingen) houden het oude icoon in hun geheugen; macOS start ze meteen opnieuw
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-            p.arguments = ["Dock"]
+            p.arguments = ["Dock", "NotificationCenter"]
             try? p.run()
         }
     }
 
     static func selfTest() {
         precondition(needed(done: "AppIcon", icon: "FuseboxBars", setupDone: true, dockIcon: true), "nieuw icoon: verversen")
-        precondition(!needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true, dockIcon: true), "al gedaan")
+        precondition(!needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: true, dockIcon: true), "al gedaan")
+        precondition(needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true, dockIcon: true), "0.16.7 deed alleen de Dock")
         precondition(needed(done: nil, icon: "FuseboxBars", setupDone: true, dockIcon: true), "oudere versie zonder vlag")
         precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: false, dockIcon: true), "verse installatie: niets")
         precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: true, dockIcon: false), "geen Dock-icoon")
