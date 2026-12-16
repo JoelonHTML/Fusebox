@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         Notify.registerCategories()
         Hotkey.apply()   // sneltoets om Fusebox te tonen/verbergen
+        DockIconRefresh.afterLaunch()   // nieuw icoon na een update: de Dock bewaart anders het oude
         // Meldingen aan maar nog nooit toestemming gevraagd? Dan laat macOS ze stil vallen. Vraagt alleen de eerste keer echt.
         if UserDefaults.standard.bool(forKey: "notify") { Notify.ask() }
         // Eén keer (nieuwe installatie of deze update): actief om meldingen vragen, even na het openen van het venster
@@ -163,6 +164,7 @@ struct MeterkastApp: App {
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
         BringBack.selfTest()
+        DockIconRefresh.selfTest()
         LiveLayout.selfTest()
         ReportPDF.selfTest()
         Analysis.selfTest()
@@ -234,5 +236,52 @@ struct MeterkastApp: App {
         let top = apps.prefix(5).map { "\($0.name) \(String(format: "%.1f", $0.cpu))% \(String(format: "%.2f", $0.memGB)) GB" }
         print("apps: \(apps.count) groepen in \(ms) ms; top: \(top.joined(separator: " | "))")
         print("ok:", x.csv, terminator: "")
+    }
+}
+
+/// Na een update met een nieuw icoon bleef de Dock het oude tonen: hij bewaart iconen in een eigen cache
+/// (`com.apple.dock.iconcache` in de gebruikerscache) en ververst die niet als een app zichzelf vervangt.
+/// Eén keer per icoonbestand (`CFBundleIconFile` krijgt per ontwerp een eigen naam, zie build.sh): de Dock-tegel van
+/// de draaiende app meteen goed zetten, macOS het nieuwe icoon laten registreren, de Dock-cache weggooien en de Dock
+/// herstarten (die komt binnen een seconde vanzelf terug; vensters blijven open). Nooit bij een verse installatie
+/// (dan staat er nog geen oud icoon) of zonder Dock-icoon.
+@MainActor enum DockIconRefresh {
+    static let key = "dockIconRefreshed"
+
+    static func needed(done: String?, icon: String?, setupDone: Bool, dockIcon: Bool) -> Bool {
+        guard let icon, !icon.isEmpty, done != icon else { return false }
+        return setupDone && dockIcon
+    }
+
+    static func afterLaunch() {
+        let d = UserDefaults.standard, icon = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String
+        let bundle = Bundle.main.bundleURL
+        guard Installer.isInApplications(bundle.resolvingSymlinksInPath()) else { return }   // geen testbuild elders
+        let go = needed(done: d.string(forKey: key), icon: icon, setupDone: d.bool(forKey: "setupDone"), dockIcon: d.bool(forKey: "dockIcon"))
+        d.set(icon, forKey: key)
+        guard go else { return }
+        if let img = NSImage(contentsOf: bundle.appendingPathComponent("Contents/Resources/\(icon ?? "").icns")) { NSApp.applicationIconImage = img }
+        LSRegisterURL(bundle as CFURL, true)
+        NSWorkspace.shared.noteFileSystemChanged(bundle.path)
+        // Even wachten: de app is net gestart (na een update) en de Dock moet hem eerst zien draaien
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+            if confstr(_CS_DARWIN_USER_CACHE_DIR, &buf, buf.count) > 0 {
+                try? FileManager.default.removeItem(atPath: String(cString: buf) + "com.apple.dock.iconcache")
+            }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            p.arguments = ["Dock"]
+            try? p.run()
+        }
+    }
+
+    static func selfTest() {
+        precondition(needed(done: "AppIcon", icon: "FuseboxBars", setupDone: true, dockIcon: true), "nieuw icoon: verversen")
+        precondition(!needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true, dockIcon: true), "al gedaan")
+        precondition(needed(done: nil, icon: "FuseboxBars", setupDone: true, dockIcon: true), "oudere versie zonder vlag")
+        precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: false, dockIcon: true), "verse installatie: niets")
+        precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: true, dockIcon: false), "geen Dock-icoon")
+        print("dock-icoon verversen: ok")
     }
 }
