@@ -326,4 +326,5 @@ Vrijwel alle schermen worden opnieuw opgezet volgens de spec. Concreet de groots
   - Oorspronkelijk verschil: de uitleg ("What the numbers mean") komt op de Mac uit één bron; Windows kan dat overnemen (nog uit te zoeken hoe Windows het nu doet).
   - De tabel met eerdere snelheidstests (datum, type, download, upload, vertraging) staat in het Mac-netwerkrapport.
   - Y-as van de grafieken volgt de getekende (gemiddelde) lijn, niet één uitschieter in de ruwe data. Controleer of Windows dat al zo doet (niet nagekeken).
-- **Niet naar Windows (zinvol of mogelijk):** helderheid in de menubalk/dimlagen (Mac-eigen), Dock-icoon opent het venster (op Windows: taakbalkknop), "Docked" in gewone woorden met USB-vermogen per apparaat/hub/poort (Windows geeft dit niet), iPhone-app (`ios/`).
+- **Helderheid en dimmen: gebouwd (19 dec., CI groen, niet getest op een echte pc).** Zonnetje in het systeemvak met regelaars; laptopscherm via WMI (PowerShell), monitoren via DDC/CI (dxva2), anders een zwarte klik-doorlatende laag die niet in schermafbeeldingen komt. Instellingen › Helderheid.
+- **Niet naar Windows (zinvol of mogelijk):** Dock-icoon opent het venster (op Windows: taakbalkknop), "Docked" in gewone woorden met USB-vermogen per apparaat/hub/poort (Windows geeft dit niet), iPhone-app (`ios/`).
