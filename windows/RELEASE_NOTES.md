@@ -1,4 +1,2 @@
-- Network: the Wi-Fi card now shows how the network is protected (WPA2, WPA3, …) under Details, and the network report includes it
-- Network report: a table with all earlier speed tests, and the explanations are now the same as the (i) buttons on the Network page
-- Reports: the graphs no longer get a far-too-high scale because of one single spike
-- Translations: a few texts that went missing after the last Mac update are back in Dutch, German, French and Spanish
+- Brightness: a sun in the system tray with a slider for all screens and one per screen. The laptop screen and monitors that allow it (DDC/CI) change their real brightness; other screens get a dark layer that never shows in screenshots or when you share your screen
+- Settings › Brightness: turn the sun on or off, choose the lowest level, and set a monitor to "Always dim" if it doesn't react well
