@@ -1,0 +1,6 @@
+/* Brightness (Windows) */
+"Brightness in the system tray" = "Helligkeit im Infobereich";
+"A sun with a slider per screen and one for all screens. The laptop screen and monitors that allow it (DDC/CI) change their real brightness; other screens are dimmed with an overlay." = "Eine Sonne mit einem Regler pro Bildschirm und einem für alle Bildschirme. Der Laptop-Bildschirm und Monitore, die es erlauben (DDC/CI), ändern ihre echte Helligkeit; andere Bildschirme werden mit einer Ebene abgedunkelt.";
+"Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen." = "Hintergrundbeleuchtung: das eigene Licht des Laptops. DDC: Der Monitor ändert seine echte Helligkeit. Abdunkeln: eine dunkle Ebene über dem Bildschirm, für Monitore ohne DDC (DisplayLink, manche Docks). Sie erscheint nicht auf Bildschirmfotos oder beim Teilen des Bildschirms.";
+"Laptop screen" = "Laptop-Bildschirm";
+"Screen %lld" = "Bildschirm %lld";

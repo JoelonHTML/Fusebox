@@ -52,7 +52,8 @@ public sealed unsafe partial class Tray : IDisposable
             icon = LoadImageW(0, path, 1 /* IMAGE_ICON */, size, size, 0x10 /* LR_LOADFROMFILE */);
         iconSize = Math.Max(size, 16);
         lightTaskbar = ReadLightTaskbar();
-        Add();
+        if (Prefs.Str("menubarStyle") != "off") Add();   // the tray may exist only for the brightness sun
+        if (Prefs.Bool("brightnessMenu")) SetSun(true);
         App.Live.Sampled += OnSampled;
         Prefs.Changed += OnPref;
         ThemeService.ThemeChanged += OnTheme;
@@ -61,7 +62,7 @@ public sealed unsafe partial class Tray : IDisposable
 
     // Style, metrics or the Windows taskbar theme changed: draw again now instead of at the next sample.
     void OnPref(string key) { if (key is "menubarStyle" or "menubarMetrics" or "menubarSplit" or "absolute" or "netBits" or "metrics") Redraw(); }
-    void OnTheme() { lightTaskbar = ReadLightTaskbar(); Redraw(); }
+    void OnTheme() { lightTaskbar = ReadLightTaskbar(); Redraw(); if (sunAdded) { MakeSun(); SunNotify(NIM_MODIFY); } }
     void Redraw() { lastPixels = null; tip = ""; App.Main?.DispatcherQueue.TryEnqueue(OnSampled); }
 
     /// <summary>Glyph colour: dark ink on a light taskbar (SystemUsesLightTheme = 1), white otherwise.</summary>
@@ -81,6 +82,33 @@ public sealed unsafe partial class Tray : IDisposable
     void Add()
     {
         added = Notify(NIM_ADD);
+    }
+
+    // ---- brightness sun (uID 2; Mac: its own menu bar item) ----
+
+    nint sunIcon;
+    bool sunAdded;
+
+    /// <summary>Show or remove the brightness sun next to the Fusebox icon.</summary>
+    public void SetSun(bool on)
+    {
+        if (on && !sunAdded) { if (sunIcon == 0) MakeSun(); sunAdded = SunNotify(NIM_ADD); }
+        else if (!on && sunAdded) { SunNotify(NIM_DELETE); sunAdded = false; }
+    }
+
+    void MakeSun()
+    {
+        var old = sunIcon;
+        sunIcon = MakeIcon(Fusebox.Core.Brightness.SunGlyph.Render(iconSize, lightTaskbar), iconSize);
+        if (old != 0) DestroyIcon(old);
+    }
+
+    bool SunNotify(uint message)
+    {
+        var d = new NOTIFYICONDATAW { cbSize = (uint)sizeof(NOTIFYICONDATAW), hWnd = hwnd, uID = 2, uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage = WM_APP_TRAY, hIcon = sunIcon };
+        var t = L("Brightness");
+        for (int i = 0; i < Math.Min(t.Length, 127); i++) d.szTip[i] = t[i];
+        return Shell_NotifyIconW(message, &d);
     }
 
     bool Notify(uint message)
@@ -159,10 +187,10 @@ public sealed unsafe partial class Tray : IDisposable
     }
 
     /// <summary>The icon's screen rectangle (physical pixels), or null when the shell doesn't say.</summary>
-    public Fusebox.Core.Look.Box? IconRect()
+    public Fusebox.Core.Look.Box? IconRect(uint uid = 1)
     {
-        if (!added) return null;
-        var id = new Win32.NOTIFYICONIDENTIFIER { cbSize = (uint)sizeof(Win32.NOTIFYICONIDENTIFIER), hWnd = hwnd, uID = 1 };
+        if (uid == 1 ? !added : !sunAdded) return null;
+        var id = new Win32.NOTIFYICONIDENTIFIER { cbSize = (uint)sizeof(Win32.NOTIFYICONIDENTIFIER), hWnd = hwnd, uID = uid };
         Win32.RECT r;
         if (Win32.Shell_NotifyIconGetRect(&id, &r) != 0 || r.Right <= r.Left) return null;
         return new(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
@@ -238,11 +266,17 @@ public sealed unsafe partial class Tray : IDisposable
                 if (msg == WM_APP_TRAY)
                 {
                     uint ev = (uint)lParam & 0xFFFF;
+                    if (wParam == 2) { if (ev is WM_LBUTTONUP or WM_RBUTTONUP) Brightness.Toggle(); return 0; }   // the sun
                     if (ev == WM_LBUTTONUP) { if (Prefs.Str("menuStyle") == "menu") t.ShowMenu(); else t.ToggleFlyout(); }
                     else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) t.ShowMenu();
                     return 0;
                 }
-                if (msg == t.taskbarCreated && t.added) { t.Add(); return 0; }   // Explorer restarted: put the icon back
+                if (msg == t.taskbarCreated)   // Explorer restarted: put the icons back
+                {
+                    if (t.added) t.Add();
+                    if (t.sunAdded) t.sunAdded = t.SunNotify(NIM_ADD);
+                    return 0;
+                }
             }
         }
         catch { }
@@ -255,6 +289,8 @@ public sealed unsafe partial class Tray : IDisposable
         Prefs.Changed -= OnPref;
         ThemeService.ThemeChanged -= OnTheme;
         if (added) { Notify(NIM_DELETE); added = false; }
+        if (sunAdded) { SunNotify(NIM_DELETE); sunAdded = false; }
+        if (sunIcon != 0) { DestroyIcon(sunIcon); sunIcon = 0; }
         if (hwnd != 0) { DestroyWindow(hwnd); hwnd = 0; }
         if (icon != 0) { DestroyIcon(icon); icon = 0; }
         instance = null;

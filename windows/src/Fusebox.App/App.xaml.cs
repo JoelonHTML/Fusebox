@@ -22,9 +22,12 @@ public partial class App : Application
         Main.Activate();
         Live.Start();
         // Tray icon unless its style is "off" (Mac menubarStyle). Prefs never allows it off together with the taskbar button.
-        if (Prefs.Str("menubarStyle") != "off") Tray = new Tray();
+        // The brightness sun lives in the same tray window, so the tray also exists for it alone.
+        if (Prefs.Str("menubarStyle") != "off" || Prefs.Bool("brightnessMenu")) Tray = new Tray();
+        Brightness.Start();
         Prefs.Changed += k =>
         {
+            if (k == "brightnessMenu" && Prefs.Bool("brightnessMenu") && Tray == null) Main.DispatcherQueue.TryEnqueue(() => Tray ??= new Tray());
             if (k != "menubarStyle") return;
             Main.DispatcherQueue.TryEnqueue(() =>
             {
@@ -50,7 +53,7 @@ public partial class App : Application
     /// Writes per page how long opening took and the longest UI-thread stall (a 100 ms heartbeat that arrived late).
     /// </summary>
     /// <summary>Every Settings page gets a screenshot in CI (Battery only exists with a battery).</summary>
-    static readonly string[] SettingsShots = ["live", "processes", "checkup", "network", "docked", "menubar", "alerts", "data", "about"];
+    static readonly string[] SettingsShots = ["live", "processes", "checkup", "network", "docked", "menubar", "brightness", "alerts", "data", "about"];
 
     static void SmokeTour()
     {

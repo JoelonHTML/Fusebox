@@ -29,6 +29,7 @@ public sealed partial class SettingsWindow : Window
         new("network", "Network", "\uE968", typeof(NetworkSettingsPage)),
         new("docked", "Docked", "\uE772", typeof(DockedSettingsPage)),
         new("menubar", "Tray icon", "\uE7C4", typeof(TraySettingsPage)),
+        new("brightness", "Brightness", "\uE706", typeof(BrightnessSettingsPage)),
         new("alerts", "Notifications", "\uEA8F", typeof(NotificationsSettingsPage)),
         new("battery", "Battery", "\uE857", typeof(BatterySettingsPage)),
         new("data", "Privacy", "\uEA18", typeof(PrivacySettingsPage)),

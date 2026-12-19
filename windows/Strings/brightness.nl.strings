@@ -1,0 +1,6 @@
+/* Brightness (Windows) */
+"Brightness in the system tray" = "Helderheid in het systeemvak";
+"A sun with a slider per screen and one for all screens. The laptop screen and monitors that allow it (DDC/CI) change their real brightness; other screens are dimmed with an overlay." = "Een zonnetje met een regelaar per scherm en één voor alle schermen. Het laptopscherm en monitoren die het toestaan (DDC/CI) veranderen hun echte helderheid; andere schermen worden gedimd met een laag erover.";
+"Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen." = "Achtergrondverlichting: het eigen licht van de laptop. DDC: de monitor verandert zijn echte helderheid. Dimmen: een donkere laag over het scherm, voor monitoren die geen DDC toestaan (DisplayLink, sommige docks). Je ziet hem niet in schermafbeeldingen of als je je scherm deelt.";
+"Laptop screen" = "Laptopscherm";
+"Screen %lld" = "Scherm %lld";

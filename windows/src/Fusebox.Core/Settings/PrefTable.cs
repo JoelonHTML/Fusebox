@@ -105,6 +105,12 @@ public static class PrefTable
             new("menubarMetricsHidden", ""),
             new("menubarStyle", "text"),           // text | compact | bars | graph | icon | off
             new("menubarSplit", false),
+            // Brightness (Mac Helderheid.swift): sun in the tray with a slider per screen and one for all screens
+            new("brightnessMenu", true),
+            new("brightMin", 5L),                  // lowest real level for backlight and DDC, 1–50
+            new("brightMaster", 100L, L),          // "All screens"
+            new("brightOwn", "", L),               // own level of dimmed screens: "key=60;key=80"
+            new("brightMethod", "", L),            // screens that are always dimmed: "key;key"
             new("menuStyle", "panel"),             // menu | panel
             new("menuParts", "status,values,top,links"),
             new("richPanel", true),

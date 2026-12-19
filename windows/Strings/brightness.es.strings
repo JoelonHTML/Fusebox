@@ -1,0 +1,6 @@
+/* Brightness (Windows) */
+"Brightness in the system tray" = "Brillo en el área de notificación";
+"A sun with a slider per screen and one for all screens. The laptop screen and monitors that allow it (DDC/CI) change their real brightness; other screens are dimmed with an overlay." = "Un sol con un control por pantalla y uno para todas las pantallas. La pantalla del portátil y los monitores que lo permiten (DDC/CI) cambian su brillo real; las demás pantallas se atenúan con una capa.";
+"Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen." = "Retroiluminación: la luz propia del portátil. DDC: el monitor cambia su brillo real. Atenuar: una capa oscura sobre la pantalla, para monitores sin DDC (DisplayLink, algunos docks). No aparece en capturas de pantalla ni cuando compartes tu pantalla.";
+"Laptop screen" = "Pantalla del portátil";
+"Screen %lld" = "Pantalla %lld";
