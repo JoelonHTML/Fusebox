@@ -13,7 +13,7 @@ namespace Fusebox.App;
 /// or screen sharing (WDA_EXCLUDEFROMCAPTURE). Backlight and DDC are written a moment after the slider stops (they are slow);
 /// dimming follows the slider at once. Everything runs on the UI thread except the slow reads and writes.
 /// </summary>
-public static unsafe partial class Brightness
+public static partial class Brightness
 {
     public sealed class Screen(Display d, BrightScreen s, DdcPort? port)
     {
@@ -224,7 +224,7 @@ public static unsafe partial class Brightness
 
     static ushort overlayClass;
 
-    static nint MakeOverlay(Display d, byte alpha)
+    static unsafe nint MakeOverlay(Display d, byte alpha)
     {
         var inst = GetModuleHandleW(null);
         fixed (char* cls = "FuseboxDim")
@@ -279,7 +279,7 @@ public static unsafe partial class Brightness
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct WNDCLASSEXW
+    unsafe struct WNDCLASSEXW
     {
         public uint cbSize, style;
         public nint lpfnWndProc;
@@ -290,11 +290,11 @@ public static unsafe partial class Brightness
     }
 
     [LibraryImport("kernel32.dll")]
-    private static partial nint GetModuleHandleW(char* name);
+    private static unsafe partial nint GetModuleHandleW(char* name);
     [LibraryImport("user32.dll")]
-    private static partial ushort RegisterClassExW(WNDCLASSEXW* wc);
+    private static unsafe partial ushort RegisterClassExW(WNDCLASSEXW* wc);
     [LibraryImport("user32.dll", SetLastError = true)]
-    private static partial nint CreateWindowExW(uint exStyle, char* cls, char* name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
+    private static unsafe partial nint CreateWindowExW(uint exStyle, char* cls, char* name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
     [LibraryImport("user32.dll")]
     private static partial nint DefWindowProcW(nint hwnd, uint msg, nuint wParam, nint lParam);
     [LibraryImport("user32.dll")]
