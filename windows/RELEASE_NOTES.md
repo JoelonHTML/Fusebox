@@ -1,3 +1,2 @@
-- Black screen: make chosen screens fully black, for example the screen in a hall or a projector. Turn it on and off with your own shortcuts (one for on/off, or one for on and one for off), the switch under the sun in the system tray, or the tray menu
-- Only the monitors go black: remote control (TeamViewer) and screen sharing still see the picture, with a bar saying the black screen is on and a button to show the picture again
-- Settings › Brightness › Black screen: record the shortcuts, choose which screens go black, and try it for 3 seconds
+- Program log (Settings › Program log, off by default): keeps track of programs that open, close, crash or stop responding, unexpected restarts, sleep, Windows updates, busy moments, full memory, a full disk and a lost network. Made for a PC that runs on its own, and it uses what Fusebox already measures, so it costs almost nothing
+- Export the log as CSV (every log line, or one row per minute), or as a PDF report with the numbers, a short advice, graphs and the problems
