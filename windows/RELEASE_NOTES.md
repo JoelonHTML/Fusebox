@@ -1,1 +1,2 @@
-- New logo: three bars on a light tile, the same as on the Mac and iPhone. It replaces the fuse in the taskbar, the Start menu, the tray menu, notifications and Settings › About; after the update Windows refreshes its icon cache once, so the old icon doesn't stay behind
+- The close, minimize and maximize buttons of Settings and Setup were white on a white title bar when Fusebox is dark and Windows is light. The title bar now follows Fusebox's light or dark mode
+- Settings › Brightness and Settings › Program log: every row has its icon, so the rows line up like on the other pages

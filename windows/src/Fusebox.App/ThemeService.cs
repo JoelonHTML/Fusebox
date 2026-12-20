@@ -14,7 +14,7 @@ namespace Fusebox.App;
 /// once; themed windows get the theme background (or Mica for Liquid Glass), RequestedTheme and caption-button colors.
 /// No Acrylic anywhere behind live numbers. Fonts and sizes: <see cref="Controls.Look"/>.
 /// </summary>
-public static class ThemeService
+public static partial class ThemeService
 {
     sealed record Attached(WeakReference<Window> Window, bool Themed);
     static readonly List<Attached> windows = [];
@@ -121,6 +121,24 @@ public static class ThemeService
             if (themed && root is Microsoft.UI.Xaml.Controls.Panel p)
                 p.Background = t.Bg == null ? new SolidColorBrush(Colors.Transparent) : (Brush)Application.Current.Resources["FuseboxBg"];
         }
+        // A window with the normal Windows title bar (Settings, Setup): Windows draws that bar in ITS colours (light when Windows is light),
+        // so white buttons for a dark Fusebox vanished on a white bar. Make the bar itself dark or light like the window, and leave the
+        // buttons to Windows.
+        if (!w.ExtendsContentIntoTitleBar)
+        {
+            try
+            {
+                int dark = scheme == Scheme.Dark ? 1 : 0;
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(w);
+                DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref dark, sizeof(int));
+                var tb = w.AppWindow.TitleBar;
+                tb.ButtonForegroundColor = tb.ButtonHoverForegroundColor = tb.ButtonPressedForegroundColor = tb.ButtonInactiveForegroundColor = null;
+                tb.ButtonBackgroundColor = tb.ButtonInactiveBackgroundColor = tb.ButtonHoverBackgroundColor = tb.ButtonPressedBackgroundColor = null;
+                tb.BackgroundColor = tb.InactiveBackgroundColor = tb.ForegroundColor = tb.InactiveForegroundColor = null;
+            }
+            catch { }
+            return;
+        }
         try
         {
             var tb = w.AppWindow.TitleBar;
@@ -167,4 +185,7 @@ public static class ThemeService
     {
         Core.Look.NumberWeight.Bold => FontWeights.Bold, Core.Look.NumberWeight.Semibold => FontWeights.SemiBold, _ => FontWeights.Normal,
     };
+
+    [System.Runtime.InteropServices.LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 }

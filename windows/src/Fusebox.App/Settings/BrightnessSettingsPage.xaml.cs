@@ -23,8 +23,8 @@ public sealed partial class BrightnessSettingsPage : Page
 
         Body.Children.Add(Card("Brightness in the system tray",
             "A sun with a slider per screen and one for all screens. The laptop screen and monitors that allow it (DDC/CI) change their real brightness; other screens are dimmed with an overlay.",
-            Toggle("brightnessMenu")));
-        Body.Children.Add(Card("Lowest level", "", LongChoice("brightMin", [(1, "1%"), (5, "5%"), (10, "10%"), (20, "20%")])));
+            Toggle("brightnessMenu"), "\uE706"));
+        Body.Children.Add(Card("Lowest level", "", LongChoice("brightMin", [(1, "1%"), (5, "5%"), (10, "10%"), (20, "20%")]), "\uE793"));
 
         Body.Children.Add(Section("Screens"));
         Body.Children.Add(screens);
@@ -41,9 +41,9 @@ public sealed partial class BrightnessSettingsPage : Page
             Body.Children.Add(card);
             Body.Children.Add(conflict);
         }
-        Shortcut(Card("Black screen on or off", "", null), "blackToggle");
-        Shortcut(Card("Black screen on", "", null), "blackOn");
-        Shortcut(Card("Black screen off", "", null), "blackOff");
+        Shortcut(Card("Black screen on or off", "", null, "\uE765"), "blackToggle");
+        Shortcut(Card("Black screen on", "", null, "\uE765"), "blackOn");
+        Shortcut(Card("Black screen off", "", null, "\uE765"), "blackOff");
         Body.Children.Add(Kit.CaptionText(L("Screens that go black")));
         Body.Children.Add(blackScreens);
         var test = new Button { Content = L("Try it (3 seconds)"), Margin = new Thickness(0, 4, 0, 0) };
@@ -79,7 +79,7 @@ public sealed partial class BrightnessSettingsPage : Page
             string size = $"{d.Width} × {d.Height}" + (d.Primary ? " · " + L("main screen") : "");
             var t = new ToggleSwitch { IsOn = BlackoutMath.GoesBlack(Prefs.Str("blackSkip"), key), MinWidth = 0 };
             t.Toggled += (_, _) => { Prefs.Set("blackSkip", BlackoutMath.SetBlack(Prefs.Str("blackSkip"), key, t.IsOn)); Blackout.Refresh(); };
-            blackScreens.Children.Add(new SettingsCard { Header = name, Description = size, Action = t });
+            blackScreens.Children.Add(new SettingsCard { Header = name, Description = size, Action = t, Glyph = "\uE7F4" });
         }
     }
 
@@ -97,7 +97,7 @@ public sealed partial class BrightnessSettingsPage : Page
             object? action = null;
             if (s.Model.Kind != ScreenKind.Builtin)
                 action = Kit.Pick([("auto", L("Automatic")), ("dim", L("Always dim"))], Brightness.Forced(key) ? "dim" : "auto", id => Brightness.Force(key, id == "dim"));
-            screens.Children.Add(new SettingsCard { Header = s.Model.Name, Description = Brightness.Method(s.Model.Kind), Action = action });
+            screens.Children.Add(new SettingsCard { Header = s.Model.Name, Description = Brightness.Method(s.Model.Kind), Action = action, Glyph = "\uE7F4" });
         }
     }
 }

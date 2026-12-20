@@ -31,25 +31,25 @@ public sealed partial class ProgramLogSettingsPage : Page
 
         Body.Children.Add(Card("Program log",
             "Keeps track of programs that open, close, crash or stop responding, unexpected restarts, sleep, Windows updates, busy moments, full memory, a full disk and a lost network. For a PC that runs on its own. Uses what Fusebox already measures: hardly any extra work.",
-            Toggle("programLog")));
+            Toggle("programLog"), "\uE81C"));
 
         Body.Children.Add(Section("Report"));
         Body.Children.Add(Card("Period", "", Kit.Pick(LogPeriods.Days.Select(d => (d.ToString(CultureInfo.InvariantCulture), LogPeriods.Title(d))).ToArray(), "7",
-            id => days = int.Parse(id, CultureInfo.InvariantCulture))));
+            id => days = int.Parse(id, CultureInfo.InvariantCulture)), "\uE787"));
         var pdf = new Button { Content = L("PDF report…") };
         pdf.Click += async (_, _) => await SavePdf(pdf);
-        Body.Children.Add(Card("PDF report", "With the numbers, a short advice, graphs and the problems. In the style of the De Stad lighting app.", pdf));
+        Body.Children.Add(Card("PDF report", "With the numbers, a short advice, graphs and the problems. In the style of the De Stad lighting app.", pdf, "\uEA90"));
         var csv = new Button { Content = L("Log as CSV…") };
         csv.Click += async (_, _) => await SaveCsv(false);
         var minutes = new Button { Content = L("Minutes as CSV…") };
         minutes.Click += async (_, _) => await SaveCsv(true);
-        Body.Children.Add(Card("CSV", "For Excel or Numbers: every log line, or one row per minute with processor, memory, disk and network.", Kit.Row(8, csv, minutes)));
+        Body.Children.Add(Card("CSV", "For Excel or Numbers: every log line, or one row per minute with processor, memory, disk and network.", Kit.Row(8, csv, minutes), "\uE9F9"));
         var folder = new Button { Content = L("Open log folder") };
         folder.Click += (_, _) =>
         {
             try { Directory.CreateDirectory(CsvLog.Dir); Process.Start(new ProcessStartInfo("explorer.exe", $"\"{CsvLog.Dir}\"") { UseShellExecute = true }); } catch { }
         };
-        Body.Children.Add(Card("Log files", "logboek-YYYY-MM-DD.csv in Documents\\Fusebox. They are kept as long as the other logs (Settings › Privacy).", folder));
+        Body.Children.Add(Card("Log files", "logboek-YYYY-MM-DD.csv in Documents\\Fusebox. They are kept as long as the other logs (Settings › Privacy).", folder, "\uE8B7"));
 
         Body.Children.Add(Section("Latest"));
         Body.Children.Add(latest);
