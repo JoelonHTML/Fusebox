@@ -110,6 +110,7 @@ public class LogbookTests
         Assert.Equal(LogKinds.Unexpected, WinEventMap.FromXml(power)!.Kind);
         Assert.Null(WinEventMap.FromXml("<Event><System><Provider Name='Other'/><EventID>1000</EventID><TimeCreated SystemTime='2026-12-20T09:00:00Z'/></System></Event>"));
         Assert.Equal("app.exe", WinEventMap.FileName("\"C:\\Program Files\\x\\app.exe\""));
+        Assert.Equal("wininit.exe", WinEventMap.FileName("C:\\Windows\\system32\\wininit.exe (MINI-PC)"));
         Assert.Equal(2, WinEventMap.Queries(DateTime.UtcNow).Count);
     }
 

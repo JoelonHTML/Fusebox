@@ -49,6 +49,8 @@ public static partial class WinEventMap
     public static string FileName(string s)
     {
         s = s.Trim().Trim('"');
+        int pc = s.IndexOf(" (", StringComparison.Ordinal);   // User32 1074: "C:\Windows\system32\wininit.exe (PC-NAME)": never the computer name
+        if (pc > 0) s = s[..pc];
         int k = s.LastIndexOfAny(['\\', '/']);
         return k >= 0 ? s[(k + 1)..] : s;
     }
