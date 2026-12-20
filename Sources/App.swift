@@ -244,22 +244,22 @@ struct MeterkastApp: App {
 /// Eén keer per icoonbestand (`CFBundleIconFile` krijgt per ontwerp een eigen naam, zie build.sh): de Dock-tegel van
 /// de draaiende app meteen goed zetten, macOS het nieuwe icoon laten registreren, de Dock-cache weggooien en de Dock
 /// en het Berichtencentrum herstarten (die komen binnen een seconde vanzelf terug; vensters en meldingen blijven). Nooit bij een verse installatie
-/// (dan staat er nog geen oud icoon) of zonder Dock-icoon.
+/// (dan staat er nog geen oud icoon). Ook zonder Dock-icoon: meldingen, Launchpad en Finder tonen het icoon toch.
 @MainActor enum DockIconRefresh {
     static let key = "dockIconRefreshed"
     /// Ophogen als de verversing zelf iets nieuws doet: dan draait hij ook bij wie hem al eens had.
-    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·2" } }   // ·2: ook het Berichtencentrum
+    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·3" } }   // ·2: ook het Berichtencentrum; ·3: ook zonder Dock-icoon
 
-    static func needed(done: String?, icon: String?, setupDone: Bool, dockIcon: Bool) -> Bool {
+    static func needed(done: String?, icon: String?, setupDone: Bool) -> Bool {
         guard let icon, !icon.isEmpty, done != mark(icon) else { return false }
-        return setupDone && dockIcon
+        return setupDone || done != nil   // een eerdere versie draaide hier al: er kan een oud icoon in een cache staan
     }
 
     static func afterLaunch() {
         let d = UserDefaults.standard, icon = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String
         let bundle = Bundle.main.bundleURL
         guard Installer.isInApplications(bundle.resolvingSymlinksInPath()) else { return }   // geen testbuild elders
-        let go = needed(done: d.string(forKey: key), icon: icon, setupDone: d.bool(forKey: "setupDone"), dockIcon: d.bool(forKey: "dockIcon"))
+        let go = needed(done: d.string(forKey: key), icon: icon, setupDone: d.bool(forKey: "setupDone"))
         d.set(mark(icon), forKey: key)
         guard go else { return }
         if let img = NSImage(contentsOf: bundle.appendingPathComponent("Contents/Resources/\(icon ?? "").icns")) { NSApp.applicationIconImage = img }
@@ -280,12 +280,13 @@ struct MeterkastApp: App {
     }
 
     static func selfTest() {
-        precondition(needed(done: "AppIcon", icon: "FuseboxBars", setupDone: true, dockIcon: true), "nieuw icoon: verversen")
-        precondition(!needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: true, dockIcon: true), "al gedaan")
-        precondition(needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true, dockIcon: true), "0.16.7 deed alleen de Dock")
-        precondition(needed(done: nil, icon: "FuseboxBars", setupDone: true, dockIcon: true), "oudere versie zonder vlag")
-        precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: false, dockIcon: true), "verse installatie: niets")
-        precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: true, dockIcon: false), "geen Dock-icoon")
+        precondition(needed(done: "AppIcon", icon: "FuseboxBars", setupDone: true), "nieuw icoon: verversen")
+        precondition(!needed(done: "FuseboxBars·3", icon: "FuseboxBars", setupDone: true), "al gedaan")
+        precondition(needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: true), "0.16.8 sloeg hem over zonder Dock-icoon")
+        precondition(needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true), "0.16.7 deed alleen de Dock")
+        precondition(needed(done: nil, icon: "FuseboxBars", setupDone: true), "oudere versie zonder vlag")
+        precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: false), "verse installatie: niets")
+        precondition(needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: false), "draaide eerder, setup nooit afgerond")
         print("dock-icoon verversen: ok")
     }
 }
