@@ -1,2 +1,1 @@
-- Program log (Settings › Program log, off by default): keeps track of programs that open, close, crash or stop responding, unexpected restarts, sleep, Windows updates, busy moments, full memory, a full disk and a lost network. Made for a PC that runs on its own, and it uses what Fusebox already measures, so it costs almost nothing
-- Export the log as CSV (every log line, or one row per minute), or as a PDF report with the numbers, a short advice, graphs and the problems
+- New logo: three bars on a light tile, the same as on the Mac and iPhone. It replaces the fuse in the taskbar, the Start menu, the tray menu, notifications and Settings › About; after the update Windows refreshes its icon cache once, so the old icon doesn't stay behind
