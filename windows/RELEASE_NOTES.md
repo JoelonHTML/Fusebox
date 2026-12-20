@@ -1,2 +1,3 @@
-- Brightness: a sun in the system tray with a slider for all screens and one per screen. The laptop screen and monitors that allow it (DDC/CI) change their real brightness; other screens get a dark layer that never shows in screenshots or when you share your screen
-- Settings › Brightness: turn the sun on or off, choose the lowest level, and set a monitor to "Always dim" if it doesn't react well
+- Black screen: make chosen screens fully black, for example the screen in a hall or a projector. Turn it on and off with your own shortcuts (one for on/off, or one for on and one for off), the switch under the sun in the system tray, or the tray menu
+- Only the monitors go black: remote control (TeamViewer) and screen sharing still see the picture, with a bar saying the black screen is on and a button to show the picture again
+- Settings › Brightness › Black screen: record the shortcuts, choose which screens go black, and try it for 3 seconds

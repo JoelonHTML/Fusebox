@@ -45,6 +45,7 @@ public sealed partial class BrightnessFlyout : Window
         panel.SizeChanged += (_, _) => { if (IsOpen) Place(); };
         Brightness.ScreensChanged += () => { if (IsOpen) Build(); };
         ThemeService.ThemeChanged += () => { if (IsOpen) Build(); };
+        Blackout.Changed += () => { if (IsOpen) Build(); };   // turned on or off with a shortcut while the panel is open
     }
 
     public void Toggle()
@@ -96,6 +97,17 @@ public sealed partial class BrightnessFlyout : Window
             rows.Add((s, slider, value));
         }
         panel.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 4, 0, 2), Background = ThemeService.Brush("FuseboxSecondary"), Opacity = 0.25 });
+        // Black screen (Settings › Brightness › Black screen): the chosen screens fully black, also with its shortcuts
+        var black = new Grid();
+        black.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        black.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var blackSwitch = new ToggleSwitch { IsOn = Blackout.On, OnContent = null, OffContent = null, MinWidth = 0, Margin = new Thickness(0, 0, -12, 0) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(blackSwitch, L("Black screen"));
+        blackSwitch.Toggled += (_, _) => Blackout.Set(blackSwitch.IsOn);
+        Grid.SetColumn(blackSwitch, 1);
+        black.Children.Add(new TextBlock { Text = L("Black screen"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeService.Brush("FuseboxText") });
+        black.Children.Add(blackSwitch);
+        panel.Children.Add(black);
         var again = new HyperlinkButton { Content = L("Find screens again"), Padding = new Thickness(0) };
         again.Click += (_, _) => Brightness.Rebuild();
         var more = new HyperlinkButton { Content = L("More settings…"), Padding = new Thickness(0) };
