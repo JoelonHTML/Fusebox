@@ -57,6 +57,7 @@ public sealed unsafe partial class Tray : IDisposable
         App.Live.Sampled += OnSampled;
         Prefs.Changed += OnPref;
         ThemeService.ThemeChanged += OnTheme;
+        Blackout.Changed += Redraw;
         OnSampled();
     }
 
@@ -136,7 +137,7 @@ public sealed unsafe partial class Tray : IDisposable
         var recent = graph ? App.Live.History.Recent : [];
         var items = metrics.Select(m => new TrayItem(Metrics.Label(m), TrayInfo.MenuValue(m, s, o), TrayInfo.Fraction(m, s),
             graph ? recent.Skip(Math.Max(recent.Count - 30, 0)).Select(x => TrayInfo.Fraction(m, x)).ToList() : [])).ToList();
-        var text = TrayInfo.Tooltip(items);
+        var text = (Blackout.On ? L("Black screen is on") + "\n" : "") + TrayInfo.Tooltip(items);
         var pixels = TrayGlyph.Render(style, iconSize, lightTaskbar, items, style == "icon" && App.Live.Status.Level > 0);
         bool sameImage = lastPixels != null && lastPixels.AsSpan().SequenceEqual(pixels);
         if (sameImage && text == tip) return;

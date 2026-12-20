@@ -56,7 +56,7 @@ public sealed partial class BrightnessSettingsPage : Page
             test.IsEnabled = true;
         };
         Body.Children.Add(test);
-        Footer(Body, L("The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too."));
+        Footer(Body, L("Only the monitors go black: remote control (TeamViewer) and screen sharing still see the picture, with a bar saying the black screen is on. It covers everything, also a presentation or a video, and works with brightness on or off. The same shortcut, the bar or the tray menu shows the picture again. A remote or Stream Deck that sends one of these shortcuts works too."));
 
         Fill();
         FillBlack();

@@ -11,4 +11,8 @@
 "Screens that go black" = "Schermen die zwart worden";
 "Try it (3 seconds)" = "Probeer (3 seconden)";
 "main screen" = "hoofdscherm";
-"The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "Het zwarte scherm bedekt alles op die schermen, ook een presentatie of video, en werkt met helderheid aan of uit. Met dezelfde sneltoets of het menu in het systeemvak komt het beeld terug. Een afstandsbediening of Stream Deck die een van deze sneltoetsen stuurt, werkt ook.";
+"Only the monitors go black: remote control (TeamViewer) and screen sharing still see the picture, with a bar saying the black screen is on. It covers everything, also a presentation or a video, and works with brightness on or off. The same shortcut, the bar or the tray menu shows the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "Alleen de monitoren worden zwart: op afstand (TeamViewer) en bij scherm delen zie je het beeld nog, met een balk dat het zwarte scherm aan staat. Het bedekt alles, ook een presentatie of video, en werkt met helderheid aan of uit. Met dezelfde sneltoets, de balk of het menu in het systeemvak komt het beeld terug. Een afstandsbediening of Stream Deck die een van deze sneltoetsen stuurt, werkt ook.";
+"Black screen is on" = "Zwart scherm staat aan";
+"Show picture" = "Beeld terug";
+"%@ shows the picture again" = "%@ zet het beeld terug";
+"Also in the tray menu" = "Ook in het menu in het systeemvak";

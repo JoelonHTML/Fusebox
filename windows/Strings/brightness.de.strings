@@ -11,4 +11,8 @@
 "Screens that go black" = "Bildschirme, die schwarz werden";
 "Try it (3 seconds)" = "Ausprobieren (3 Sekunden)";
 "main screen" = "Hauptbildschirm";
-"The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "Der schwarze Bildschirm verdeckt alles auf diesen Bildschirmen, auch eine Präsentation oder ein Video, und funktioniert mit Helligkeit an oder aus. Mit demselben Tastenkürzel oder dem Menü im Infobereich kommt das Bild zurück. Eine Fernbedienung oder ein Stream Deck, das eines dieser Tastenkürzel sendet, funktioniert auch.";
+"Only the monitors go black: remote control (TeamViewer) and screen sharing still see the picture, with a bar saying the black screen is on. It covers everything, also a presentation or a video, and works with brightness on or off. The same shortcut, the bar or the tray menu shows the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "Nur die Monitore werden schwarz: Fernsteuerung (TeamViewer) und Bildschirmfreigabe sehen das Bild weiterhin, mit einer Leiste, dass der schwarze Bildschirm an ist. Er verdeckt alles, auch eine Präsentation oder ein Video, und funktioniert mit Helligkeit an oder aus. Dasselbe Tastenkürzel, die Leiste oder das Menü im Infobereich bringt das Bild zurück. Eine Fernbedienung oder ein Stream Deck, das eines dieser Tastenkürzel sendet, funktioniert auch.";
+"Black screen is on" = "Schwarzer Bildschirm ist an";
+"Show picture" = "Bild zeigen";
+"%@ shows the picture again" = "%@ zeigt das Bild wieder";
+"Also in the tray menu" = "Auch im Menü im Infobereich";

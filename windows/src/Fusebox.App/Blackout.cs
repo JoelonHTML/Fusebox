@@ -10,12 +10,16 @@ namespace Fusebox.App;
 /// Black screen (Windows only): a fully black, click-through window over the chosen screens (Settings › Brightness › Black screen), for a
 /// screen in a hall or a projector. Turned on and off with its shortcuts (<see cref="Hotkey"/>: on/off, on, off) or the tray menu. It works
 /// whether brightness is on or not, and it is never saved: after a restart every screen shows its picture again. While black, the windows
-/// are raised above other always-on-top windows (a slide show, a video player) every second. Everything runs on the UI thread.
+/// are raised above other always-on-top windows (a slide show, a video player) every second. Only the monitors go black: the layer is left
+/// out of screen capture, so remote control (TeamViewer) and screen sharing still see the picture. <see cref="BlackoutBanner"/> says
+/// that it is on. Everything runs on the UI thread.
 /// </summary>
 public static partial class Blackout
 {
     static readonly Dictionary<string, nint> windows = [];
-    static List<Display> shown = [];
+    static List<Display> shown = [], all = [];
+    static BlackoutBanner? banner;
+    static bool bannerShown;
     static DispatcherQueueTimer? keepOnTop;
     static ushort windowClass;
 
@@ -39,7 +43,7 @@ public static partial class Blackout
 
     static void Show()
     {
-        var all = Displays.List();
+        all = Displays.List();
         var keys = BlackoutMath.Targets(all.Select(d => d.Key), Prefs.Str("blackSkip"));
         shown = all.Where(d => keys.Contains(d.Key)).ToList();
         foreach (var k in windows.Keys.Where(k => !keys.Contains(k)).ToList()) { DestroyWindow(windows[k]); windows.Remove(k); }
@@ -52,9 +56,33 @@ public static partial class Blackout
         {
             keepOnTop = q.CreateTimer();
             keepOnTop.Interval = TimeSpan.FromSeconds(1);
-            keepOnTop.Tick += (_, _) => { foreach (var d in shown) if (windows.TryGetValue(d.Key, out var h)) Place(h, d); };
+            keepOnTop.Tick += (_, _) => { foreach (var d in shown) if (windows.TryGetValue(d.Key, out var h)) Place(h, d); PlaceBanner(); };
         }
         keepOnTop?.Start();
+        PlaceBanner();
+    }
+
+    /// <summary>
+    /// The notice goes at the top of the first screen that stays on, above everything. When every screen is black it goes on the main screen
+    /// just under its black layer: invisible in the hall, visible over remote control (the layer is not captured) and clickable through it.
+    /// </summary>
+    static void PlaceBanner()
+    {
+        var free = all.FirstOrDefault(d => !windows.ContainsKey(d.Key));
+        var target = free ?? all.FirstOrDefault(d => d.Primary) ?? all.FirstOrDefault();
+        if (target == null) return;
+        try
+        {
+            banner ??= new BlackoutBanner();
+            banner.Update();
+            double scale = GetDpiForMonitor(target.Monitor, 0 /* MDT_EFFECTIVE_DPI */, out uint dpi, out _) == 0 && dpi > 0 ? dpi / 96.0 : 1;
+            int w = (int)(BlackoutBanner.W * scale), h = (int)(BlackoutBanner.H * scale);
+            int x = target.X + (target.Width - w) / 2, y = target.Y + (int)(16 * scale);
+            if (!bannerShown) { banner.AppWindow.Show(false); bannerShown = true; }
+            nint after = free == null && windows.TryGetValue(target.Key, out var black) ? black : -1 /* HWND_TOPMOST */;
+            SetWindowPos(banner.Handle, after, x, y, w, h, 0x10 /* SWP_NOACTIVATE */);
+        }
+        catch { }
     }
 
     static void Hide()
@@ -63,6 +91,7 @@ public static partial class Blackout
         foreach (var h in windows.Values) DestroyWindow(h);
         windows.Clear();
         shown = [];
+        if (bannerShown) { banner?.AppWindow.Hide(); bannerShown = false; }
     }
 
     static unsafe nint Make(Display d)
@@ -83,6 +112,7 @@ public static partial class Blackout
             var h = CreateWindowExW(exStyle, cls, cls, 0x80000000 /* WS_POPUP */, d.X, d.Y, d.Width, d.Height, 0, 0, inst, 0);
             if (h == 0) return 0;
             SetLayeredWindowAttributes(h, 0, 255, 2 /* LWA_ALPHA: fully black */);
+            SetWindowDisplayAffinity(h, 0x11 /* WDA_EXCLUDEFROMCAPTURE: TeamViewer and screen sharing see the picture */);
             ShowWindow(h, 4 /* SW_SHOWNOACTIVATE */);
             Place(h, d);
             return h;
@@ -138,6 +168,11 @@ public static partial class Blackout
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
+    [LibraryImport("shcore.dll")]
+    private static partial int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
     [LibraryImport("gdi32.dll")]
     private static partial nint GetStockObject(int obj);
 }
