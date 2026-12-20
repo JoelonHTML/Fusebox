@@ -5,31 +5,41 @@ using Microsoft.UI.Xaml;
 namespace Fusebox.App;
 
 /// <summary>
-/// Global shortcut (Prefs "hotkeyCode" = virtual key, −1 = off; "hotkeyMods" = MOD_* flags; default Ctrl+Alt+F) shows or hides
-/// the main window. RegisterHotKey posts WM_HOTKEY to the window,
-/// which we read through a comctl32 window subclass (no message loop of our own).
+/// Global shortcuts. "hotkey" (Prefs "hotkeyCode" = virtual key, −1 = off; "hotkeyMods" = MOD_* flags; default Ctrl+Alt+F) shows or hides
+/// the main window; "blackToggle", "blackOn" and "blackOff" (off by default) turn the black screen (<see cref="Blackout"/>) on and off.
+/// RegisterHotKey posts WM_HOTKEY to the window, which we read through a comctl32 window subclass (no message loop of our own).
 /// </summary>
 public static unsafe class Hotkey
 {
-    const int Id = 0x4642;
+    /// <summary>Pref prefix (…Code, …Mods, …Label) → id for RegisterHotKey and what the shortcut does.</summary>
+    static readonly (string Prefix, int Id, Action Run)[] Slots =
+    [
+        ("hotkey", 0x4642, Toggle),
+        ("blackToggle", 0x4643, () => Blackout.Toggle()),
+        ("blackOn", 0x4644, () => Blackout.Set(true)),
+        ("blackOff", 0x4645, () => Blackout.Set(false)),
+    ];
     static nint hwnd;
     static Window? window;
-    static bool installed, registered, suspended;
+    static bool installed, suspended;
+    static readonly HashSet<string> registered = [];
 
     /// <summary>False when another program already owns the combination.</summary>
-    public static bool Registered => registered;
+    public static bool Registered => registered.Contains("hotkey");
 
     /// <summary>A shortcut is set but Windows refused it (another app owns it).</summary>
-    public static bool Conflict => !suspended && Prefs.Int("hotkeyCode") > 0 && !registered;
+    public static bool Conflict => ConflictFor("hotkey");
 
-    /// <summary>While the Settings recorder listens, the shortcut must not trigger itself.</summary>
+    public static bool ConflictFor(string prefix) => !suspended && Prefs.Int(prefix + "Code") > 0 && !registered.Contains(prefix);
+
+    /// <summary>While the Settings recorder listens, the shortcuts must not trigger themselves.</summary>
     public static void Suspend(bool on) { suspended = on; Apply(); }
 
     public static void Start(Window w)
     {
         window = w;
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(w);
-        Prefs.Changed += k => { if (k is "hotkeyCode" or "hotkeyMods") window?.DispatcherQueue.TryEnqueue(Apply); };
+        Prefs.Changed += k => { if (Slots.Any(s => k == s.Prefix + "Code" || k == s.Prefix + "Mods")) window?.DispatcherQueue.TryEnqueue(Apply); };
         Apply();
     }
 
@@ -37,19 +47,21 @@ public static unsafe class Hotkey
     {
         if (hwnd == 0) return;
         if (!installed) installed = SettingsNative.SetWindowSubclass(hwnd, &WndProc, 1, 0);
-        if (registered) { SettingsNative.UnregisterHotKey(hwnd, Id); registered = false; }
-        int code = Prefs.Int("hotkeyCode"), mods = Prefs.Int("hotkeyMods") & 0xF;   // MOD_ALT|CONTROL|SHIFT|WIN
-        if (code > 0 && mods != 0 && !suspended) registered = SettingsNative.RegisterHotKey(hwnd, Id, (uint)mods | SettingsNative.MOD_NOREPEAT, (uint)code);
+        foreach (var (prefix, id, _) in Slots)
+        {
+            if (registered.Remove(prefix)) SettingsNative.UnregisterHotKey(hwnd, id);
+            int code = Prefs.Int(prefix + "Code"), mods = Prefs.Int(prefix + "Mods") & 0xF;   // MOD_ALT|CONTROL|SHIFT|WIN
+            if (code > 0 && mods != 0 && !suspended && SettingsNative.RegisterHotKey(hwnd, id, (uint)mods | SettingsNative.MOD_NOREPEAT, (uint)code))
+                registered.Add(prefix);
+        }
     }
 
     [UnmanagedCallersOnly]   // platform default = stdcall on x64/arm64, matches delegate* unmanaged
     static nint WndProc(nint h, uint msg, nuint wParam, nint lParam, nuint id, nuint data)
     {
-        if (msg == SettingsNative.WM_HOTKEY && (int)wParam == Id)
-        {
-            window?.DispatcherQueue.TryEnqueue(Toggle);
-            return 0;
-        }
+        if (msg == SettingsNative.WM_HOTKEY)
+            foreach (var s in Slots)
+                if ((int)wParam == s.Id) { window?.DispatcherQueue.TryEnqueue(() => s.Run()); return 0; }
         return SettingsNative.DefSubclassProc(h, msg, wParam, lParam);
     }
 

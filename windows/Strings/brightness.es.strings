@@ -4,3 +4,11 @@
 "Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen." = "Retroiluminación: la luz propia del portátil. DDC: el monitor cambia su brillo real. Atenuar: una capa oscura sobre la pantalla, para monitores sin DDC (DisplayLink, algunos docks). No aparece en capturas de pantalla ni cuando compartes tu pantalla.";
 "Laptop screen" = "Pantalla del portátil";
 "Screen %lld" = "Pantalla %lld";
+"Black screen" = "Pantalla negra";
+"Black screen on or off" = "Pantalla negra sí o no";
+"Black screen on" = "Activar pantalla negra";
+"Black screen off" = "Desactivar pantalla negra";
+"Screens that go black" = "Pantallas que se ponen en negro";
+"Try it (3 seconds)" = "Probar (3 segundos)";
+"main screen" = "pantalla principal";
+"The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "La pantalla negra cubre todo en esas pantallas, también una presentación o un vídeo, y funciona con el brillo activado o no. El mismo atajo o el menú del área de notificación devuelve la imagen. Un mando o un Stream Deck que envíe uno de estos atajos también funciona.";

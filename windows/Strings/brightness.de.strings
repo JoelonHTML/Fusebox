@@ -4,3 +4,11 @@
 "Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen." = "Hintergrundbeleuchtung: das eigene Licht des Laptops. DDC: Der Monitor ändert seine echte Helligkeit. Abdunkeln: eine dunkle Ebene über dem Bildschirm, für Monitore ohne DDC (DisplayLink, manche Docks). Sie erscheint nicht auf Bildschirmfotos oder beim Teilen des Bildschirms.";
 "Laptop screen" = "Laptop-Bildschirm";
 "Screen %lld" = "Bildschirm %lld";
+"Black screen" = "Schwarzer Bildschirm";
+"Black screen on or off" = "Schwarzer Bildschirm an oder aus";
+"Black screen on" = "Schwarzer Bildschirm an";
+"Black screen off" = "Schwarzer Bildschirm aus";
+"Screens that go black" = "Bildschirme, die schwarz werden";
+"Try it (3 seconds)" = "Ausprobieren (3 Sekunden)";
+"main screen" = "Hauptbildschirm";
+"The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "Der schwarze Bildschirm verdeckt alles auf diesen Bildschirmen, auch eine Präsentation oder ein Video, und funktioniert mit Helligkeit an oder aus. Mit demselben Tastenkürzel oder dem Menü im Infobereich kommt das Bild zurück. Eine Fernbedienung oder ein Stream Deck, das eines dieser Tastenkürzel sendet, funktioniert auch.";

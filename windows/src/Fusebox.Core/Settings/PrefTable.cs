@@ -56,6 +56,16 @@ public static class PrefTable
             new("hotkeyCode", 0x46L, L),           // Windows virtual key ('F'); −1 = off
             new("hotkeyMods", 3L, L),              // MOD_ALT 1 | MOD_CONTROL 2 (Win 8, Shift 4)
             new("hotkeyLabel", "Ctrl+Alt+F", L),
+            new("blackToggleCode", -1L, L),        // black screen shortcuts (Windows): toggle, on, off; −1 = off
+            new("blackToggleMods", 0L, L),
+            new("blackToggleLabel", "", L),
+            new("blackOnCode", -1L, L),
+            new("blackOnMods", 0L, L),
+            new("blackOnLabel", "", L),
+            new("blackOffCode", -1L, L),
+            new("blackOffMods", 0L, L),
+            new("blackOffLabel", "", L),
+            new("blackSkip", "", L),               // screen keys that stay on when the screen goes black ("k;k")
             new("appLanguage", "", L),             // "" = system, en | nl | de | fr | es
             // Live page
             new("metrics", "cpu,gpu,ram,net,ssd,battery"),   // cpu,gpu,ram,net,ssd,io,battery (fan: Mac only)

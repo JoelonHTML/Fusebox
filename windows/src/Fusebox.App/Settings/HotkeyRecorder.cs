@@ -16,16 +16,16 @@ namespace Fusebox.App.Settings;
 /// </summary>
 internal static class HotkeyRecorder
 {
-    public static Button Create(SettingsCard card, InfoBar conflict)
+    public static Button Create(SettingsCard card, InfoBar conflict, string prefix = "hotkey")
     {
         bool recording = false, swallowUp = false;
         var b = new Button { MinWidth = 132, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") };
 
         void Show()
         {
-            b.Content = recording ? L("Press keys…") : Prefs.Int("hotkeyCode") <= 0 ? L("Off") : Prefs.Str("hotkeyLabel");
+            b.Content = recording ? L("Press keys…") : Prefs.Int(prefix + "Code") <= 0 ? L("Off") : Prefs.Str(prefix + "Label");
             card.SetDescriptionText(recording ? L("Esc cancels, Delete turns it off. Use Ctrl or Alt.") : L("Works from any app."));
-            conflict.IsOpen = !recording && Hotkey.Conflict;
+            conflict.IsOpen = !recording && Hotkey.ConflictFor(prefix);
         }
 
         void Stop() { if (!recording) return; recording = false; Hotkey.Suspend(false); Show(); }
@@ -52,14 +52,14 @@ internal static class HotkeyRecorder
             {
                 case RecordResult.Cancel: Stop(); break;
                 case RecordResult.Off:
-                    Prefs.Set("hotkeyCode", -1);
+                    Prefs.Set(prefix + "Code", -1);
                     swallowUp = true;
                     Stop();
                     break;
                 case RecordResult.Accept:
-                    Prefs.Set("hotkeyCode", code);
-                    Prefs.Set("hotkeyMods", mods);
-                    Prefs.Set("hotkeyLabel", label);
+                    Prefs.Set(prefix + "Code", code);
+                    Prefs.Set(prefix + "Mods", mods);
+                    Prefs.Set(prefix + "Label", label);
                     swallowUp = true;
                     Stop();   // resumes the shortcut (registers the new one now) and reads whether Windows accepted it
                     break;

@@ -8,11 +8,13 @@ namespace Fusebox.App.Settings;
 
 /// <summary>
 /// Settings › Brightness (Mac BrightnessSettings): the sun in the tray on or off, the lowest level for backlight and DDC, and per screen how
-/// it is changed, with "Always dim" for monitors whose DDC misbehaves.
+/// it is changed, with "Always dim" for monitors whose DDC misbehaves. Below that the black screen (Windows only): three shortcuts
+/// (on or off, on, off), which screens go black, and a 3-second try.
 /// </summary>
 public sealed partial class BrightnessSettingsPage : Page
 {
     readonly StackPanel screens = new() { Spacing = 4 };
+    readonly StackPanel blackScreens = new() { Spacing = 4 };
 
     public BrightnessSettingsPage()
     {
@@ -31,11 +33,54 @@ public sealed partial class BrightnessSettingsPage : Page
         Body.Children.Add(again);
         Footer(Body, L("Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen."));
 
+        Body.Children.Add(Section("Black screen"));
+        void Shortcut(SettingsCard card, string prefix)
+        {
+            var conflict = new InfoBar { Severity = InfoBarSeverity.Warning, IsOpen = false, IsClosable = false, Message = L("Another app already uses this shortcut.") };
+            card.Action = HotkeyRecorder.Create(card, conflict, prefix);
+            Body.Children.Add(card);
+            Body.Children.Add(conflict);
+        }
+        Shortcut(Card("Black screen on or off", "", null), "blackToggle");
+        Shortcut(Card("Black screen on", "", null), "blackOn");
+        Shortcut(Card("Black screen off", "", null), "blackOff");
+        Body.Children.Add(Kit.CaptionText(L("Screens that go black")));
+        Body.Children.Add(blackScreens);
+        var test = new Button { Content = L("Try it (3 seconds)"), Margin = new Thickness(0, 4, 0, 0) };
+        test.Click += async (_, _) =>
+        {
+            test.IsEnabled = false;
+            Blackout.Set(true);
+            await Task.Delay(3000);
+            Blackout.Set(false);
+            test.IsEnabled = true;
+        };
+        Body.Children.Add(test);
+        Footer(Body, L("The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too."));
+
         Fill();
-        Action changed = () => DispatcherQueue.TryEnqueue(Fill);
+        FillBlack();
+        Action changed = () => DispatcherQueue.TryEnqueue(() => { Fill(); FillBlack(); });
         Brightness.ScreensChanged += changed;
         Unloaded += (_, _) => Brightness.ScreensChanged -= changed;
         Kit.WhilePrefs(screens, k => { if (k == "brightnessMenu") Fill(); });
+    }
+
+    /// <summary>One switch per connected screen: does it go black? (Works without brightness, so the screens are read here.)</summary>
+    void FillBlack()
+    {
+        blackScreens.Children.Clear();
+        int n = 0;
+        foreach (var d in Fusebox.Platform.Brightness.Displays.List())
+        {
+            n++;
+            string key = d.Key;
+            string name = Brightness.Screens.FirstOrDefault(s => s.Display.Key == key)?.Model.Name ?? BrightnessMath.Name(d.Description, n, false);
+            string size = $"{d.Width} × {d.Height}" + (d.Primary ? " · " + L("main screen") : "");
+            var t = new ToggleSwitch { IsOn = BlackoutMath.GoesBlack(Prefs.Str("blackSkip"), key), MinWidth = 0 };
+            t.Toggled += (_, _) => { Prefs.Set("blackSkip", BlackoutMath.SetBlack(Prefs.Str("blackSkip"), key, t.IsOn)); Blackout.Refresh(); };
+            blackScreens.Children.Add(new SettingsCard { Header = name, Description = size, Action = t });
+        }
     }
 
     void Fill()

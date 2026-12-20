@@ -4,3 +4,11 @@
 "Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen." = "Achtergrondverlichting: het eigen licht van de laptop. DDC: de monitor verandert zijn echte helderheid. Dimmen: een donkere laag over het scherm, voor monitoren die geen DDC toestaan (DisplayLink, sommige docks). Je ziet hem niet in schermafbeeldingen of als je je scherm deelt.";
 "Laptop screen" = "Laptopscherm";
 "Screen %lld" = "Scherm %lld";
+"Black screen" = "Zwart scherm";
+"Black screen on or off" = "Zwart scherm aan of uit";
+"Black screen on" = "Zwart scherm aan";
+"Black screen off" = "Zwart scherm uit";
+"Screens that go black" = "Schermen die zwart worden";
+"Try it (3 seconds)" = "Probeer (3 seconden)";
+"main screen" = "hoofdscherm";
+"The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "Het zwarte scherm bedekt alles op die schermen, ook een presentatie of video, en werkt met helderheid aan of uit. Met dezelfde sneltoets of het menu in het systeemvak komt het beeld terug. Een afstandsbediening of Stream Deck die een van deze sneltoetsen stuurt, werkt ook.";

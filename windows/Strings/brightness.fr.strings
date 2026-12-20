@@ -4,3 +4,11 @@
 "Backlight: the laptop's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some docks). It doesn't show in screenshots or when you share your screen." = "Rétroéclairage : la lumière propre du portable. DDC : le moniteur change sa vraie luminosité. Assombrir : un calque sombre sur l'écran, pour les moniteurs sans DDC (DisplayLink, certains docks). Il n'apparaît pas dans les captures d'écran ni quand vous partagez votre écran.";
 "Laptop screen" = "Écran du portable";
 "Screen %lld" = "Écran %lld";
+"Black screen" = "Écran noir";
+"Black screen on or off" = "Écran noir activé ou désactivé";
+"Black screen on" = "Activer l'écran noir";
+"Black screen off" = "Désactiver l'écran noir";
+"Screens that go black" = "Écrans qui deviennent noirs";
+"Try it (3 seconds)" = "Essayer (3 secondes)";
+"main screen" = "écran principal";
+"The black screen covers everything on those screens, also a presentation or a video, and works with brightness on or off. Use the same shortcut or the tray menu to show the picture again. A remote or Stream Deck that sends one of these shortcuts works too." = "L'écran noir couvre tout sur ces écrans, même une présentation ou une vidéo, et fonctionne que la luminosité soit activée ou non. Le même raccourci ou le menu de la zone de notification rétablit l'image. Une télécommande ou un Stream Deck qui envoie l'un de ces raccourcis fonctionne aussi.";

@@ -16,7 +16,7 @@ public sealed unsafe partial class Tray : IDisposable
 {
     const uint WM_APP_TRAY = 0x8001, WM_LBUTTONUP = 0x202, WM_RBUTTONUP = 0x205, WM_CONTEXTMENU = 0x7B;
     const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
-    const uint CmdOpen = 1, CmdQuit = 2, CmdSettings = 3, CmdStatus = 4, CmdCheckup = 5, CmdSetup = 6, CmdValue = 100;
+    const uint CmdOpen = 1, CmdQuit = 2, CmdSettings = 3, CmdStatus = 4, CmdCheckup = 5, CmdSetup = 6, CmdBlack = 7, CmdValue = 100;
     static readonly nint HwndMessage = -3;
 
     static Tray? instance;                 // the window procedure is static; there is one tray icon per process
@@ -242,6 +242,9 @@ public sealed unsafe partial class Tray : IDisposable
             Item(menu, 0, CmdOpen, L("Open Fusebox"));
             Item(menu, 0, CmdSetup, L("Setup…"));
         }
+        // Black screen: when one of its shortcuts is set, or it is on (so it can always be turned off here)
+        if (Blackout.On || new[] { "blackToggle", "blackOn", "blackOff" }.Any(p => Prefs.Int(p + "Code") > 0))
+            Item(menu, Blackout.On ? 0x8u /* MF_CHECKED */ : 0, CmdBlack, L("Black screen"));
         Item(menu, 0, CmdSettings, L("Settings…"));
         Item(menu, 0, CmdQuit, L("Quit Fusebox"));
         SetForegroundWindow(hwnd);   // otherwise the menu does not close when clicking elsewhere
@@ -251,6 +254,7 @@ public sealed unsafe partial class Tray : IDisposable
         if (cmd == CmdOpen) App.ShowMain();
         else if (cmd == CmdCheckup) App.ShowMain("Checkup");
         else if (cmd == CmdSetup) Boot.ShowSetup();
+        else if (cmd == CmdBlack) Blackout.Toggle();
         else if (cmd == CmdSettings) Settings.SettingsWindow.Open();
         else if (cmd == CmdQuit) App.Quit();
     }
