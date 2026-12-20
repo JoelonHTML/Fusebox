@@ -137,7 +137,7 @@ internal static class CheckupShare
     }
 
     /// <summary>Save picker, then <paramref name="content"/> runs on a worker thread and is written. (null, null) = cancelled; Path = saved; Error = what went wrong.</summary>
-    static async Task<(string? Path, string? Error)> SaveAsync(string name, string ext, string typeName, Func<byte[]> content)
+    internal static async Task<(string? Path, string? Error)> SaveAsync(string name, string ext, string typeName, Func<byte[]> content)
     {
         try
         {

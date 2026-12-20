@@ -31,6 +31,7 @@ public sealed partial class SettingsWindow : Window
         new("menubar", "Tray icon", "\uE7C4", typeof(TraySettingsPage)),
         new("brightness", "Brightness", "\uE706", typeof(BrightnessSettingsPage)),
         new("alerts", "Notifications", "\uEA8F", typeof(NotificationsSettingsPage)),
+        new("programlog", "Program log", "\uE81C", typeof(ProgramLogSettingsPage)),
         new("battery", "Battery", "\uE857", typeof(BatterySettingsPage)),
         new("data", "Privacy", "\uEA18", typeof(PrivacySettingsPage)),
         new("about", "About", "\uE946", typeof(AboutSettingsPage)),

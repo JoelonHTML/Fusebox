@@ -53,7 +53,7 @@ public partial class App : Application
     /// Writes per page how long opening took and the longest UI-thread stall (a 100 ms heartbeat that arrived late).
     /// </summary>
     /// <summary>Every Settings page gets a screenshot in CI (Battery only exists with a battery).</summary>
-    static readonly string[] SettingsShots = ["live", "processes", "checkup", "network", "docked", "menubar", "brightness", "alerts", "data", "about"];
+    static readonly string[] SettingsShots = ["live", "processes", "checkup", "network", "docked", "menubar", "brightness", "alerts", "programlog", "data", "about"];
 
     static void SmokeTour()
     {
@@ -132,6 +132,7 @@ public partial class App : Application
     {
         if (Quitting) return;
         Quitting = true;
+        Logbook.Stop();
         Live.Shutdown();
         Tray?.Dispose();
         Current.Exit();

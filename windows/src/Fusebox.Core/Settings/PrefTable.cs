@@ -65,7 +65,9 @@ public static class PrefTable
             new("blackOffCode", -1L, L),
             new("blackOffMods", 0L, L),
             new("blackOffLabel", "", L),
-            new("blackSkip", "", L),               // screen keys that stay on when the screen goes black ("k;k")
+            new("blackSkip", "", L),
+            new("programLog", false, L),          // program log (Windows): off by default
+            new("programLogRead", "", L),         // UTC time up to which the Event Log was read               // screen keys that stay on when the screen goes black ("k;k")
             new("appLanguage", "", L),             // "" = system, en | nl | de | fr | es
             // Live page
             new("metrics", "cpu,gpu,ram,net,ssd,battery"),   // cpu,gpu,ram,net,ssd,io,battery (fan: Mac only)

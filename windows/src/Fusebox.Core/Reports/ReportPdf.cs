@@ -32,6 +32,23 @@ public sealed record Series(string Name, Rgb Color, IReadOnlyList<(double X, dou
 /// The page kit both PDF reports use: a light A4 layout (white page, dark-grey text, one accent, thin light-grey grid lines, 44 pt margins)
 /// with a running cursor <see cref="Y"/> and automatic page breaks. Every text passes through the scrubber given to the constructor.
 /// </summary>
+/// <summary>
+/// The colours of a report. <see cref="Fusebox"/> = the light Fusebox look (white page, blue accent). <see cref="Stadslicht"/> = the light theme of
+/// the De Stad lighting app (brand book "De Stad Evenementen", antraciet &amp; crème): crème page, antraciet text, event green, ochre as a detail.
+/// </summary>
+public sealed record PdfTheme(string Brand, Rgb Page, Rgb Ink, Rgb Soft, Rgb Faint, Rgb GridLine, Rgb Card, Rgb Accent, Rgb Warn, Rgb Danger, Rgb Good)
+{
+    public static readonly PdfTheme Fusebox = new("Fusebox", new(1, 1, 1), ReportPdf.Ink, ReportPdf.Soft, ReportPdf.Faint, ReportPdf.GridLine, ReportPdf.Card,
+        ReportPdf.Accent, ReportPdf.Warn, ReportPdf.Danger, ReportPdf.Good);
+
+    static Rgb Hex(int v) => new(((v >> 16) & 255) / 255.0, ((v >> 8) & 255) / 255.0, (v & 255) / 255.0);
+
+    public static readonly PdfTheme Stadslicht = new("De Stad · Fusebox", Hex(0xFBF1E2), Hex(0x2A2C2B), Hex(0x5F5E57), Hex(0x6C695F), Hex(0xE5D6BF),
+        Hex(0xFFFAF2), Hex(0x395B3E), Hex(0xB97F35), Hex(0xA8432F), Hex(0x395B3E));
+
+    public Rgb Level(int level) => level switch { >= 2 => Danger, 1 => Warn, _ => Good };
+}
+
 public sealed class ReportPdf
 {
     public static readonly Rgb Ink = Rgb.Gray(0.13), Soft = Rgb.Gray(0.40), Faint = Rgb.Gray(0.58), GridLine = Rgb.Gray(0.88), Card = Rgb.Gray(0.965),
@@ -40,6 +57,7 @@ public sealed class ReportPdf
     const double Bottom = Pdf.Height - 64;
 
     readonly Pdf pdf;
+    readonly PdfTheme th;
     readonly Func<string, string> scrub;
     public double Y;
 
@@ -47,28 +65,37 @@ public sealed class ReportPdf
 
     /// <param name="title">"Network report"</param>
     /// <param name="subtitle">date · PC type (no names)</param>
-    public ReportPdf(string title, string subtitle, Func<string, string> scrub, bool compress = true)
+    public ReportPdf(string title, string subtitle, Func<string, string> scrub, bool compress = true, PdfTheme? theme = null)
     {
         pdf = new Pdf(compress);
+        th = theme ?? PdfTheme.Fusebox;
         this.scrub = scrub;
+        PageBackground();
         Y = M + 4;
-        pdf.Text(M, Y + 6, "Fusebox", 10, Accent, bold: true);
+        pdf.Text(M, Y + 6, th.Brand, 10, th.Accent, bold: true);
         Y += 30;
-        pdf.Text(M, Y, S(title), 20, Ink, bold: true);
+        pdf.Text(M, Y, S(title), 20, th.Ink, bold: true);
         Y += 16;
-        foreach (var l in Pdf.Wrap(S(subtitle), 9, ContentWidth)) { pdf.Text(M, Y, l, 9, Soft); Y += 12; }
+        foreach (var l in Pdf.Wrap(S(subtitle), 9, ContentWidth)) { pdf.Text(M, Y, l, 9, th.Soft); Y += 12; }
         Y += 4;
-        pdf.Line(M, Y, Right, Y, GridLine, 0.75);
+        pdf.Line(M, Y, Right, Y, th.GridLine, 0.75);
         Y += 14;
     }
 
     string S(string s) => scrub(s);
+
+    /// <summary>A coloured page (Stadslicht crème) under everything; a white page needs nothing.</summary>
+    void PageBackground() { if (th.Page != new Rgb(1, 1, 1)) pdf.Rect(0, 0, Pdf.Width, Pdf.Height, th.Page); }
+
+    /// <summary>The colours of this report.</summary>
+    public PdfTheme Theme => th;
 
     /// <summary>Starts a new page when <paramref name="height"/> points no longer fit.</summary>
     public void Need(double height)
     {
         if (Y + height <= Bottom) return;
         pdf.NewPage();
+        PageBackground();
         Y = M;
     }
 
@@ -80,9 +107,9 @@ public sealed class ReportPdf
     {
         Need(130);   // title plus the start of what follows, never a lonely title at the bottom
         Y += 18;
-        pdf.Text(M, Y, S(title), 12.5, Ink, bold: true);
+        pdf.Text(M, Y, S(title), 12.5, th.Ink, bold: true);
         Y += 7;
-        pdf.Line(M, Y, Right, Y, GridLine, 0.75);
+        pdf.Line(M, Y, Right, Y, th.GridLine, 0.75);
         Y += 14;
     }
 
@@ -91,7 +118,7 @@ public sealed class ReportPdf
         foreach (var l in Pdf.Wrap(S(text), size, ContentWidth - indent))
         {
             Need(size + 4);
-            pdf.Text(M + indent, Y, l, size, color ?? Ink);
+            pdf.Text(M + indent, Y, l, size, color ?? th.Ink);
             Y += size + 3.5;
         }
         Y += 2;
@@ -103,8 +130,8 @@ public sealed class ReportPdf
         var lines = Pdf.Wrap(S(text), 9.5, ContentWidth - 16);
         Need(lines.Count * 13 + 4);
         pdf.Dot(M + 3.5, Y - 3.2, 2.8, dot);
-        foreach (var l in lines) { pdf.Text(M + 14, Y, l, 9.5, Ink); Y += 13; }
-        if (detail.Length > 0) foreach (var l in Pdf.Wrap(S(detail), 8.5, ContentWidth - 16)) { Need(12); pdf.Text(M + 14, Y, l, 8.5, Soft); Y += 11.5; }
+        foreach (var l in lines) { pdf.Text(M + 14, Y, l, 9.5, th.Ink); Y += 13; }
+        if (detail.Length > 0) foreach (var l in Pdf.Wrap(S(detail), 8.5, ContentWidth - 16)) { Need(12); pdf.Text(M + 14, Y, l, 8.5, th.Soft); Y += 11.5; }
         Y += 3;
     }
 
@@ -117,14 +144,14 @@ public sealed class ReportPdf
         var dl = Pdf.Wrap(S(detail), 9, ContentWidth - 90);
         double h = Math.Max(56, lines.Count * 15 + dl.Count * 12 + 16);
         Need(h + 12);
-        var c = LevelColor(level);
+        var c = th.Level(level);
         pdf.Rect(M, Y, 70, h, c.Tint(0.10), radius: 10);
         double w = Pdf.TextWidth(score, 26, true) + Pdf.TextWidth("/10", 10);
         pdf.Text(M + 35 - w / 2, Y + h / 2 + 9, score, 26, c, bold: true);
-        pdf.Text(M + 35 - w / 2 + Pdf.TextWidth(score, 26, true), Y + h / 2 + 9, "/10", 10, Soft);
+        pdf.Text(M + 35 - w / 2 + Pdf.TextWidth(score, 26, true), Y + h / 2 + 9, "/10", 10, th.Soft);
         double y = Y + (h - lines.Count * 15 - dl.Count * 12) / 2 + 11;
-        foreach (var l in lines) { pdf.Text(M + 86, y, l, 12, Ink, bold: true); y += 15; }
-        foreach (var l in dl) { pdf.Text(M + 86, y, l, 9, Soft); y += 12; }
+        foreach (var l in lines) { pdf.Text(M + 86, y, l, 12, th.Ink, bold: true); y += 15; }
+        foreach (var l in dl) { pdf.Text(M + 86, y, l, 9, th.Soft); y += 12; }
         Y += h + 12;
     }
 
@@ -135,19 +162,19 @@ public sealed class ReportPdf
         int rows = (tiles.Count + 2) / 3;
         double h = 42 + rows * 50;
         Need(h + 10);
-        pdf.Rect(M, Y, ContentWidth, h, Accent.Tint(0.06), Accent.Tint(0.25), radius: 10);
-        pdf.Text(M + 14, Y + 20, S(title), 11.5, Accent, bold: true);
-        pdf.Text(M + 14 + Pdf.TextWidth(S(title), 11.5, true) + 8, Y + 20, Pdf.Fit(S(subtitle), 8.5, ContentWidth - 40 - Pdf.TextWidth(S(title), 11.5, true)), 8.5, Soft);
+        pdf.Rect(M, Y, ContentWidth, h, th.Accent.Tint(0.06), th.Accent.Tint(0.25), radius: 10);
+        pdf.Text(M + 14, Y + 20, S(title), 11.5, th.Accent, bold: true);
+        pdf.Text(M + 14 + Pdf.TextWidth(S(title), 11.5, true) + 8, Y + 20, Pdf.Fit(S(subtitle), 8.5, ContentWidth - 40 - Pdf.TextWidth(S(title), 11.5, true)), 8.5, th.Soft);
         double colW = (ContentWidth - 28) / 3;
         for (int i = 0; i < tiles.Count; i++)
         {
             var t = tiles[i];
             double x = M + 14 + i % 3 * colW, y = Y + 40 + i / 3 * 50;
-            pdf.Text(x, y, Pdf.Fit(S(t.Label), 8.5, colW - 8), 8.5, Soft);
+            pdf.Text(x, y, Pdf.Fit(S(t.Label), 8.5, colW - 8), 8.5, th.Soft);
             var value = Pdf.Fit(S(t.Value), 17, colW - 30, bold: true);
-            pdf.Text(x, y + 20, value, 17, Ink, bold: true);
-            if (t.Unit.Length > 0) pdf.Text(x + Pdf.TextWidth(value, 17, true) + 3, y + 20, S(t.Unit), 9, Soft);
-            if (t.Note.Length > 0) pdf.Text(x, y + 32, Pdf.Fit(S(t.Note), 7.5, colW - 8), 7.5, Faint);
+            pdf.Text(x, y + 20, value, 17, th.Ink, bold: true);
+            if (t.Unit.Length > 0) pdf.Text(x + Pdf.TextWidth(value, 17, true) + 3, y + 20, S(t.Unit), 9, th.Soft);
+            if (t.Note.Length > 0) pdf.Text(x, y + 32, Pdf.Fit(S(t.Note), 7.5, colW - 8), 7.5, th.Faint);
         }
         Y += h + 10;
     }
@@ -161,16 +188,16 @@ public sealed class ReportPdf
         Need(Math.Min(h, Bottom - M) + 10);
         double top = Y;
         if (Y + h > Bottom) h = Bottom - Y;   // a very long list is cut (never more than a page)
-        pdf.Rect(M, Y, ContentWidth, h, Card, radius: 10);
-        pdf.Text(M + 14, Y + 20, S(title), 11.5, Ink, bold: true);
-        pdf.Text(M + 14 + Pdf.TextWidth(S(title), 11.5, true) + 8, Y + 20, Pdf.Fit(S(subtitle), 8.5, ContentWidth - 40 - Pdf.TextWidth(S(title), 11.5, true)), 8.5, Soft);
+        pdf.Rect(M, Y, ContentWidth, h, th.Card, radius: 10);
+        pdf.Text(M + 14, Y + 20, S(title), 11.5, th.Ink, bold: true);
+        pdf.Text(M + 14 + Pdf.TextWidth(S(title), 11.5, true) + 8, Y + 20, Pdf.Fit(S(subtitle), 8.5, ContentWidth - 40 - Pdf.TextWidth(S(title), 11.5, true)), 8.5, th.Soft);
         double y = Y + 40;
         foreach (var (m, lines, detail) in wrapped)
         {
             if (y + lines.Count * 12.5 > top + h) break;
-            pdf.Rect(M + 14, y - 8.5, 4, 10 + (lines.Count - 1) * 12.5, LevelColor(m.Level), radius: 2);
-            foreach (var l in lines) { pdf.Text(M + 26, y, l, 9.5, Ink); y += 12.5; }
-            foreach (var l in detail) { pdf.Text(M + 26, y, l, 8.5, Soft); y += 11; }
+            pdf.Rect(M + 14, y - 8.5, 4, 10 + (lines.Count - 1) * 12.5, th.Level(m.Level), radius: 2);
+            foreach (var l in lines) { pdf.Text(M + 26, y, l, 9.5, th.Ink); y += 12.5; }
+            foreach (var l in detail) { pdf.Text(M + 26, y, l, 8.5, th.Soft); y += 11; }
             y += 5;
         }
         Y = top + h + 10;
@@ -190,8 +217,8 @@ public sealed class ReportPdf
             if (col == 1 && wide) { col = 0; Y += 15; }
             if (col == 0) Need(15);
             double x = M + col * (colW + 20);
-            pdf.Text(x, Y, Pdf.Fit(S(key), 8.5, keyW - 6), 8.5, Soft);
-            pdf.Text(x + keyW, Y, Pdf.Fit(v, 9.5, (wide ? ContentWidth : colW) - keyW), 9.5, Ink);
+            pdf.Text(x, Y, Pdf.Fit(S(key), 8.5, keyW - 6), 8.5, th.Soft);
+            pdf.Text(x + keyW, Y, Pdf.Fit(v, 9.5, (wide ? ContentWidth : colW) - keyW), 9.5, th.Ink);
             if (wide || col == 1) { col = 0; Y += 15; } else col = 1;
         }
         Y += col == 1 ? 19 : 4;
@@ -216,16 +243,16 @@ public sealed class ReportPdf
             }
         }
         Need(20 + Math.Min(rows.Count, 3) * 16);
-        Row(head, 8, Soft, false);
+        Row(head, 8, th.Soft, false);
         Y += 5;
         pdf.Line(M, Y, Right, Y, Rgb.Gray(0.80), 0.6);
         Y += 12;
         foreach (var r in rows)
         {
             Need(16);
-            Row(r, 9.5, Ink, false);
+            Row(r, 9.5, th.Ink, false);
             Y += 5;
-            pdf.Line(M, Y, Right, Y, GridLine, 0.4);
+            pdf.Line(M, Y, Right, Y, th.GridLine, 0.4);
             Y += 11;
         }
         Y += 4;
@@ -291,7 +318,7 @@ public sealed class ReportPdf
         double Yv(double y) => py1 - Math.Clamp(y / top, 0, 1.04) * height;
         Grid(px0, px1, py0, py1, top, step, yLabel);
         foreach (var (x, l) in ticks)
-            if (x >= x0 && x <= x1) pdf.TextCenter(X(x), py1 + 11, S(l), 7.5, Faint);
+            if (x >= x0 && x <= x1) pdf.TextCenter(X(x), py1 + 11, S(l), 7.5, th.Faint);
 
         foreach (var s in series)
         {
@@ -322,23 +349,23 @@ public sealed class ReportPdf
                 pdf.Dot(dx, dy, 1.9, s.Color);
                 var t = yLabel(my);
                 double tw = Pdf.TextWidth(t, 7.5, true);
-                pdf.Text(Math.Clamp(dx - tw / 2, px0, px1 - tw), Math.Max(dy - 5, py0 + 2), t, 7.5, Ink, bold: true);
+                pdf.Text(Math.Clamp(dx - tw / 2, px0, px1 - tw), Math.Max(dy - 5, py0 + 2), t, 7.5, th.Ink, bold: true);
             }
         }
         Y = py1 + 24;
-        if (caption.Length > 0) { pdf.Text(px0, Y, S(caption), 7.5, Faint); Y += 12; }
+        if (caption.Length > 0) { pdf.Text(px0, Y, S(caption), 7.5, th.Faint); Y += 12; }
         Y += 12;
     }
 
     void ChartHead(string title, List<(string Name, Rgb Color, bool Dashed)> legend)
     {
-        pdf.Text(M, Y, S(title), 10, Ink, bold: true);
+        pdf.Text(M, Y, S(title), 10, th.Ink, bold: true);
         double x = Right;
         foreach (var (name, color, dashed) in Enumerable.Reverse(legend).Where(l => l.Name.Length > 0))
         {
             var n = S(name);
             x -= Pdf.TextWidth(n, 8);
-            pdf.Text(x, Y, n, 8, Soft);
+            pdf.Text(x, Y, n, 8, th.Soft);
             x -= 18;
             pdf.Line(x, Y - 3, x + 13, Y - 3, color, 1.6, dashed);
             x -= 12;
@@ -351,8 +378,8 @@ public sealed class ReportPdf
         for (double v = 0; v <= top + step / 1000; v += step)
         {
             double y = py1 - v / top * (py1 - py0);
-            pdf.Line(px0, y, px1, y, v == 0 ? Rgb.Gray(0.78) : GridLine, v == 0 ? 0.6 : 0.4);
-            pdf.TextRight(px0 - 5, y + 2.5, S(yLabel(v)), 7.5, Faint);
+            pdf.Line(px0, y, px1, y, v == 0 ? Rgb.Gray(0.78) : th.GridLine, v == 0 ? 0.6 : 0.4);
+            pdf.TextRight(px0 - 5, y + 2.5, S(yLabel(v)), 7.5, th.Faint);
         }
     }
 
@@ -377,14 +404,14 @@ public sealed class ReportPdf
                 double v = series[k].Values[i];
                 if (!double.IsFinite(v) || v <= 0) continue;
                 double h = v / top * (py1 - py0);
-                var color = highlight == i && k == 0 ? Accent : series[k].Color;
+                var color = highlight == i && k == 0 ? th.Accent : series[k].Color;
                 pdf.Rect(gx + k * barW + 0.5, py1 - h, barW - 1, h, color, radius: Math.Min(2, barW / 3));
-                if (valueOnTop) pdf.TextCenter(gx + (k + 0.5) * barW, py1 - h - 3, S(yLabel(v)), 6.5, Soft);
+                if (valueOnTop) pdf.TextCenter(gx + (k + 0.5) * barW, py1 - h - 3, S(yLabel(v)), 6.5, th.Soft);
             }
-            if (i % labelEvery == 0) pdf.TextCenter(px0 + (i + 0.5) * slot, py1 + 11, S(labels[i]), 7.5, Faint);
+            if (i % labelEvery == 0) pdf.TextCenter(px0 + (i + 0.5) * slot, py1 + 11, S(labels[i]), 7.5, th.Faint);
         }
         Y = py1 + 24;
-        if (caption.Length > 0) { pdf.Text(px0, Y, S(caption), 7.5, Faint); Y += 12; }
+        if (caption.Length > 0) { pdf.Text(px0, Y, S(caption), 7.5, th.Faint); Y += 12; }
         Y += 12;
     }
 
@@ -393,16 +420,16 @@ public sealed class ReportPdf
     {
         if (rows.Count == 0) return;
         Need(22 + Math.Min(rows.Count, 3) * 16);
-        pdf.Text(M, Y, S(title), 10, Ink, bold: true);
+        pdf.Text(M, Y, S(title), 10, th.Ink, bold: true);
         Y += 14;
         double max = Math.Max(rows.Max(r => r.Value), 1e-9), lx = M + 150, rx = Right - 64;
         foreach (var (label, value, text) in rows)
         {
             Need(16);
-            pdf.Text(M, Y, Pdf.Fit(S(label), 9, 144), 9, Ink);
+            pdf.Text(M, Y, Pdf.Fit(S(label), 9, 144), 9, th.Ink);
             pdf.Rect(lx, Y - 7, rx - lx, 7, Rgb.Gray(0.94), radius: 3.5);
             pdf.Rect(lx, Y - 7, Math.Max(3.5, (rx - lx) * Math.Clamp(value / max, 0, 1)), 7, color, radius: 3.5);
-            pdf.TextRight(Right, Y, S(text), 9, Ink, bold: true);
+            pdf.TextRight(Right, Y, S(text), 9, th.Ink, bold: true);
             Y += 16;
         }
         Y += 6;
@@ -420,7 +447,7 @@ public sealed class ReportPdf
         foreach (var (a, b, c) in spans) pdf.Rect(X(a), y, Math.Max(2.5, X(b) - X(a)), 10, c, radius: 1.5);
         foreach (var (x, c) in dots) { pdf.Dot(X(x), y + 5, 3.2, Rgb.Gray(1)); pdf.Dot(X(x), y + 5, 2.4, c); }
         foreach (var (x, l) in ticks)
-            if (x >= x0 && x <= x1) { pdf.Line(X(x), y + 11, X(x), y + 14, Rgb.Gray(0.8), 0.4); pdf.TextCenter(X(x), y + 23, S(l), 7.5, Faint); }
+            if (x >= x0 && x <= x1) { pdf.Line(X(x), y + 11, X(x), y + 14, Rgb.Gray(0.8), 0.4); pdf.TextCenter(X(x), y + 23, S(l), 7.5, th.Faint); }
         Y = y + 36;
     }
 
@@ -436,12 +463,12 @@ public sealed class ReportPdf
             double fy = Pdf.Height - 30;
             if (i == 0 && note.Length > 0)
             {
-                pdf.Dot(M + 3, fy - 19.5, 2.2, Good);
-                pdf.Text(M + 10, fy - 17, S(note), 8, Soft);
+                pdf.Dot(M + 3, fy - 19.5, 2.2, th.Good);
+                pdf.Text(M + 10, fy - 17, S(note), 8, th.Soft);
             }
-            pdf.Line(M, fy - 10, Right, fy - 10, GridLine, 0.5);
-            pdf.Text(M, fy, S(footer), 7.5, Faint);
-            pdf.TextRight(Right, fy, L("Page %lld of %lld", i + 1, n), 7.5, Faint);
+            pdf.Line(M, fy - 10, Right, fy - 10, th.GridLine, 0.5);
+            pdf.Text(M, fy, S(footer), 7.5, th.Faint);
+            pdf.TextRight(Right, fy, L("Page %lld of %lld", i + 1, n), 7.5, th.Faint);
         }
         return pdf.Save(S(title));
     }

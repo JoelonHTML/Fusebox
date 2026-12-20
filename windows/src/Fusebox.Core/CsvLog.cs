@@ -16,7 +16,7 @@ public static class CsvLog
     public const string BatteryHeader = "datum,gezondheid_pct,cycli\n";
     public const string BatteryFile = "battery-health.csv";
     /// <summary>Day files removed by <see cref="Prune"/> (battery-health.csv is never pruned).</summary>
-    public static readonly string[] DayPrefixes = ["meterkast", "apps", "peaks", "self"];
+    public static readonly string[] DayPrefixes = ["meterkast", "apps", "peaks", "self", "logboek"];
     const double GiB = 1073741824, GB = 1e9;
 
     public static string Stamp(DateTime t) => t.ToString("yyyy-MM-dd HH:mm:ss", Culture);
