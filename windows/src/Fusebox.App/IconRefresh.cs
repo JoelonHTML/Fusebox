@@ -5,9 +5,10 @@ namespace Fusebox.App;
 
 /// <summary>
 /// Once per new logo: Windows keeps icons in its icon cache per file path, so after an update the taskbar, Start menu and pinned shortcuts
-/// kept the fuse. The icon now has its own file name per design (Assets\FuseboxBars.ico, like the Mac's FuseboxBars.icns), and this points
-/// the Start menu shortcut and a pinned taskbar shortcut at it (only shortcuts to this Fusebox.exe), tells the shell that icons changed and
-/// lets ie4uinit rebuild the user's icon cache. The old icon files in our own folder are removed. Runs off the UI thread, once per <see cref="Mark"/>.
+/// kept the fuse. The icon now has its own file name per design (Assets\FuseboxBars.ico, like the Mac's FuseboxBars.icns). This gives every
+/// shortcut to a Fusebox.exe that icon (Start menu, desktop, pinned to the taskbar), tells Explorer about each one, removes the old icon files
+/// from our own folder and lets ie4uinit rebuild the user's icon cache. Off the UI thread, once per <see cref="Mark"/>. Tested as a real
+/// upgrade with Explorer running: tools/upgrade-icon-test.ps1.
 /// </summary>
 public static partial class IconRefresh
 {
@@ -33,9 +34,7 @@ public static partial class IconRefresh
                 foreach (var lnk in Shortcuts())
                     try
                     {
-                        if (!PointsTo(lnk, exe)) continue;   // only shortcuts that start this copy
-                        SettingsNative.CreateShortcut(lnk, exe, Path.GetDirectoryName(exe)!, icon);
-                        Updated(lnk);
+                        if (SettingsNative.SetShortcutIcon(lnk, icon)) Updated(lnk);   // this nudge also redraws a pinned taskbar button
                     }
                     catch { }
                 Updated(exe);
@@ -72,16 +71,6 @@ public static partial class IconRefresh
     static unsafe void Updated(string path)
     {
         fixed (char* p = path) SHChangeNotify(0x2000 /* SHCNE_UPDATEITEM */, 0x1005 /* SHCNF_PATHW | SHCNF_FLUSH */, (nint)p, 0);
-    }
-
-    /// <summary>Whether a .lnk file mentions <paramref name="exe"/> (the target is stored as a UTF-16 or ANSI path inside it).</summary>
-    static bool PointsTo(string lnk, string exe)
-    {
-        var bytes = File.ReadAllBytes(lnk);
-        var path = exe.ToLowerInvariant();
-        return System.Text.Encoding.Unicode.GetString(bytes).ToLowerInvariant().Contains(path)
-            || (bytes.Length > 1 && System.Text.Encoding.Unicode.GetString(bytes, 1, bytes.Length - 1).ToLowerInvariant().Contains(path))   // UTF-16 at an odd offset
-            || System.Text.Encoding.Latin1.GetString(bytes).ToLowerInvariant().Contains(path);
     }
 
     [LibraryImport("shell32.dll")]

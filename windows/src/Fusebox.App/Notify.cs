@@ -36,11 +36,34 @@ public static class Notify
             var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "FuseboxBars-256.png");
             bool named = false;
             if (File.Exists(icon)) try { AppNotificationManager.Default.Register("Fusebox", new Uri(icon)); named = true; } catch { }
-            if (!named) AppNotificationManager.Default.Register();
+            if (!named) AppNotificationManager.Default.Register();   // takes a copy of the shortcut's icon: SetIcon replaces it
+            SetIcon(icon);
             registered = true;
             AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { AppNotificationManager.Default.Unregister(); } catch { } };
         }
         catch { /* no notifications available: Send becomes a no-op */ }
+    }
+
+    /// <summary>
+    /// The name and icon Windows shows in notifications and in Settings › Notifications live in HKCU\Software\Classes\AppUserModelId\{id}; the id
+    /// is kept under the path of the exe ("\" → "."), as the Windows App SDK does. Written by us after registering, because the SDK otherwise
+    /// keeps a copy of the icon it took earlier (the old fuse). True when Windows now points at <paramref name="icon"/>.
+    /// </summary>
+    public static bool SetIcon(string icon)
+    {
+        try
+        {
+            if (!File.Exists(icon) || Environment.ProcessPath is not { } exe) return false;
+            const string root = @"Software\Classes\AppUserModelId\";
+            using var app = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(root + exe.Replace('\\', '.'));
+            if (app?.GetValue("NotificationGUID") is not string id || id.Length == 0) return false;
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(root + id, writable: true);
+            if (k == null) return false;
+            k.SetValue("DisplayName", "Fusebox", Microsoft.Win32.RegistryValueKind.ExpandString);
+            k.SetValue("IconUri", icon, Microsoft.Win32.RegistryValueKind.ExpandString);
+            return k.GetValue("IconUri") as string == icon;
+        }
+        catch { return false; }
     }
 
     /// <summary>Handler for a verb (runs on the UI thread). One handler per verb: the last registration wins.</summary>

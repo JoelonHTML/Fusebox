@@ -15,14 +15,20 @@ function Shot($n) {
   [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$shots/upgrade-$n.png")
 }
+# Without admin rights, like a normal user: elevated, Windows' notification registration does nothing
+function Launch { runas.exe /trustlevel:0x20000 "$app\Fusebox.exe" | Out-Null; Start-Sleep 6
+  $q = Get-Process Fusebox -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $q) { Say 'not started as a normal user: started elevated'; $q = Start-Process "$app\Fusebox.exe" -PassThru }
+  $q }
 function State($n) {
   Say "== $n"
   $sh = New-Object -ComObject WScript.Shell
-  foreach ($l in @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Fusebox.lnk", "$([Environment]::GetFolderPath('Desktop'))\Fusebox.lnk") + @(Get-ChildItem "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch" -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | % FullName)) {
+  foreach ($l in @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Fusebox.lnk", "$([Environment]::GetFolderPath('Desktop'))\Fusebox.lnk") + @(Get-ChildItem "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned" -Recurse -Force -Filter *.lnk -ErrorAction SilentlyContinue | % FullName)) {
     if (Test-Path $l) { $k = $sh.CreateShortcut($l); Say "lnk $l | $($k.TargetPath) | icon $($k.IconLocation)" } }
   Get-ChildItem HKCU:\Software\Classes\AppUserModelId -ErrorAction SilentlyContinue | % {
     $p = Get-ItemProperty $_.PSPath; Say "notify $($_.PSChildName) | $($p.DisplayName) | $($p.IconUri)"
     if ($p.IconUri -and (Test-Path $p.IconUri)) { Copy-Item $p.IconUri "$shots/upgrade-$n-notify-$($_.PSChildName -replace '[^\w]','')$([IO.Path]::GetExtension($p.IconUri))" } }
+  (reg query HKCU\Software\Classes\AppUserModelId /s 2>&1 | Select-String -NotMatch ServiceFabric) -join "`n" | % { Say $_ }
   Say "apps list icon: $((Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Fusebox -ErrorAction SilentlyContinue).DisplayIcon)"
   Say "assets: $((Get-ChildItem "$app\Assets" -File -ErrorAction SilentlyContinue | % Name) -join ', ')"
 }
@@ -55,7 +61,7 @@ try {
   Stop-Process -Name explorer -Force; Start-Sleep 12
   if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 10 }
 
-  $p = Start-Process "$app\Fusebox.exe" -PassThru; Start-Sleep 25
+  $p = Launch; Start-Sleep 20
   State 'old'; Shot 'old-running'
   Stop-Process -Id $p.Id -Force; Start-Sleep 2
   (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3; Shot 'old-desktop'
@@ -66,7 +72,7 @@ try {
   Get-ChildItem "$tmp/new" -Recurse -File | % {
     $dest = Join-Path $app ([IO.Path]::GetRelativePath("$tmp/new", $_.FullName)); New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
     if (Test-Path $dest) { Move-Item $dest "$dest.old" -Force }; Copy-Item $_.FullName $dest }
-  $p = Start-Process "$app\Fusebox.exe" -PassThru; Start-Sleep 60
+  $p = Launch; Start-Sleep 40
   State 'new'; Shot 'new-running'
   Say "iconMark: $((Get-Content "$data/settings.json" -Raw | ConvertFrom-Json).iconMark); crash.log: $(Test-Path "$data/crash.log"); running: $(-not $p.HasExited)"
   Stop-Process -Id $p.Id -Force; Start-Sleep 2

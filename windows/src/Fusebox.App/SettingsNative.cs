@@ -73,6 +73,25 @@ internal static unsafe partial class SettingsNative
         link.SetIconLocation(icon ?? target, 0);
         ((IPersistFile)link).Save(lnkPath, true);
     }
+
+    /// <summary>Gives an existing shortcut to any Fusebox.exe this icon and keeps the rest (target, arguments, pinned id). Windows itself reads the
+    /// target: a pinned shortcut doesn't hold it as plain text. False when it is another program's shortcut.</summary>
+    public static unsafe bool SetShortcutIcon(string lnkPath, string icon)
+    {
+        CoInitializeEx(0, 2);
+        var clsid = new Guid("00021401-0000-0000-C000-000000000046");
+        var iid = new Guid("000214F9-0000-0000-C000-000000000046");
+        Marshal.ThrowExceptionForHR(CoCreateInstance(in clsid, 0, 1, in iid, out var p));
+        var link = (IShellLinkW)new StrategyBasedComWrappers().GetOrCreateObjectForComInstance(p, CreateObjectFlags.None);
+        ((IPersistFile)link).Load(lnkPath, 2 /* STGM_READWRITE */);
+        var buf = stackalloc char[1024];
+        buf[0] = '\0';
+        if (link.GetPath((nint)buf, 1024, 0, 0) < 0) return false;
+        if (!string.Equals(Path.GetFileName(new string(buf)), "Fusebox.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        link.SetIconLocation(icon, 0);
+        ((IPersistFile)link).Save(lnkPath, true);
+        return true;
+    }
 }
 
 [GeneratedComInterface, Guid("000214F9-0000-0000-C000-000000000046")]
