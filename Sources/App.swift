@@ -245,11 +245,13 @@ struct MeterkastApp: App {
 /// de draaiende app meteen goed zetten, macOS het nieuwe icoon laten registreren, de Dock-cache weggooien en de Dock
 /// en het Berichtencentrum herstarten (die komen binnen een seconde vanzelf terug; vensters en meldingen blijven). Nooit bij een verse installatie
 /// (dan staat er nog geen oud icoon). Ook zonder Dock-icoon: meldingen, Launchpad en Finder tonen het icoon toch. Sinds ·4 ook de
-/// icoonbuffer van Finder en Spotlight (`com.apple.iconservices` in de gebruikerscache) en Finder zelf.
+/// icoonbuffer per gebruiker (`com.apple.iconservices`). Sinds ·5 pas nadat de updater de kopie van de vorige versie heeft gewist (die heeft
+/// dezelfde bundle-id en het oude icoon), andere kopieën met het oude icoon worden bij macOS afgemeld, en het merkteken komt pas als het werk
+/// gedaan is. Finder ververst zichzelf (getest met een open venster) en wordt niet herstart: dat kan een lopende kopie afbreken.
 @MainActor enum DockIconRefresh {
     static let key = "dockIconRefreshed"
     /// Ophogen als de verversing zelf iets nieuws doet: dan draait hij ook bij wie hem al eens had.
-    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·4" } }   // ·2: Berichtencentrum; ·3: ook zonder Dock-icoon; ·4: ook Finder en Spotlight
+    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·5" } }   // ·2: Berichtencentrum; ·3: ook zonder Dock-icoon; ·4: icoonbuffer; ·5: na het wissen van de vorige versie
 
     static func needed(done: String?, icon: String?, setupDone: Bool) -> Bool {
         guard let icon, !icon.isEmpty, done != mark(icon) else { return false }
@@ -261,13 +263,13 @@ struct MeterkastApp: App {
         let bundle = Bundle.main.bundleURL
         guard Installer.isInApplications(bundle.resolvingSymlinksInPath()) else { return }   // geen testbuild elders
         let go = needed(done: d.string(forKey: key), icon: icon, setupDone: d.bool(forKey: "setupDone"))
-        d.set(mark(icon), forKey: key)
-        guard go else { return }
+        guard go else { d.set(mark(icon), forKey: key); return }
         if let img = NSImage(contentsOf: bundle.appendingPathComponent("Contents/Resources/\(icon ?? "").icns")) { NSApp.applicationIconImage = img }
         LSRegisterURL(bundle as CFURL, true)
         NSWorkspace.shared.noteFileSystemChanged(bundle.path)
-        // Even wachten: de app is net gestart (na een update) en de Dock moet hem eerst zien draaien
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+        // Wachten: Updater.confirm wist na 3 s de kopie van de vorige versie, en de Dock moet de app eerst zien draaien
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            unregisterOldCopies(except: bundle)
             var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
             if confstr(_CS_DARWIN_USER_CACHE_DIR, &buf, buf.count) > 0 {
                 let cache = String(cString: buf)
@@ -275,18 +277,35 @@ struct MeterkastApp: App {
                 for name in ["com.apple.dock.iconcache", "com.apple.iconservices"] { try? FileManager.default.removeItem(atPath: cache + name) }
             }
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: bundle.path)   // Finder kijkt opnieuw naar de app
-            // Dock, Berichtencentrum, Finder en de icoondienst houden het oude icoon in hun geheugen; macOS start ze meteen opnieuw
-            // (Finder opent zijn vensters weer)
+            // Dock, Berichtencentrum en de icoondienst houden het oude icoon in hun geheugen; macOS start ze meteen opnieuw
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-            p.arguments = ["Dock", "NotificationCenter", "iconservicesagent", "Finder"]
-            try? p.run()
+            p.arguments = ["Dock", "NotificationCenter", "iconservicesagent"]
+            do { try p.run(); d.set(mark(icon), forKey: key) } catch {}   // mislukt of eerder gestopt: volgende start opnieuw
         }
     }
 
+    /// Een oude kopie elders (Downloads, Prullenmand) met dezelfde bundle-id: macOS kan daar het icoon van meldingen vandaan halen.
+    /// Alleen afmelden bij LaunchServices; het bestand zelf blijft staan.
+    static func unregisterOldCopies(except bundle: URL) {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let own = bundle.resolvingSymlinksInPath().path
+        let old = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id).filter {
+            $0.resolvingSymlinksInPath().path != own && isOldIcon(NSDictionary(contentsOf: $0.appendingPathComponent("Contents/Info.plist"))?["CFBundleIconFile"] as? String)
+        }
+        for u in old {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
+            p.arguments = ["-u", u.path]
+            do { try p.run(); p.waitUntilExit() } catch {}
+        }
+    }
+    static func isOldIcon(_ name: String?) -> Bool { name?.hasPrefix("AppIcon") ?? false }
+
     static func selfTest() {
+        precondition(isOldIcon("AppIcon") && isOldIcon("AppIcon.icns") && !isOldIcon("FuseboxBars") && !isOldIcon(nil), "oud icoon herkennen")
         precondition(needed(done: "AppIcon", icon: "FuseboxBars", setupDone: true), "nieuw icoon: verversen")
-        precondition(!needed(done: "FuseboxBars·4", icon: "FuseboxBars", setupDone: true), "al gedaan")
+        precondition(!needed(done: "FuseboxBars·5", icon: "FuseboxBars", setupDone: true), "al gedaan")
         precondition(needed(done: "FuseboxBars·3", icon: "FuseboxBars", setupDone: true), "0.16.9 liet Finder en Spotlight staan")
         precondition(needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: true), "0.16.8 sloeg hem over zonder Dock-icoon")
         precondition(needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true), "0.16.7 deed alleen de Dock")
