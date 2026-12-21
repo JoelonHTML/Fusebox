@@ -32,7 +32,11 @@ public static class Notify
                 if (!args.TryGetValue("verb", out var verb) || !handlers.TryGetValue(verb, out var h)) return;
                 App.Main?.DispatcherQueue.TryEnqueue(() => { try { h(args); } catch { } });
             };
-            AppNotificationManager.Default.Register();
+            // Name and icon given explicitly: without them Windows keeps the icon it once took from the exe (the old fuse after the new logo)
+            var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "FuseboxBars-256.png");
+            bool named = false;
+            if (File.Exists(icon)) try { AppNotificationManager.Default.Register("Fusebox", new Uri(icon)); named = true; } catch { }
+            if (!named) AppNotificationManager.Default.Register();
             registered = true;
             AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { AppNotificationManager.Default.Unregister(); } catch { } };
         }

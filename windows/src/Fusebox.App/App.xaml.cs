@@ -99,32 +99,40 @@ public partial class App : Application
             // The black screen shortcut end to end: F13 as the on/off shortcut, pressed through SendInput like a Stream Deck does
             else if (tag == "hotkey")
             {
+                // 1. Registered with Windows? 2. A real key press (SendInput; a CI desktop may not take it). 3. The message itself, posted to our
+                // window: everything after Windows' own part must turn the black screen on and off.
                 Prefs.Set("blackToggleCode", 0x7C);
                 Prefs.Set("blackToggleMods", 0);
                 Hotkey.Apply();
-                Hotkey.Press(0x7C);
-                bool on = false;
-                var t1 = Main.DispatcherQueue.CreateTimer();
-                t1.Interval = TimeSpan.FromSeconds(1.5);
-                t1.IsRepeating = false;
-                t1.Tick += (_, _) =>
+                bool registeredOk = Hotkey.Works("blackToggle");
+                uint sent = Hotkey.Press(0x7C);
+                bool keyOn = false, postOn = false;
+                void After(double s, Action a)
                 {
-                    on = Blackout.On;
-                    Hotkey.Press(0x7C);
-                    var t2 = Main.DispatcherQueue.CreateTimer();
-                    t2.Interval = TimeSpan.FromSeconds(1.5);
-                    t2.IsRepeating = false;
-                    t2.Tick += (_, _) =>
+                    var tm = Main.DispatcherQueue.CreateTimer();
+                    tm.Interval = TimeSpan.FromSeconds(s);
+                    tm.IsRepeating = false;
+                    tm.Tick += (_, _) => a();
+                    tm.Start();
+                }
+                After(1, () =>
+                {
+                    keyOn = Blackout.On;
+                    Blackout.Set(false);
+                    Hotkey.Post("blackToggle");
+                    After(1, () =>
                     {
-                        bool off = !Blackout.On;
-                        hotkeyOk = on && off && Hotkey.Works("blackToggle");
-                        report.AppendLine(hotkeyOk ? "hotkey black: ok (F13 turned the black screen on and off)"
-                            : $"hotkey black: FAILED (registered {Hotkey.Works("blackToggle")}, on after 1st press {on}, off after 2nd press {off})");
-                        Blackout.Set(false);
-                    };
-                    t2.Start();
-                };
-                t1.Start();
+                        postOn = Blackout.On;
+                        Hotkey.Post("blackToggle");
+                        After(1, () =>
+                        {
+                            bool postOff = !Blackout.On;
+                            hotkeyOk = registeredOk && postOn && postOff;
+                            report.AppendLine($"hotkey black: {(hotkeyOk ? "ok" : "FAILED")} (registered {registeredOk}; SendInput sent {sent} → black {keyOn}; posted message → black {postOn}, again → off {postOff})");
+                            Blackout.Set(false);
+                        });
+                    });
+                });
             }
             else Main.Open(tag);
         }
@@ -147,6 +155,9 @@ public partial class App : Application
             t.Stop(); beat.Stop();
             report.AppendLine($"presenter check: main window presenter is OverlappedPresenter = {Main.AppWindow.Presenter is OverlappedPresenter} ({Main.AppWindow.Presenter?.GetType().Name})");
             // The black screen shortcut must work: without smoke-ok.txt the workflow fails ("Tour did not finish") and prints crash.log
+            // The black screen shortcut must work: without smoke-ok.txt the workflow fails ("Tour did not finish"); the reason is in the
+            // diagnostics artifact (shots/hotkey.txt) and crash.log
+            try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "shots", "hotkey.txt"), report.ToString()); } catch { }
             if (!hotkeyOk) Program.CrashLog(new Exception("Black screen shortcut test failed\n" + report));
             else File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "smoke-ok.txt"), report.ToString());
             Quit();

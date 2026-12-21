@@ -97,7 +97,7 @@ public static partial class Installer
     {
         CopyDir(me, target);
         var lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Fusebox.lnk");
-        SettingsNative.CreateShortcut(lnk, Path.Combine(target, "Fusebox.exe"), target);
+        SettingsNative.CreateShortcut(lnk, Path.Combine(target, "Fusebox.exe"), target, Path.Combine(target, "Assets", "FuseboxBars.ico"));
         Uninstaller.EnsureRegistered(Path.Combine(target, "Fusebox.exe"), target);
         OpenAndExit(target);
     }

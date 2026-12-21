@@ -24,7 +24,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Image x:Name="AppIcon" Source="ms-appx:///Assets/Fusebox-256.png" Width="48" Height="48" Visibility="Collapsed" />
+                <Image x:Name="AppIcon" Source="ms-appx:///Assets/FuseboxBars-256.png" Width="48" Height="48" Visibility="Collapsed" />
                 <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                     <TextBlock x:Name="TitleText" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock x:Name="HelpText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />

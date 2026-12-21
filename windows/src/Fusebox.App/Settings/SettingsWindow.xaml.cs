@@ -68,7 +68,7 @@ public sealed partial class SettingsWindow : Window
     {
         InitializeComponent();
         Title = L("Settings");
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Fusebox.ico"));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "FuseboxBars.ico"));
         unsafe { SettingsNative.SetWindowSubclass(WinRT.Interop.WindowNative.GetWindowHandle(this), &WndProc, 3, 0); }
         ThemeService.Attach(this, themed: false);
         shown = Tabs.Where(t => t.Id != "battery" || HasBattery()).ToList();

@@ -51,7 +51,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         instance = this;
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Fusebox.ico"));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "FuseboxBars.ico"));
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragArea);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;

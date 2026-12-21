@@ -9,7 +9,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Image Source="ms-appx:///Assets/Fusebox-256.png" Width="20" Height="20" VerticalAlignment="Top" />
+            <Image Source="ms-appx:///Assets/FuseboxBars-256.png" Width="20" Height="20" VerticalAlignment="Top" />
             <StackPanel Grid.Column="1" Spacing="1">
                 <TextBlock x:Name="TitleText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="BodyText" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />

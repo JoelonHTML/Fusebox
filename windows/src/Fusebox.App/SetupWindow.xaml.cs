@@ -36,7 +36,7 @@ public sealed partial class SetupWindow : Window
     {
         InitializeComponent();
         Title = L("Set up Fusebox");
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Fusebox.ico"));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "FuseboxBars.ico"));
         if (AppWindow.Presenter is OverlappedPresenter p) { p.IsResizable = false; p.IsMaximizable = false; }
         ThemeService.Attach(this, themed: false);
         double s = Win32.Scale(WinRT.Interop.WindowNative.GetWindowHandle(this));

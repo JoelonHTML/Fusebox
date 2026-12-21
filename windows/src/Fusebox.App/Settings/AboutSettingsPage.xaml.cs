@@ -31,7 +31,7 @@ public sealed partial class AboutSettingsPage : Page
         var head = new Grid { ColumnSpacing = 20, Padding = new Thickness(0, 4, 0, 0) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/Fusebox-256.png")), Width = 64, Height = 64, VerticalAlignment = VerticalAlignment.Top });
+        head.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/FuseboxBars-256.png")), Width = 64, Height = 64, VerticalAlignment = VerticalAlignment.Top });
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         names.Children.Add(new TextBlock { Text = "Fusebox", FontSize = 20, FontWeight = FontWeights.SemiBold });
         names.Children.Add(Quiet(L("Version %@", Updater.CurrentVersion)));

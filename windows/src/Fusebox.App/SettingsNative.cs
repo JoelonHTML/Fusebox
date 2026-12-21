@@ -60,7 +60,7 @@ internal static unsafe partial class SettingsNative
     [LibraryImport("ole32.dll")]
     private static partial int CoCreateInstance(in Guid clsid, nint outer, uint context, in Guid iid, out nint obj);
 
-    public static void CreateShortcut(string lnkPath, string target, string workDir)
+    public static void CreateShortcut(string lnkPath, string target, string workDir, string? icon = null)
     {
         CoInitializeEx(0, 2);   // apartment threaded; S_FALSE / RPC_E_CHANGED_MODE are fine
         var clsid = new Guid("00021401-0000-0000-C000-000000000046");
@@ -70,7 +70,7 @@ internal static unsafe partial class SettingsNative
         link.SetPath(target);
         link.SetWorkingDirectory(workDir);
         link.SetDescription("Fusebox");
-        link.SetIconLocation(target, 0);
+        link.SetIconLocation(icon ?? target, 0);
         ((IPersistFile)link).Save(lnkPath, true);
     }
 }

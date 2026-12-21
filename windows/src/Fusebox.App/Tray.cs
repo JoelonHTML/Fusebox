@@ -48,7 +48,7 @@ public sealed unsafe partial class Tray : IDisposable
             hwnd = CreateWindowExW(0, cls, cls, 0, 0, 0, 0, 0, HwndMessage, 0, wc.hInstance, 0);
         }
         int size = GetSystemMetrics(49 /* SM_CXSMICON */);
-        fixed (char* path = Path.Combine(AppContext.BaseDirectory, "Assets", "Fusebox.ico"))
+        fixed (char* path = Path.Combine(AppContext.BaseDirectory, "Assets", "FuseboxBars.ico"))
             icon = LoadImageW(0, path, 1 /* IMAGE_ICON */, size, size, 0x10 /* LR_LOADFROMFILE */);
         iconSize = Math.Max(size, 16);
         lightTaskbar = ReadLightTaskbar();

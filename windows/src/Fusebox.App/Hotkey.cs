@@ -110,12 +110,18 @@ public static unsafe partial class Hotkey
     }
 
     /// <summary>CI: press a key the way a keyboard or Stream Deck would (SendInput), to test a shortcut end to end.</summary>
-    public static void Press(int vk)
+    public static uint Press(int vk)
     {
         var inputs = stackalloc INPUT[2];
         inputs[0] = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = (ushort)vk } };
         inputs[1] = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = (ushort)vk, dwFlags = 2 /* KEYUP */ } };
-        SendInput(2, inputs, sizeof(INPUT));
+        return SendInput(2, inputs, sizeof(INPUT));
+    }
+
+    /// <summary>CI: hand our window the message Windows sends for a shortcut, to test everything after Windows' own part.</summary>
+    public static void Post(string prefix)
+    {
+        foreach (var s in Slots) if (s.Prefix == prefix) PostMessageW(hwnd, SettingsNative.WM_HOTKEY, (nuint)s.Id, 0);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -146,4 +152,7 @@ public static unsafe partial class Hotkey
     private static partial nint DefWindowProcW(nint hwnd, uint msg, nuint wParam, nint lParam);
     [LibraryImport("user32.dll")]
     private static partial uint SendInput(uint count, INPUT* inputs, int size);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PostMessageW(nint hwnd, uint msg, nuint wParam, nint lParam);
 }
