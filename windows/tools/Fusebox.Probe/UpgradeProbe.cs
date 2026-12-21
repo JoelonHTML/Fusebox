@@ -10,8 +10,9 @@ public static class UpgradeProbe
             using var git = Process.Start(new ProcessStartInfo("git", "log -1 --format=%B") { RedirectStandardOutput = true, UseShellExecute = false })!;
             var message = git.StandardOutput.ReadToEnd();
             git.WaitForExit();
-            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || !message.Contains("[upgrade-test]")) return;
-            using var p = Process.Start(new ProcessStartInfo("pwsh", "-NoProfile -File tools/upgrade-icon-test.ps1") { UseShellExecute = false, RedirectStandardOutput = true })!;
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || !message.Contains("-test]")) return;
+            var script = message.Contains("[taskbar-test]") ? "taskbar-icon-test" : "upgrade-icon-test";
+            using var p = Process.Start(new ProcessStartInfo("pwsh", $"-NoProfile -File tools/{script}.ps1") { UseShellExecute = false, RedirectStandardOutput = true })!;
             p.StandardOutput.ReadToEnd();   // stdout of the probe is JSON
             p.WaitForExit();
         }
