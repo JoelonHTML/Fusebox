@@ -37,4 +37,16 @@ public class BlackoutTests
         Assert.Equal(-1L, PrefTable.All.First(x => x.Key == "blackToggleCode").Default);
         Assert.Equal(PrefScope.Local, PrefTable.All.First(x => x.Key == "blackSkip").Scope);
     }
+
+    [Fact]
+    public void Command_line_for_a_stream_deck()
+    {
+        Assert.Equal("on", BlackoutMath.Command(["C:\\Fusebox\\Fusebox.exe", "--black", "on"]));
+        Assert.Equal("off", BlackoutMath.Command(["--black=OFF"]));
+        Assert.Equal("off", BlackoutMath.Command(["--black", "uit"]));
+        Assert.Equal("toggle", BlackoutMath.Command(["--black"]));
+        Assert.Equal("toggle", BlackoutMath.Command(["--black", "toggle"]));
+        Assert.Null(BlackoutMath.Command(["--wait-pid", "12"]));
+        Assert.Null(BlackoutMath.Command([]));
+    }
 }

@@ -45,7 +45,18 @@ public partial class App : Application
         };
         if (Environment.GetEnvironmentVariable("FUSEBOX_SMOKE") == "1") SmokeTour();
         // A second Fusebox start redirects here (Program.Main): bring this window back.
-        AppInstance.GetCurrent().Activated += (_, _) => Main.DispatcherQueue.TryEnqueue(ShowMain);
+        // "Fusebox.exe --black on|off|toggle" (Stream Deck, a script): only the black screen, the window stays where it is.
+        AppInstance.GetCurrent().Activated += (_, e) =>
+        {
+            string? black = null;
+            try
+            {
+                if (e.Kind == ExtendedActivationKind.Launch && e.Data is Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs l)
+                    black = Fusebox.Core.Brightness.BlackoutMath.Command(l.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            }
+            catch { }
+            Main.DispatcherQueue.TryEnqueue(() => { if (black != null) Blackout.Run(black); else ShowMain(); });
+        };
     }
 
     /// <summary>
@@ -59,7 +70,7 @@ public partial class App : Application
     {
         // Pass 1: default size, system (light) appearance. Pass 2: wide window, dark appearance, plus Settings › Appearance.
         var tabs = MainWindow.Tabs.Select(t => t.Tag).ToList();
-        var items = tabs.Append("Settings").Append("wide-dark").Concat(tabs).Append("Settings:look").Concat(SettingsShots.Select(id => "Settings:" + id)).Append("tray").Append("close-settings").ToList();
+        var items = tabs.Append("Settings").Append("wide-dark").Concat(tabs).Append("Settings:look").Concat(SettingsShots.Select(id => "Settings:" + id)).Append("tray").Append("close-settings").Append("hotkey").ToList();
         var report = new System.Text.StringBuilder();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         long lastBeat = 0, worst = 0;
@@ -69,6 +80,7 @@ public partial class App : Application
         lastBeat = clock.ElapsedMilliseconds;
         beat.Start();
         int i = 0;
+        bool hotkeyOk = false;
         string Shows(string tag) => tag.StartsWith("Settings") ? SettingsWindow.Current?.CurrentPage ?? "no Settings window" : tag is "wide-dark" or "tray" ? (Tray?.FlyoutOpen == true ? "flyout open" : "-") : Main.CurrentPage;
         void Go(string tag)
         {
@@ -84,6 +96,36 @@ public partial class App : Application
             else if (tag.StartsWith("Settings:")) SettingsWindow.Open(tag[9..]);
             else if (tag == "tray") Tray?.ToggleFlyout();
             else if (tag == "close-settings") SettingsWindow.Current?.Close();
+            // The black screen shortcut end to end: F13 as the on/off shortcut, pressed through SendInput like a Stream Deck does
+            else if (tag == "hotkey")
+            {
+                Prefs.Set("blackToggleCode", 0x7C);
+                Prefs.Set("blackToggleMods", 0);
+                Hotkey.Apply();
+                Hotkey.Press(0x7C);
+                bool on = false;
+                var t1 = Main.DispatcherQueue.CreateTimer();
+                t1.Interval = TimeSpan.FromSeconds(1.5);
+                t1.IsRepeating = false;
+                t1.Tick += (_, _) =>
+                {
+                    on = Blackout.On;
+                    Hotkey.Press(0x7C);
+                    var t2 = Main.DispatcherQueue.CreateTimer();
+                    t2.Interval = TimeSpan.FromSeconds(1.5);
+                    t2.IsRepeating = false;
+                    t2.Tick += (_, _) =>
+                    {
+                        bool off = !Blackout.On;
+                        hotkeyOk = on && off && Hotkey.Works("blackToggle");
+                        report.AppendLine(hotkeyOk ? "hotkey black: ok (F13 turned the black screen on and off)"
+                            : $"hotkey black: FAILED (registered {Hotkey.Works("blackToggle")}, on after 1st press {on}, off after 2nd press {off})");
+                        Blackout.Set(false);
+                    };
+                    t2.Start();
+                };
+                t1.Start();
+            }
             else Main.Open(tag);
         }
         var t = Main.DispatcherQueue.CreateTimer();
@@ -104,7 +146,9 @@ public partial class App : Application
             }
             t.Stop(); beat.Stop();
             report.AppendLine($"presenter check: main window presenter is OverlappedPresenter = {Main.AppWindow.Presenter is OverlappedPresenter} ({Main.AppWindow.Presenter?.GetType().Name})");
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "smoke-ok.txt"), report.ToString());
+            // The black screen shortcut must work: without smoke-ok.txt the workflow fails ("Tour did not finish") and prints crash.log
+            if (!hotkeyOk) Program.CrashLog(new Exception("Black screen shortcut test failed\n" + report));
+            else File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "smoke-ok.txt"), report.ToString());
             Quit();
         };
         t.Start();

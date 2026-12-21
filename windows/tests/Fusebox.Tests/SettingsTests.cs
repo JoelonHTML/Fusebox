@@ -163,6 +163,14 @@ public class HotkeyAndTextTests
         Assert.Equal("Ctrl+Alt+Shift+F5", HotkeyLogic.Record(0x74, true, true, true).Label);
         Assert.Equal("Alt+Space", HotkeyLogic.Label(0x20, HotkeyLogic.Alt));
         Assert.Equal("Ctrl+Alt+Shift+Win+K", HotkeyLogic.Label(0x4B, 15));
+        // F13–F24, Pause and Scroll Lock work alone (Stream Deck, remotes); F5 alone stays refused (PowerPoint uses it)
+        Assert.Equal((RecordResult.Accept, 0x7C, 0, "F13"), HotkeyLogic.Record(0x7C, false, false, false));
+        Assert.Equal("Shift+F24", HotkeyLogic.Record(0x87, false, false, true).Label);
+        Assert.Equal("Pause", HotkeyLogic.Record(0x13, false, false, false).Label);
+        Assert.Equal(RecordResult.Reject, HotkeyLogic.Record(0x74, false, false, false).Result);
+        Assert.True(HotkeyLogic.Valid(0x7C, 0));
+        Assert.False(HotkeyLogic.Valid(0x42, 0));
+        Assert.True(HotkeyLogic.Valid(0x42, HotkeyLogic.Ctrl | HotkeyLogic.Alt));
     }
 
     [Fact]

@@ -11,7 +11,7 @@ namespace Fusebox.App.Settings;
 
 /// <summary>
 /// The shortcut recorder of Settings › Appearance (§11.3): click the button, press the keys. Esc cancels, Delete turns the shortcut off,
-/// a key needs Ctrl or Alt (Shift optional). While it listens the shortcut itself is paused. The rules are in <see cref="HotkeyLogic"/>.
+/// a key needs Ctrl or Alt (Shift optional), except F13–F24, Pause and Scroll Lock. While it listens the shortcut itself is paused. The rules are in <see cref="HotkeyLogic"/>.
 /// A refused registration (another app owns the combination) shows "Another app already uses this shortcut." in <paramref name="conflict"/>.
 /// </summary>
 internal static class HotkeyRecorder
@@ -24,7 +24,7 @@ internal static class HotkeyRecorder
         void Show()
         {
             b.Content = recording ? L("Press keys…") : Prefs.Int(prefix + "Code") <= 0 ? L("Off") : Prefs.Str(prefix + "Label");
-            card.SetDescriptionText(recording ? L("Esc cancels, Delete turns it off. Use Ctrl or Alt.") : L("Works from any app."));
+            card.SetDescriptionText(recording ? L("Esc cancels, Delete turns it off. Use Ctrl or Alt with a key, or F13–F24.") : L("Works from any app."));
             conflict.IsOpen = !recording && Hotkey.ConflictFor(prefix);
         }
 
@@ -63,9 +63,15 @@ internal static class HotkeyRecorder
                     swallowUp = true;
                     Stop();   // resumes the shortcut (registers the new one now) and reads whether Windows accepted it
                     break;
-                // Ignore: a modifier on its own, keep listening. Reject: not a valid shortcut, keep listening (the Mac beeps).
+                case RecordResult.Reject:   // not a valid shortcut: say why, keep listening
+                    card.SetDescriptionText(L("That key needs Ctrl or Alt. Alone only F13–F24, Pause or Scroll Lock."));
+                    break;
+                // Ignore: a modifier on its own, keep listening.
             }
         };
+        Action changed = () => { if (!recording) Show(); };
+        Hotkey.Changed += changed;
+        b.Unloaded += (_, _) => Hotkey.Changed -= changed;
         Show();
         return b;
     }

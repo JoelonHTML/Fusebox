@@ -16,3 +16,7 @@
 "Show picture" = "Afficher l'image";
 "%@ shows the picture again" = "%@ rétablit l'image";
 "Also in the tray menu" = "Aussi dans le menu de la zone de notification";
+"Esc cancels, Delete turns it off. Use Ctrl or Alt with a key, or F13–F24." = "Échap annule, Suppr le désactive. Utilisez Ctrl ou Alt avec une touche, ou F13–F24.";
+"Let it open this command. Use on or off instead of toggle for two separate buttons." = "Faites-lui ouvrir cette commande. Utilisez on ou off au lieu de toggle pour deux boutons séparés.";
+"Stream Deck or script" = "Stream Deck ou script";
+"That key needs Ctrl or Alt. Alone only F13–F24, Pause or Scroll Lock." = "Cette touche nécessite Ctrl ou Alt. Seules F13–F24, Pause ou Arrêt défil fonctionnent seules.";

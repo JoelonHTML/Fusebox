@@ -7,7 +7,8 @@ namespace Fusebox.Core.Settings;
 public enum RecordResult { Ignore, Cancel, Off, Reject, Accept }
 
 /// <summary>
-/// Hotkey recorder rules (§11.3): Esc cancels, Delete/Backspace turns the shortcut off, a key needs Ctrl or Alt (Shift optional),
+/// Hotkey recorder rules (§11.3): Esc cancels, Delete/Backspace turns the shortcut off, a key needs Ctrl or Alt (Shift optional) — except
+/// F13–F24, Pause and Scroll Lock, which may be used alone (keys no app types, what a Stream Deck or a remote sends),
 /// the label is "Ctrl+Alt+Shift+Win+F". Codes are Windows virtual keys, mods the MOD_* flags of RegisterHotKey.
 /// </summary>
 public static class HotkeyLogic
@@ -21,12 +22,19 @@ public static class HotkeyLogic
         if (vk is >= 0x70 and <= 0x87) return "F" + (vk - 0x6F);
         return vk switch
         {
+            0x13 => "Pause", 0x91 => "ScrollLock",
             0x20 => "Space", 0x09 => "Tab", 0x0D => "Enter", 0x21 => "PgUp", 0x22 => "PgDn", 0x23 => "End", 0x24 => "Home",
             0x25 => "Left", 0x26 => "Up", 0x27 => "Right", 0x28 => "Down", 0x2D => "Insert",
             0xBA => ";", 0xBB => "=", 0xBC => ",", 0xBD => "-", 0xBE => ".", 0xBF => "/", 0xC0 => "`", 0xDB => "[", 0xDC => "\\", 0xDD => "]", 0xDE => "'",
             _ => null,
         };
     }
+
+    /// <summary>Keys that may be a shortcut without Ctrl or Alt: F13–F24, Pause, Scroll Lock.</summary>
+    public static bool Alone(int vk) => vk is >= 0x7C and <= 0x87 or 0x13 or 0x91;
+
+    /// <summary>Whether a stored code + modifiers can be registered.</summary>
+    public static bool Valid(int vk, int mods) => vk > 0 && KeyName(vk) != null && ((mods & (Ctrl | Alt)) != 0 || Alone(vk));
 
     public static string Label(int vk, int mods)
     {
@@ -45,7 +53,7 @@ public static class HotkeyLogic
         if (vk is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5) return (RecordResult.Ignore, 0, 0, "");
         if (vk == 0x1B) return (RecordResult.Cancel, 0, 0, "");
         if (vk is 0x2E or 0x08) return (RecordResult.Off, -1, 0, "");
-        if (!(ctrl || alt) || KeyName(vk) == null) return (RecordResult.Reject, 0, 0, "");
+        if (KeyName(vk) == null || !(ctrl || alt || Alone(vk))) return (RecordResult.Reject, 0, 0, "");
         int mods = (alt ? Alt : 0) | (ctrl ? Ctrl : 0) | (shift ? Shift : 0);
         return (RecordResult.Accept, vk, mods, Label(vk, mods));
     }

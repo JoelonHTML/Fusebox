@@ -30,6 +30,14 @@ public static partial class Blackout
 
     public static void Toggle() => Set(!On);
 
+    /// <summary>"on", "off" or "toggle" from the command line (<see cref="BlackoutMath.Command"/>).</summary>
+    public static void Run(string command)
+    {
+        if (command == "on") Set(true);
+        else if (command == "off") Set(false);
+        else Toggle();
+    }
+
     public static void Set(bool black)
     {
         if (black == On) return;

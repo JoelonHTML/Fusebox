@@ -44,6 +44,18 @@ public sealed partial class BrightnessSettingsPage : Page
         Shortcut(Card("Black screen on or off", "", null, "\uE765"), "blackToggle");
         Shortcut(Card("Black screen on", "", null, "\uE765"), "blackOn");
         Shortcut(Card("Black screen off", "", null, "\uE765"), "blackOff");
+        // Without a shortcut: a Stream Deck "Open" action or a script runs Fusebox with --black (a second start hands it to this one)
+        string command = $"\"{Environment.ProcessPath}\" --black toggle";
+        var copy = new Button { Content = L("Copy") };
+        copy.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(command);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+        };
+        var script = Card("Stream Deck or script", "Let it open this command. Use on or off instead of toggle for two separate buttons.", copy, "\uE756");
+        script.Below = new TextBox { Text = command, IsReadOnly = true, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
+        Body.Children.Add(script);
         Body.Children.Add(Kit.CaptionText(L("Screens that go black")));
         Body.Children.Add(blackScreens);
         var test = new Button { Content = L("Try it (3 seconds)"), Margin = new Thickness(0, 4, 0, 0) };

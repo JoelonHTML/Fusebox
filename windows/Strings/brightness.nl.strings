@@ -16,3 +16,7 @@
 "Show picture" = "Beeld terug";
 "%@ shows the picture again" = "%@ zet het beeld terug";
 "Also in the tray menu" = "Ook in het menu in het systeemvak";
+"Esc cancels, Delete turns it off. Use Ctrl or Alt with a key, or F13–F24." = "Esc annuleert, Delete zet hem uit. Gebruik Ctrl of Alt met een toets, of F13–F24.";
+"Let it open this command. Use on or off instead of toggle for two separate buttons." = "Laat hem deze opdracht openen. Gebruik on of off in plaats van toggle voor twee losse knoppen.";
+"Stream Deck or script" = "Stream Deck of script";
+"That key needs Ctrl or Alt. Alone only F13–F24, Pause or Scroll Lock." = "Deze toets heeft Ctrl of Alt nodig. Los alleen F13–F24, Pause of Scroll Lock.";
