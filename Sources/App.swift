@@ -244,11 +244,12 @@ struct MeterkastApp: App {
 /// Eén keer per icoonbestand (`CFBundleIconFile` krijgt per ontwerp een eigen naam, zie build.sh): de Dock-tegel van
 /// de draaiende app meteen goed zetten, macOS het nieuwe icoon laten registreren, de Dock-cache weggooien en de Dock
 /// en het Berichtencentrum herstarten (die komen binnen een seconde vanzelf terug; vensters en meldingen blijven). Nooit bij een verse installatie
-/// (dan staat er nog geen oud icoon). Ook zonder Dock-icoon: meldingen, Launchpad en Finder tonen het icoon toch.
+/// (dan staat er nog geen oud icoon). Ook zonder Dock-icoon: meldingen, Launchpad en Finder tonen het icoon toch. Sinds ·4 ook de
+/// icoonbuffer van Finder en Spotlight (`com.apple.iconservices` in de gebruikerscache) en Finder zelf.
 @MainActor enum DockIconRefresh {
     static let key = "dockIconRefreshed"
     /// Ophogen als de verversing zelf iets nieuws doet: dan draait hij ook bij wie hem al eens had.
-    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·3" } }   // ·2: ook het Berichtencentrum; ·3: ook zonder Dock-icoon
+    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·4" } }   // ·2: Berichtencentrum; ·3: ook zonder Dock-icoon; ·4: ook Finder en Spotlight
 
     static func needed(done: String?, icon: String?, setupDone: Bool) -> Bool {
         guard let icon, !icon.isEmpty, done != mark(icon) else { return false }
@@ -269,19 +270,24 @@ struct MeterkastApp: App {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
             if confstr(_CS_DARWIN_USER_CACHE_DIR, &buf, buf.count) > 0 {
-                try? FileManager.default.removeItem(atPath: String(cString: buf) + "com.apple.dock.iconcache")
+                let cache = String(cString: buf)
+                // Dock-tegels, en de icoonbuffer van Finder, Spotlight en Launchpad (beide per gebruiker; macOS bouwt ze vanzelf opnieuw op)
+                for name in ["com.apple.dock.iconcache", "com.apple.iconservices"] { try? FileManager.default.removeItem(atPath: cache + name) }
             }
-            // Dock en Berichtencentrum (meldingen) houden het oude icoon in hun geheugen; macOS start ze meteen opnieuw
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: bundle.path)   // Finder kijkt opnieuw naar de app
+            // Dock, Berichtencentrum, Finder en de icoondienst houden het oude icoon in hun geheugen; macOS start ze meteen opnieuw
+            // (Finder opent zijn vensters weer)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-            p.arguments = ["Dock", "NotificationCenter"]
+            p.arguments = ["Dock", "NotificationCenter", "iconservicesagent", "Finder"]
             try? p.run()
         }
     }
 
     static func selfTest() {
         precondition(needed(done: "AppIcon", icon: "FuseboxBars", setupDone: true), "nieuw icoon: verversen")
-        precondition(!needed(done: "FuseboxBars·3", icon: "FuseboxBars", setupDone: true), "al gedaan")
+        precondition(!needed(done: "FuseboxBars·4", icon: "FuseboxBars", setupDone: true), "al gedaan")
+        precondition(needed(done: "FuseboxBars·3", icon: "FuseboxBars", setupDone: true), "0.16.9 liet Finder en Spotlight staan")
         precondition(needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: true), "0.16.8 sloeg hem over zonder Dock-icoon")
         precondition(needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true), "0.16.7 deed alleen de Dock")
         precondition(needed(done: nil, icon: "FuseboxBars", setupDone: true), "oudere versie zonder vlag")
