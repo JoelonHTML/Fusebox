@@ -46,6 +46,19 @@ public static partial class Blackout
         Changed?.Invoke();
     }
 
+    /// <summary>On quit: black layers away and the notice bar closed (an open hidden window kept the app from exiting).</summary>
+    public static void Shutdown()
+    {
+        try
+        {
+            if (On) { On = false; Hide(); }
+            banner?.Close();
+            banner = null;
+            bannerShown = false;
+        }
+        catch { }
+    }
+
     /// <summary>Settings changed which screens go black: follow at once while black.</summary>
     public static void Refresh() { if (On) Show(); }
 

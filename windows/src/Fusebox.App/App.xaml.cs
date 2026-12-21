@@ -188,6 +188,7 @@ public partial class App : Application
         if (Quitting) return;
         Quitting = true;
         Logbook.Stop();
+        Blackout.Shutdown();
         Live.Shutdown();
         Tray?.Dispose();
         Current.Exit();
