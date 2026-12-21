@@ -22,6 +22,8 @@ public class AppsListTests
         Assert.Equal("20261122", v["InstallDate"]);
         Assert.Equal(4883, v["EstimatedSize"]);
         Assert.Equal("\"C:\\x\\Fusebox.exe\" --uninstall --quiet", v["QuietUninstallString"]);
+        Assert.Equal(@"C:\x\Fusebox.exe", v["DisplayIcon"]);
+        Assert.Equal(@"C:\x\Bars.ico", AppsList.Values(@"C:\x\Fusebox.exe", @"C:\x", "1", 1, DateTime.Now, @"C:\x\Bars.ico")["DisplayIcon"]);
         Assert.True(AppsList.NeedsWrite(null, null, null, "1", 10, "e"));
         Assert.False(AppsList.NeedsWrite("1", 10, "e", "1", 10, "e"));
         Assert.True(AppsList.NeedsWrite("1", 10, "e", "2", 10, "e"));

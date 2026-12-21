@@ -28,6 +28,7 @@ DockedProbe.Run(o, failures);
 NetworkProbe.Run(o, failures);
 BrightnessProbe.Run(o, failures);
 LogbookProbe.Run(o, failures);
+UpgradeProbe.Run();
 if (LiveSampler.IfRowSize != 1352) failures.Add($"MIB_IF_ROW2 size {LiveSampler.IfRowSize}");
 if (double.IsNaN(s.Cpu) || s.Cores.Length == 0) failures.Add("cpu");
 if (!(s.RamTotal > 0)) failures.Add("ram");

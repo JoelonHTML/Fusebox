@@ -309,5 +309,6 @@ public static partial class Updater
             if (Directory.Exists(dir + ".new")) Directory.Delete(dir + ".new", true);
         }
         catch { }
+        IconRefresh.Run();   // after the rollback files are gone: this version stays, so the old logo can go
     }
 }

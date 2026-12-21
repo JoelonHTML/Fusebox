@@ -36,8 +36,10 @@ public static class Uninstaller
             long kb = (FolderBytes(dir) + 1023) / 1024;
             using var k = Registry.CurrentUser.CreateSubKey(UninstallKey);
             long? oldKb = k.GetValue("EstimatedSize") is int i ? i : null;
-            if (!AppsList.NeedsWrite(k.GetValue("DisplayVersion") as string, oldKb, k.GetValue("DisplayIcon") as string, Version, kb, exe)) return;
-            foreach (var (name, v) in AppsList.Values(exe, dir, Version, kb * 1024, DateTime.Now))
+            var icon = Path.Combine(dir, "Assets", "FuseboxBars.ico");   // its own file name per logo: Windows caches icons per path
+            if (!File.Exists(icon)) icon = exe;
+            if (!AppsList.NeedsWrite(k.GetValue("DisplayVersion") as string, oldKb, k.GetValue("DisplayIcon") as string, Version, kb, icon)) return;
+            foreach (var (name, v) in AppsList.Values(exe, dir, Version, kb * 1024, DateTime.Now, icon))
             {
                 if (name == "InstallDate" && k.GetValue(name) != null) continue;   // keep the first install date
                 k.SetValue(name, v, v is int ? RegistryValueKind.DWord : RegistryValueKind.String);

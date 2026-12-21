@@ -18,12 +18,12 @@ public static class AppsList
     public static bool SafeToDelete(string dir, string localAppData, bool hasExe) => hasExe && IsInstalledCopy(dir, localAppData);
 
     /// <summary>Registry values for the Uninstall key. Ints are DWORDs (NoModify, NoRepair, EstimatedSize), the rest strings.</summary>
-    public static Dictionary<string, object> Values(string exe, string dir, string version, long sizeBytes, DateTime today) => new()
+    public static Dictionary<string, object> Values(string exe, string dir, string version, long sizeBytes, DateTime today, string? icon = null) => new()
     {
         ["DisplayName"] = "Fusebox",
         ["DisplayVersion"] = version,
         ["Publisher"] = "ClaudIA Software & Development",
-        ["DisplayIcon"] = exe,
+        ["DisplayIcon"] = icon ?? exe,
         ["InstallLocation"] = dir,
         ["InstallDate"] = today.ToString("yyyyMMdd"),
         ["EstimatedSize"] = (int)Math.Min(int.MaxValue, (sizeBytes + 1023) / 1024),
@@ -35,7 +35,7 @@ public static class AppsList
         ["QuietUninstallString"] = $"\"{exe}\" --uninstall --quiet",
     };
 
-    /// <summary>Rewrite only when nothing is there yet, or version / size / exe path changed (size within 1 MB counts as the same).</summary>
-    public static bool NeedsWrite(string? oldVersion, long? oldSizeKb, string? oldExe, string version, long newSizeKb, string exe) =>
-        oldVersion != version || oldExe != exe || oldSizeKb is null || Math.Abs(oldSizeKb.Value - newSizeKb) > 1024;
+    /// <summary>Rewrite only when nothing is there yet, or version / size / icon path changed (size within 1 MB counts as the same).</summary>
+    public static bool NeedsWrite(string? oldVersion, long? oldSizeKb, string? oldIcon, string version, long newSizeKb, string icon) =>
+        oldVersion != version || oldIcon != icon || oldSizeKb is null || Math.Abs(oldSizeKb.Value - newSizeKb) > 1024;
 }
