@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { BluetoothNudge.ask() } }
         MainActor.assumeIsolated { Updater.shared.start() }   // automatisch bijwerken via GitHub Releases
         MainActor.assumeIsolated { BrightnessMenu.shared.start() }   // zonnetje in de menubalk (instelling "brightnessMenu")
+        MainActor.assumeIsolated { RefreshMax.start() }   // hoogste verversing bij aansluiten (instelling "refreshMax", standaard uit)
         let d = UserDefaults.standard
         guard !d.bool(forKey: "loginRefreshedFusebox") else { return }
         d.set(true, forKey: "loginRefreshedFusebox")
@@ -161,6 +162,7 @@ struct MeterkastApp: App {
         WhatsNew.selfTest()
         Logs.selfTest()
         DDC.selfTest()
+        RefreshMax.selfTest()
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
         BringBack.selfTest()

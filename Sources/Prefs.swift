@@ -21,7 +21,7 @@ enum Prefs {
             "procFilter": "apps", "procSort": "cpu", "procHide": "", "procSmall": "idle",
             "checkupStart": "last", "checkupHide": "", "restartDays": 14,
             "netAutoScan": true, "notifyNewDevice": false, "netHide": "", "speedMB": false,
-            "dockedEmpty": true, "dockedBytes": false,
+            "dockedEmpty": true, "dockedBytes": false, "refreshMax": false,
             // Menubalk
             "menubarMetrics": "cpu", "menubarMetricsHidden": "", "menubarStyle": "text", "menubarSplit": false,
             "menuStyle": "panel", "menuParts": "status,values,top,links", "richPanel": true,

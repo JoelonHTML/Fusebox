@@ -1941,3 +1941,5 @@
 "some" = "un peu";
 "upload %@" = "envoi %@";
 "yes" = "oui";
+"Always the highest refresh rate" = "Toujours la fréquence la plus élevée";
+"When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on." = "Quand vous branchez un moniteur, il passe aussitôt à la fréquence de rafraîchissement la plus élevée proposée à sa résolution. Aussi dès que vous activez cette option.";

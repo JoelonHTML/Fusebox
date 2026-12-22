@@ -216,6 +216,7 @@ struct DockedSettings: View {
     @AppStorage("dockedBytes") private var bytes = false
     @AppStorage("dockedDisplays") private var displays = true
     @AppStorage("dockedWireless") private var wireless = true
+    @AppStorage("refreshMax") private var refreshMax = false
 
     var body: some View {
         Section("Ports") {
@@ -230,6 +231,12 @@ struct DockedSettings: View {
             Toggle(isOn: $displays) {
                 Text("Show displays")
                 Text("External monitors under the port or DisplayLink dock that drives them, with resolution and refresh rate.")
+            }
+        }
+        Section("Displays") {
+            Toggle(isOn: $refreshMax) {
+                Text("Always the highest refresh rate")
+                Text("When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on.")
             }
         }
         Section("Wireless") {

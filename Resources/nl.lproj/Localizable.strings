@@ -1941,3 +1941,5 @@
 "some" = "wat";
 "upload %@" = "upload %@";
 "yes" = "ja";
+"Always the highest refresh rate" = "Altijd de hoogste verversing";
+"When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on." = "Sluit je een monitor aan, dan gaat hij meteen naar de hoogste verversingsfrequentie die hij bij zijn resolutie aankan. Ook direct als je dit aanzet.";
