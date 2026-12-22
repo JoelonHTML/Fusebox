@@ -68,6 +68,13 @@ try {
   Start-Process explorer (Split-Path $start); Start-Sleep 5; Shot 'old-folder'
   $ex = (Get-Process explorer | Sort-Object StartTime | Select-Object -First 1).Id
 
+  # A normal PC has the notification entry with a copy of the old icon (this server doesn't support app notifications): make it
+  $au = 'HKCU:\Software\Classes\AppUserModelId'
+  $id = (Get-ChildItem $au | ? { $_.PSChildName -like '*Fusebox.exe' } | Select-Object -First 1).GetValue('NotificationGUID')
+  Copy-Item "$app\Assets\Fusebox-256.png" "$tmp\old-notify.png"
+  New-Item "$au\$id" -Force | Out-Null; Set-ItemProperty "$au\$id" DisplayName 'Fusebox'; Set-ItemProperty "$au\$id" IconUri "$tmp\old-notify.png"
+  State 'old-notify'
+
   # The updater's swap: running files become *.old, the new ones move in, other files stay
   Get-ChildItem "$tmp/new" -Recurse -File | % {
     $dest = Join-Path $app ([IO.Path]::GetRelativePath("$tmp/new", $_.FullName)); New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null

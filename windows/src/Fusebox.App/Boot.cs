@@ -25,6 +25,7 @@ public static class Boot
         if (Updater.RollBackIfNeverConfirmed()) Environment.Exit(0);
         Strings.Load(Prefs.Str("appLanguage"));
         Installer.CheckOnLaunch();
+        IconRefresh.BeforeUi();
     }
 
     /// <summary>App.OnLaunched, after App.Main exists, activated and Live started.</summary>
