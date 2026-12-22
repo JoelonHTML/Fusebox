@@ -1,1 +1,1 @@
-- The new logo everywhere after this update: also the button pinned to the taskbar, notifications and Windows' list of installed apps, which kept the old fuse. The old icon files are removed. The first start after the update takes a few seconds longer, once
+- Monitors: new option to always use the highest refresh rate. A monitor you connect goes straight to the highest rate it offers at its resolution, instead of staying at 60 Hz. Settings › Docked › Displays, off by default
