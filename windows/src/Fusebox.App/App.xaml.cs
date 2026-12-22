@@ -25,6 +25,7 @@ public partial class App : Application
         // The brightness sun lives in the same tray window, so the tray also exists for it alone.
         if (Prefs.Str("menubarStyle") != "off" || Prefs.Bool("brightnessMenu")) Tray = new Tray();
         Brightness.Start();
+        RefreshMax.Start();   // highest refresh rate when a monitor is connected (off by default)
         Prefs.Changed += k =>
         {
             if (k == "brightnessMenu" && Prefs.Bool("brightnessMenu") && Tray == null) Main.DispatcherQueue.TryEnqueue(() => Tray ??= new Tray());
@@ -70,7 +71,7 @@ public partial class App : Application
     {
         // Pass 1: default size, system (light) appearance. Pass 2: wide window, dark appearance, plus Settings › Appearance.
         var tabs = MainWindow.Tabs.Select(t => t.Tag).ToList();
-        var items = tabs.Append("Settings").Append("wide-dark").Concat(tabs).Append("Settings:look").Concat(SettingsShots.Select(id => "Settings:" + id)).Append("tray").Append("close-settings").Append("hotkey").ToList();
+        var items = tabs.Append("Settings").Append("wide-dark").Concat(tabs).Append("Settings:look").Concat(SettingsShots.Select(id => "Settings:" + id)).Append("tray").Append("close-settings").Append("hotkey").Append("refresh").ToList();
         var report = new System.Text.StringBuilder();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         long lastBeat = 0, worst = 0;
@@ -133,6 +134,16 @@ public partial class App : Application
                         });
                     });
                 });
+            }
+            // Option on: our hidden window must exist and look at every screen (a CI VM usually has one refresh rate, so nothing to raise)
+            else if (tag == "refresh")
+            {
+                Prefs.Set("refreshMax", true);
+                var tm = Main.DispatcherQueue.CreateTimer();
+                tm.Interval = TimeSpan.FromSeconds(3);
+                tm.IsRepeating = false;
+                tm.Tick += (_, _) => report.AppendLine("refresh: " + RefreshMax.Report);
+                tm.Start();
             }
             else Main.Open(tag);
         }

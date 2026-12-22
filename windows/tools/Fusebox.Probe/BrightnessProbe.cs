@@ -19,6 +19,17 @@ public static class BrightnessProbe
             }
             o["brightness"] = new JsonObject { ["screens"] = arr, ["panels"] = string.Join(", ", panels.Select(p => $"{p.Key}={p.Value}%")) };
             if (list.Count == 0) failures.Add("brightness: no screens found");
+            // Refresh rate: read the modes, and let Windows check (not set) the mode each screen already has
+            var rates = new JsonArray();
+            foreach (var d in list)
+            {
+                var now = Fusebox.Platform.Docked.RefreshRate.Current(d.Device);
+                var modes = Fusebox.Platform.Docked.RefreshRate.Modes(d.Device);
+                int rc = now is { } m ? Fusebox.Platform.Docked.RefreshRate.Set(d.Device, m.Hz, testOnly: true) : -99;
+                rates.Add((JsonNode)JsonValue.Create($"{d.Device} now {now} of {modes.Count} modes, check {rc}")!);
+                if (now is null || modes.Count == 0 || rc != 0) failures.Add($"refresh rate: {d.Device} now {now}, {modes.Count} modes, check {rc}");
+            }
+            o["refresh"] = rates;
         }
         catch (Exception e) { failures.Add("brightness: " + e.Message); }
     }

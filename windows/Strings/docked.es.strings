@@ -14,3 +14,5 @@
 "modem" = "módem";
 "vendor %@" = "fabricante %@";
 "vendor %@ · product %@" = "fabricante %@ · producto %@";
+"Always the highest refresh rate" = "Siempre la frecuencia más alta";
+"When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on." = "Al conectar un monitor, pasa enseguida a la frecuencia de refresco más alta que ofrece con su resolución. También en cuanto activas esta opción.";

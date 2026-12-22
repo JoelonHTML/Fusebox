@@ -113,6 +113,7 @@ public static class PrefTable
             new("dockedBytes", false),
             new("dockedDisplays", true),
             new("dockedWireless", true),
+            new("refreshMax", false),              // monitor connected → its highest refresh rate (Mac Verversing.swift)
             // Menu bar → tray icon
             new("menubarMetrics", "cpu"),          // max 4
             new("menubarMetricsHidden", ""),

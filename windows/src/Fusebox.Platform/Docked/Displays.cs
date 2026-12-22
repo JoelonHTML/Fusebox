@@ -49,6 +49,27 @@ internal static unsafe class Displays
         return res;
     }
 
+    /// <summary>GDI names of laptop panels and of sources that feed more than one monitor (duplicated screens).</summary>
+    public static HashSet<string> BuiltInOrCloned()
+    {
+        var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        uint np = 0, nm = 0;
+        if (GetDisplayConfigBufferSizes(2, &np, &nm) != 0) return skip;
+        var paths = new byte[np * PathSize + 8]; var modes = new byte[nm * ModeSize + 8];
+        fixed (byte* pp = paths) fixed (byte* pm = modes)
+        {
+            if (QueryDisplayConfig(2, &np, pp, &nm, pm, IntPtr.Zero) != 0) return skip;
+            for (uint i = 0; i < np; i++)
+            {
+                byte* path = pp + i * PathSize;
+                if (SourceName(path, *(uint*)(path + 8)) is not { } name) continue;
+                if (!seen.Add(name) || DisplayMap.IsBuiltIn(*(uint*)(path + 36))) skip.Add(name);
+            }
+        }
+        return skip;
+    }
+
     // DISPLAYCONFIG_DEVICE_INFO_HEADER: type u32 @0, size u32 @4, adapter luid 8 @8, id u32 @16
     static void Header(byte* b, uint type, uint size, byte* luid, uint id)
     {

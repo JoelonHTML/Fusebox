@@ -81,6 +81,9 @@ internal static unsafe partial class DockedNative
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumDisplaySettingsEx(string? deviceName, uint modeNum, byte* devMode, uint flags);
 
+    [LibraryImport("user32.dll", EntryPoint = "ChangeDisplaySettingsExW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int ChangeDisplaySettingsEx(string deviceName, byte* devMode, IntPtr hwnd, uint flags, IntPtr param);
+
     [LibraryImport("user32.dll")]
     public static partial IntPtr MonitorFromPoint(int x, int y, uint flags);
 
