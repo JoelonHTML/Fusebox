@@ -1,1 +1,1 @@
-- Monitors: new option to always use the highest refresh rate. A monitor you connect goes straight to the highest rate it offers at its resolution, instead of staying at 60 Hz. Settings › Docked › Displays, off by default
+- Monitors: new option to always use the highest refresh rate. A monitor you connect goes straight to the highest rate it offers at its resolution, instead of staying at 60 Hz. Find it in Settings › Docked › Displays; it is off by default

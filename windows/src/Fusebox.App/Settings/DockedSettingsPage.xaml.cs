@@ -18,7 +18,7 @@ public sealed partial class DockedSettingsPage : Page
         Body.Children.Add(Card("Show displays", "External monitors under the port or DisplayLink dock that drives them, with resolution and refresh rate.", Toggle("dockedDisplays"), ""));
 
         Body.Children.Add(Section("Displays"));
-        Body.Children.Add(Card("Always the highest refresh rate", "When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on.", Toggle("refreshMax"), ""));
+        Body.Children.Add(Card("Always the highest refresh rate", "When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on.", Toggle("refreshMax"), "\uE72C"));
 
         Body.Children.Add(Section("Wireless"));
         Body.Children.Add(Card("Show wireless", "Bluetooth devices with battery, and a row when your internet runs through a phone hotspot or mobile modem.", Toggle("dockedWireless"), ""));
