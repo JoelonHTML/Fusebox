@@ -1,4 +1,1 @@
-- Black screen shortcuts work again: they now run on their own hidden window, the way the tray icon does. Tested end to end: a real key press turns the black screen on and off
-- F13–F24, Pause and Scroll Lock can be a shortcut on their own (what a Stream Deck or a remote sends); the recorder says why it refuses a key
-- Stream Deck or script: Fusebox.exe --black on, --black off or --black toggle (Settings › Brightness has the command with a Copy button)
-- New logo everywhere: the icon has its own file name now, the Start menu and pinned taskbar shortcuts point at it, and notifications use it, so Windows can't keep showing the old fuse
+- The new logo everywhere after this update: also the button pinned to the taskbar, notifications and Windows' list of installed apps, which kept the old fuse. The old icon files are removed. The first start after the update takes a few seconds longer, once
