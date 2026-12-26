@@ -10,9 +10,6 @@
 "Network report" = "Netwerkrapport";
 "Contains no Wi-Fi name, network addresses, computer name or user name." = "Bevat geen wifi-naam, netwerkadressen, computernaam of gebruikersnaam.";
 "A PDF with signal, ping and speed numbers and graphs to send to your provider or helpdesk. No Wi-Fi name or addresses." = "Een pdf met signaal-, ping- en snelheidscijfers en grafieken om naar je provider of helpdesk te sturen. Geen wifi-naam of adressen.";
-"Cloudflare is limiting speed tests from your connection right now. Try again in %lld min." = "Cloudflare beperkt op dit moment snelheidstests vanaf je verbinding. Probeer het over %lld min opnieuw.";
-"Cloudflare's speed test didn't accept the test (error %lld). Try again later." = "De snelheidstest van Cloudflare weigerde de test (fout %lld). Probeer het later opnieuw.";
-"No connection to Cloudflare's speed test. Check your internet connection and try again." = "Geen verbinding met de snelheidstest van Cloudflare. Controleer je internetverbinding en probeer het opnieuw.";
 /* PDF reports */
 "%@ ms while busy" = "%@ ms bij drukte";
 "%@: reply times jump to %@ ms (typical %@ ms)" = "%@: antwoordtijden schieten naar %@ ms (gangbaar %@ ms)";
@@ -103,3 +100,7 @@
 "Whether name lookups are sent encrypted, so others on the network can't see which sites you look up. Windows 11 can turn this on by itself." = "Of naamopzoekingen versleuteld worden verstuurd, zodat anderen op het netwerk niet zien welke sites je opzoekt. Windows 11 kan dit zelf aanzetten.";
 "Yes on mobile data, a phone hotspot or with a data limit set. Windows and apps then hold back big downloads and backups." = "Ja bij mobiele data, een hotspot van je telefoon of met een datalimiet. Windows en apps houden dan grote downloads en back-ups tegen.";
 "How much the speed changed from second to second during the test. ±10% or less is steady; above ±25% the line is unsteady, often from Wi-Fi interference or a busy network." = "Hoeveel de snelheid tijdens de test van seconde tot seconde veranderde. ±10% of minder is stabiel; boven ±25% geldt de lijn als onrustig, vaak door storing op de wifi of een druk netwerk.";
+"Something else on this PC used about %@ during the test. For a cleaner result, pause downloads and test again." = "Iets anders op deze pc gebruikte ongeveer %@ tijdens de test. Pauzeer downloads en test opnieuw voor een zuiverder resultaat.";
+"The speed test servers are limiting tests from your connection right now. Try again in %lld min." = "De testservers beperken op dit moment tests vanaf je verbinding. Probeer het over %lld min opnieuw.";
+"The speed test servers didn't accept the test (error %lld). Try again later." = "De testservers weigerden de test (fout %lld). Probeer het later opnieuw.";
+"No connection to the speed test servers. Check your internet connection and try again." = "Geen verbinding met de testservers. Controleer je internetverbinding en probeer het opnieuw.";

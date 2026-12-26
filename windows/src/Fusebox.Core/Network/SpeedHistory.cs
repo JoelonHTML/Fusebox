@@ -5,7 +5,8 @@ using static Fusebox.Core.Strings;
 namespace Fusebox.Core.Network;
 
 /// <summary>One finished speed test (Mbit/s, ms). Kind null = legacy entry without a kind.</summary>
-public sealed record SpeedEntry(DateTime Date, double Down, double Up, double? Ping, SpeedKind? Kind = null, double? DownPeak = null, double? UpPeak = null, double? LoadedPing = null, double? Variation = null);
+public sealed record SpeedEntry(DateTime Date, double Down, double Up, double? Ping, SpeedKind? Kind = null, double? DownPeak = null, double? UpPeak = null, double? LoadedPing = null, double? Variation = null,
+    double? Jitter = null, double? Other = null);
 
 /// <summary>Last 10 speed results in pref <c>speedHistory</c> (JSON, newest first), the unit text, the data estimate and the history bars.</summary>
 public static class SpeedHistory
@@ -23,7 +24,7 @@ public static class SpeedHistory
                 if (n is not JsonObject o || Num(o, "down") is not { } down || Num(o, "up") is not { } up) continue;
                 if (!DateTime.TryParse(o["date"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var date)) continue;
                 SpeedKind? kind = o["kind"]?.ToString() switch { "quick" => SpeedKind.Quick, "full" => SpeedKind.Full, _ => null };
-                list.Add(new(date, down, up, Num(o, "ping"), kind, Num(o, "downPeak"), Num(o, "upPeak"), Num(o, "loadedPing"), Num(o, "variation")));
+                list.Add(new(date, down, up, Num(o, "ping"), kind, Num(o, "downPeak"), Num(o, "upPeak"), Num(o, "loadedPing"), Num(o, "variation"), Num(o, "jitter"), Num(o, "other")));
             }
         }
         catch { list.Clear(); }
@@ -41,7 +42,7 @@ public static class SpeedHistory
             void Put(string k, double? v) { if (v != null) o[k] = v; }
             Put("ping", e.Ping);
             if (e.Kind != null) o["kind"] = e.Kind == SpeedKind.Full ? "full" : "quick";
-            Put("downPeak", e.DownPeak); Put("upPeak", e.UpPeak); Put("loadedPing", e.LoadedPing); Put("variation", e.Variation);
+            Put("downPeak", e.DownPeak); Put("upPeak", e.UpPeak); Put("loadedPing", e.LoadedPing); Put("variation", e.Variation); Put("jitter", e.Jitter); Put("other", e.Other);
             a.Add(o);
         }
         return a.ToJsonString();
@@ -56,7 +57,7 @@ public static class SpeedHistory
     public static long? Estimate(SpeedKind kind, SpeedEntry? last)
     {
         if (last == null) return null;
-        long Dir(double mbit) => Math.Min(SpeedMath.Cap(kind), (long)(mbit * 1.2 * 1e6 / 8 * SpeedMath.Seconds(kind)));
+        long Dir(double mbit) => Math.Min(SpeedMath.Cap(kind), (long)(mbit * 1.2 * 1e6 / 8 * (SpeedMath.MinSeconds(kind) + SpeedMath.MaxSeconds(kind)) / 2));
         return Dir(Math.Max(last.Down, last.DownPeak ?? 0)) + Dir(Math.Max(last.Up, last.UpPeak ?? 0));
     }
 

@@ -1,167 +1,211 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
 using Fusebox.Core.Network;
 using static Fusebox.Core.Strings;
 
 namespace Fusebox.Platform.Network;
 
-public sealed record SpeedResult(SpeedKind Kind, double Down, double Up, double? Ping, double? DownPeak, double? UpPeak, double? LoadedPing, double? Variation, double? Jitter);
+public sealed record SpeedOutcome(SpeedDirection Down, SpeedDirection Up, double? Ping, double? Jitter);
 
-/// <summary>Uploads a block of zeros, reporting every written byte (HttpContent subclass: AOT-safe, no reflection).</summary>
-sealed class CountingContent(int size, Action<int> counted) : HttpContent
+/// <summary>The connection stalled halfway: no honest result, nothing to save.</summary>
+public sealed class SpeedStalledException(bool upload) : Exception { public bool Upload => upload; }
+
+/// <summary>Uploads a block of random bytes (a VPN that compresses gains nothing), reporting every written byte (HttpContent subclass: AOT-safe, no reflection).</summary>
+sealed class CountingContent(byte[] block, Action<int> counted) : HttpContent
 {
-    static readonly byte[] Chunk = new byte[64 * 1024];
+    const int Chunk = 64 * 1024;
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context) => await SerializeToStreamAsync(stream, context, default);
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken ct)
     {
-        for (int left = size; left > 0; left -= Chunk.Length)
+        for (int at = 0; at < block.Length; at += Chunk)
         {
-            int n = Math.Min(left, Chunk.Length);
-            await stream.WriteAsync(Chunk.AsMemory(0, n), ct);
+            int n = Math.Min(block.Length - at, Chunk);
+            await stream.WriteAsync(block.AsMemory(at, n), ct);
             counted(n);
         }
     }
-    protected override bool TryComputeLength(out long length) { length = size; return true; }
+    protected override bool TryComputeLength(out long length) { length = block.Length; return true; }
 }
 
-/// <summary>Cloudflare speed test, same method as the Mac: N parallel streams (each its own connection), timed, per-second samples. Only on request.</summary>
+/// <summary>Speed test, same method as the Mac (Sources/Snelheidstest.swift). Only on request.
+/// 1. At rest: the delay is a bare TCP handshake (no TLS, no server time), plus the traffic already on the line.
+/// 2. Per direction parallel connections; more are added as long as they bring more speed. The first go to Cloudflare, the extra ones to Apple
+///    (the server of macOS's own networkQuality), so one slow server doesn't decide the result; a refused connection moves to the other server.
+/// 3. Only the flat part counts, and flat = done.
+/// 4. Uploads count what the network adapter sends.</summary>
 public static class SpeedTest
 {
     const string Host = "https://speed.cloudflare.com";
-    const int DownChunk = 50_000_000, UpChunk = 10_000_000;   // Cloudflare refuses >= 100 MB per request
+    static readonly string[] DownUrl = [$"{Host}/__down?bytes=50000000", "https://mensura.cdn-apple.com/api/v1/gm/large"];   // Cloudflare refuses >= 100 MB per request
+    static readonly string[] UpUrl = [$"{Host}/__up", "https://mensura.cdn-apple.com/api/v1/gm/slurp"];
 
     static HttpClient NewClient(int timeoutSec) =>
-        new(new SocketsHttpHandler { MaxConnectionsPerServer = 1, UseCookies = false, AutomaticDecompression = DecompressionMethods.None }) { Timeout = TimeSpan.FromSeconds(timeoutSec) };
+        new(new SocketsHttpHandler { MaxConnectionsPerServer = 1, UseCookies = false, AutomaticDecompression = DecompressionMethods.None, ConnectTimeout = TimeSpan.FromSeconds(10) })
+        { Timeout = TimeSpan.FromSeconds(timeoutSec) };
 
-    /// <summary>A refused request in plain words (shown as is): 429 = Cloudflare's own per-connection limit, not something Fusebox can avoid.</summary>
-    static void Check(HttpResponseMessage r)
+    /// <summary>A refused request in plain words (shown as is); only seen when both servers refuse.</summary>
+    static HttpRequestException Refused(HttpResponseMessage r)
     {
-        if (r.IsSuccessStatusCode) return;
-        if ((int)r.StatusCode == 429)
-        {
-            var wait = r.Headers.RetryAfter?.Delta ?? (r.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
-            int min = wait is { } w && w > TimeSpan.Zero ? Math.Max(1, (int)Math.Ceiling(w.TotalMinutes)) : 5;
-            throw new HttpRequestException(L("Cloudflare is limiting speed tests from your connection right now. Try again in %lld min.", min), null, r.StatusCode);
-        }
-        throw new HttpRequestException(L("Cloudflare's speed test didn't accept the test (error %lld). Try again later.", (int)r.StatusCode), null, r.StatusCode);
+        if (r.StatusCode != HttpStatusCode.TooManyRequests) return new(L("The speed test servers didn't accept the test (error %lld). Try again later.", (int)r.StatusCode), null, r.StatusCode);
+        var wait = r.Headers.RetryAfter?.Delta ?? (r.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
+        int min = wait is { } w && w > TimeSpan.Zero ? Math.Max(1, (int)Math.Ceiling(w.TotalMinutes)) : 5;
+        return new(L("The speed test servers are limiting tests from your connection right now. Try again in %lld min.", min), null, r.StatusCode);
     }
 
-    /// <summary>One empty request in ms.</summary>
-    static async Task<double> Ping(HttpClient c, CancellationToken ct)
+    /// <summary>One TCP handshake in ms, null = no answer within 2 s.</summary>
+    static async Task<double?> Handshake(IPAddress ip, CancellationToken ct)
     {
-        var sw = Stopwatch.StartNew();
-        using var r = await c.GetAsync($"{Host}/__down?bytes=0", ct);
-        await r.Content.ReadAsByteArrayAsync(ct);
-        return sw.Elapsed.TotalMilliseconds;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(2000);
+        try
+        {
+            using var s = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            long t0 = Stopwatch.GetTimestamp();
+            await s.ConnectAsync(new IPEndPoint(ip, 443), limit.Token);
+            return Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        }
+        catch when (!ct.IsCancellationRequested) { return null; }
+    }
+
+    /// <summary>The first address that answers (IPv6 can exist without working).</summary>
+    static async Task<IPAddress?> Target(CancellationToken ct)
+    {
+        try { foreach (var ip in await Dns.GetHostAddressesAsync("speed.cloudflare.com", ct)) if (await Handshake(ip, ct) != null) return ip; }
+        catch when (!ct.IsCancellationRequested) { }
+        return null;
     }
 
     /// <summary>report(phase, liveMbps, progress 0..1). Throws on failure; OperationCanceledException when cancelled.</summary>
-    public static async Task<SpeedResult> RunAsync(SpeedKind kind, Action<string, double?, double> report, CancellationToken ct)
+    public static async Task<SpeedOutcome> RunAsync(SpeedKind kind, Action<string, double?, double> report, CancellationToken ct)
     {
-        using var probe = NewClient(5);
         report(L("Measuring delay…"), null, 0);
+        uint adapter = ArpNative.BestInterface();
+        var before = NicCounter.Read(adapter);
+        long t0 = Stopwatch.GetTimestamp();
+        var target = await Target(ct);
         var idle = new List<double>();
-        for (int i = 0; i < 6; i++) { var ms = await Ping(probe, ct); if (i > 0) idle.Add(ms); }
+        for (int i = 0; i < (kind == SpeedKind.Quick ? 12 : 20); i++)
+        {
+            if (target != null && await Handshake(target, ct) is { } ms) idle.Add(ms);
+            await Task.Delay(60, ct);
+        }
+        double secs = Stopwatch.GetElapsedTime(t0).TotalSeconds;
+        var after = NicCounter.Read(adapter);
+        double Background(bool up) => before is { } a && after is { } b ? SpeedMath.Mbps(Math.Max(0, up ? b.Up - a.Up : b.Down - a.Down), secs) : 0;
 
-        var down = await Transfer(kind, false, probe, report, ct);
-        var up = await Transfer(kind, true, probe, report, ct);
-        var d = SpeedMath.Trimmed(down.Samples, SpeedMath.Skip(kind));
-        var u = SpeedMath.Trimmed(up.Samples, SpeedMath.Skip(kind));
-        bool full = kind == SpeedKind.Full;
-        var jitter = idle.Count > 1 ? (double?)Enumerable.Range(1, idle.Count - 1).Average(i => Math.Abs(idle[i] - idle[i - 1])) : null;
-        return new SpeedResult(kind,
-            (full ? SpeedMath.Median(d) : SpeedMath.Mean(d)) ?? 0, (full ? SpeedMath.Median(u) : SpeedMath.Mean(u)) ?? 0, SpeedMath.Median(idle),
-            full ? d.Max() : null, full ? u.Max() : null,
-            full ? new[] { SpeedMath.Median(down.Pings), SpeedMath.Median(up.Pings) }.Where(x => x != null).Max() : null,
-            full ? new[] { SpeedMath.Variation(d), SpeedMath.Variation(u) }.Where(x => x != null).Max() : null, jitter);
+        var d = await Transfer(kind, null, adapter, target, report, ct);
+        double payload = SpeedCurve.Payload(d.Samples);
+        var down = SpeedCurve.Result(d.Samples, false, payload, Background(false), d.Busy) ?? throw d.Error ?? new SpeedStalledException(false);
+        var block = RandomNumberGenerator.GetBytes(20_000_000);
+        var u = await Transfer(kind, block, adapter, target, report, ct);
+        var up = SpeedCurve.Result(u.Samples, true, payload, Background(true), u.Busy) ?? throw u.Error ?? new SpeedStalledException(true);
+        return new(down, up, SpeedMath.Median(idle), idle.Count > 1 ? Enumerable.Range(1, idle.Count - 1).Average(i => Math.Abs(idle[i] - idle[i - 1])) : null);
     }
 
-    static async Task<(List<double> Samples, List<double> Pings)> Transfer(SpeedKind kind, bool upload, HttpClient probe, Action<string, double?, double> report, CancellationToken ct)
+    static async Task<(List<SpeedSample> Samples, List<double> Busy, Exception? Error)> Transfer(SpeedKind kind, byte[]? block, uint adapter, IPAddress? target,
+        Action<string, double?, double> report, CancellationToken ct)
     {
-        int streams = SpeedMath.Streams(kind);
-        double secs = SpeedMath.Seconds(kind);
+        bool upload = block != null;
         long cap = SpeedMath.Cap(kind), total = 0;
+        double maxSecs = SpeedMath.MaxSeconds(kind);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Exception? error = null;
-        var clients = Enumerable.Range(0, streams).Select(_ => NewClient(15)).ToArray();
-        var start = Stopwatch.StartNew();
-        void Add(long n) { if (Interlocked.Add(ref total, n) >= cap) stop.Cancel(); }
+        var clients = new List<HttpClient>();
+        var tasks = new List<Task>();
 
-        async Task Worker(HttpClient c)
+        async Task Worker(HttpClient c, int server)
         {
-            try
+            var buf = upload ? [] : new byte[128 * 1024];
+            bool moved = false;
+            while (!stop.IsCancellationRequested)
             {
-                var buf = new byte[64 * 1024];
-                while (!stop.IsCancellationRequested && start.Elapsed.TotalSeconds < secs)
+                try
                 {
+                    HttpRequestException? no = null;
                     if (upload)
                     {
-                        using var content = new CountingContent(UpChunk, n => Add(n));
-                        using var r = await c.PostAsync($"{Host}/__up", content, stop.Token);
-                        Check(r);
+                        using var content = new CountingContent(block!, n => Interlocked.Add(ref total, n));
+                        using var r = await c.PostAsync(UpUrl[server], content, stop.Token);
+                        if (!r.IsSuccessStatusCode) no = Refused(r);
                     }
                     else
                     {
-                        using var r = await c.GetAsync($"{Host}/__down?bytes={DownChunk}", HttpCompletionOption.ResponseHeadersRead, stop.Token);
-                        Check(r);
-                        await using var s = await r.Content.ReadAsStreamAsync(stop.Token);
-                        int n;
-                        while ((n = await s.ReadAsync(buf, stop.Token)) > 0) Add(n);
+                        using var r = await c.GetAsync(DownUrl[server], HttpCompletionOption.ResponseHeadersRead, stop.Token);
+                        if (!r.IsSuccessStatusCode) no = Refused(r);
+                        else
+                        {
+                            await using var s = await r.Content.ReadAsStreamAsync(stop.Token);
+                            int n;
+                            while ((n = await s.ReadAsync(buf, stop.Token)) > 0) Interlocked.Add(ref total, n);
+                        }
                     }
+                    if (no == null) continue;
+                    error = no;
                 }
+                catch (Exception e)
+                {
+                    if (stop.IsCancellationRequested) return;
+                    error = e;
+                }
+                if (moved) return;   // both servers failed: this connection stops
+                moved = true; server = 1 - server;
             }
-            catch (Exception e) when (!stop.IsCancellationRequested) { error ??= e; }
-            catch (OperationCanceledException) { }
         }
+        void Add(int server) { for (int i = 0; i < 4; i++) { var c = NewClient(30); clients.Add(c); tasks.Add(Task.Run(() => Worker(c, server))); } }
 
-        var pinger = kind == SpeedKind.Full ? Task.Run(async () =>
+        // Delay while the line is full; the first 1.5 s (ramp-up) don't count
+        var pinger = Task.Run(async () =>
         {
             var o = new List<double>();
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(SpeedMath.Skip(kind)), stop.Token);
-                while (!stop.IsCancellationRequested) { o.Add(await Ping(probe, stop.Token)); await Task.Delay(400, stop.Token); }
+                await Task.Delay(1500, stop.Token);
+                while (target != null) { if (await Handshake(target, stop.Token) is { } ms) o.Add(ms); await Task.Delay(150, stop.Token); }
             }
             catch { }
             return o;
-        }) : Task.FromResult(new List<double>());
+        });
 
-        var tasks = clients.Select(Worker).ToArray();
-        var samples = new List<double>();
-        long lastBytes = 0;
-        var lastT = TimeSpan.Zero;
+        var first = NicCounter.Read(adapter);
+        var samples = new List<SpeedSample> { new(0, 0, first == null ? null : 0) };
+        long start = Stopwatch.GetTimestamp();
+        double lastAdd = 0, best = 0, shown = 0;
+        bool growing = true;
+        Add(0);
         try
         {
             while (true)
             {
-                await Task.Delay(250, ct);   // look often (cap, end), measure per second
-                var now = start.Elapsed;
-                bool done = stop.IsCancellationRequested || now.TotalSeconds >= secs || tasks.All(t => t.IsCompleted);
-                var dt = (now - lastT).TotalSeconds;
-                if (dt >= 1 || (done && dt >= 0.3))
+                await Task.Delay(100, ct);
+                double t = Stopwatch.GetElapsedTime(start).TotalSeconds;
+                long? nic = first is { } a && NicCounter.Read(adapter) is { } b ? upload ? b.Up - a.Up : b.Down - a.Down : null;
+                long bytes = Interlocked.Read(ref total);
+                samples.Add(new(t, bytes, nic));
+                // Every second: did the previous extra connections bring more? Then four more
+                if (growing && t - lastAdd >= 1 && tasks.Count < SpeedMath.MaxStreams(kind) && SpeedCurve.Rate(samples, t - 0.6, t) is { } r)
                 {
-                    long b = Interlocked.Read(ref total);
-                    samples.Add(SpeedMath.Mbps(b - lastBytes, dt));
-                    lastBytes = b; lastT = now;
+                    if (r > best * 1.1) { Add(1); best = r; lastAdd = t; } else growing = false;
                 }
-                var name = upload ? L("Upload") : L("Download");
-                var title = kind == SpeedKind.Quick ? L("Quick") : L("Full");
-                report(L("%@ · %@ · %lld connections · %lld s left", title, name, streams, Math.Max(0, (int)Math.Ceiling(secs - now.TotalSeconds))),
-                    samples.Count > 0 ? samples[^1] : null, (upload ? 0.5 : 0) + 0.5 * Math.Min(1, now.TotalSeconds / secs));
-                if (done) break;
+                if (t - shown >= 0.25)
+                {
+                    shown = t;
+                    report(L("%@ · %@ · %lld connections", kind == SpeedKind.Quick ? L("Quick") : L("Full"), upload ? L("Upload") : L("Download"), tasks.Count),
+                        SpeedCurve.Rate(samples, Math.Max(0, t - 1), t, upload && nic != null), (upload ? 0.5 : 0) + 0.5 * Math.Min(1, t / maxSecs));
+                }
+                if (bytes >= cap || t >= maxSecs || tasks.All(x => x.IsCompleted)
+                    || (t >= SpeedMath.MinSeconds(kind) && t - lastAdd >= 2 && SpeedCurve.IsFlat(samples, 0.03))) break;
             }
         }
         finally
         {
             stop.Cancel();
+            foreach (var c in clients) c.Dispose();   // closes the sockets, so a blocked write ends too
             try { await Task.WhenAll(tasks); } catch { }
-            foreach (var c in clients) c.Dispose();
         }
-        var pings = await pinger;
-        if (samples.Count == 0 || Interlocked.Read(ref total) < 1_000_000) throw error ?? new HttpRequestException(L("No answer"));
-        return (samples, pings);
+        return (samples, await pinger, error);
     }
-
     /// <summary>Public IP, provider and place from Cloudflare's /meta (only after a click).</summary>
     public static async Task<PublicIp?> MetaAsync(CancellationToken ct)
     {

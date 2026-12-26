@@ -164,16 +164,12 @@ public class QualityTests
         Assert.Equal(80, SpeedMath.Mbps(10_000_000, 1), 6);          // 10 MB in 1 s = 80 Mbit/s
         Assert.Equal(40, SpeedMath.Mbps(10_000_000, 2), 6);
         Assert.Equal(0, SpeedMath.Mbps(5, 0));
-        Assert.Equal([3.0, 4, 5], SpeedMath.Trimmed([1, 2, 3, 4, 5], 2));
-        Assert.Equal([7.0], SpeedMath.Trimmed([7], 3));
         Assert.Equal(3, SpeedMath.Median([5, 1, 3]));
         Assert.Equal(2.5, SpeedMath.Median([4, 1, 3, 2]));
         Assert.Null(SpeedMath.Median([]));
         Assert.Equal(0, SpeedMath.Variation([100, 100, 100]));
         Assert.Null(SpeedMath.Variation([5]));
         Assert.Equal(0.1, SpeedMath.Variation([90, 110])!.Value, 9);
-        var run = SpeedMath.Trimmed([40, 220, 480, 510, 495, 620, 505], 2);   // slow ramp-up, then ~500 with one peak
-        Assert.Equal(505, SpeedMath.Median(run)); Assert.Equal(620, run.Max()); Assert.True(SpeedMath.Mean(run) > 480);
     }
 
     [Fact]

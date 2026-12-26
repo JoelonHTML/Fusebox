@@ -94,12 +94,12 @@ public sealed partial class NetworkPage
         else
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            var quick = Pill("\uE945", L("Quick"), L("About 10 s, 4 connections at once. The first 2 s, while the line speeds up, don't count."), (_, _) => RequestSpeed(SpeedKind.Quick));
-            var full = Pill("\uEC4A", L("Full"), L("About 30 s, 6 connections: typical and top speed, delay while the line is busy (bufferbloat) and how steady it is."), (_, _) => RequestSpeed(SpeedKind.Full));
+            var quick = Pill("\uE945", L("Quick"), L("About 10 s. Stops as soon as the speed is steady; the start, while the line speeds up, doesn't count."), (_, _) => RequestSpeed(SpeedKind.Quick));
+            var full = Pill("\uEC4A", L("Full"), L("About 20 to 30 s, with more connections and a longer look: best for fast or unsteady lines and for a report to your provider."), (_, _) => RequestSpeed(SpeedKind.Full));
             quick.IsEnabled = full.IsEnabled = !speedChecking;
             row.Children.Add(quick); row.Children.Add(full);
             f.Children.Add(row);
-            f.Children.Add(Lbl(L("Quick uses %@, Full %@ (via Cloudflare)", SpeedHistory.Usage(SpeedKind.Quick, last), SpeedHistory.Usage(SpeedKind.Full, last)), 9.5, "FuseboxOnRowSecondary"));
+            f.Children.Add(Lbl(L("Quick uses %@, Full %@ (via Cloudflare and Apple)", SpeedHistory.Usage(SpeedKind.Quick, last), SpeedHistory.Usage(SpeedKind.Full, last)), 9.5, "FuseboxOnRowSecondary"));
         }
         if (speedError != null) { var e = Lbl(speedError, 10, "FuseboxWarn"); e.Foreground = WarnBrush(); f.Children.Add(e); }
 
@@ -130,12 +130,15 @@ public sealed partial class NetworkPage
             if (last.DownPeak is { } dp) d.Children.Add(Kv(NetTerm.Download, L("top %@", Mbit(dp))));
             if (last.UpPeak is { } up) d.Children.Add(Kv(NetTerm.Upload, L("top %@", Mbit(up))));
             if (last.Variation is { } v) d.Children.Add(Kv(NetTerm.Stability, SpeedMath.StabilityText(v)));
+            if (last.Jitter is { } j) d.Children.Add(Kv(NetTerm.Delay, L("varies by %@ ms at rest", NetView.MsText(j))));
             if (last.Ping is { } idle && last.LoadedPing is { } busy)
             {
                 var lv = SpeedMath.LoadVerdict(idle, busy);
                 var line = Line(OkGlyph(lv.Ok), lv.Text, OkBrush(lv.Ok)); line.Margin = new Thickness(0, 2, 0, 0);
                 d.Children.Add(line);
             }
+            if (last.Other is { } o) d.Children.Add(Line(OkGlyph(null), L("Something else on this PC used about %@ during the test. For a cleaner result, pause downloads and test again.", Mbit(o)), OkBrush(null)));
+            if (SpeedMath.PortLimit(last) is { } limit) d.Children.Add(Line(OkGlyph(null), limit, OkBrush(null)));
             if (history.Count > 1) { var bars = HistoryBars(); bars.Margin = new Thickness(0, 4, 0, 0); d.Children.Add(bars); }
         }
         ApplyOpen(c);
@@ -200,15 +203,21 @@ public sealed partial class NetworkPage
                 if (spNow != null) spNow.Text = live is { } l ? Mbit(l) : "";
             }), cts.Token), cts.Token);
             if (cts.IsCancellationRequested || !visible) return;
-            history = SpeedHistory.Push(history, new SpeedEntry(DateTime.UtcNow, r.Down, r.Up, r.Ping, kind, r.DownPeak, r.UpPeak, r.LoadedPing, r.Variation));
+            history = SpeedHistory.Push(history, new SpeedEntry(DateTime.UtcNow, r.Down.Mbit, r.Up.Mbit, r.Ping, kind, r.Down.Peak, r.Up.Peak,
+                Worst(r.Down.Busy, r.Up.Busy), Worst(r.Down.Variation, r.Up.Variation), r.Jitter, Worst(Counts(r.Down), Counts(r.Up))));
             Prefs.Set("speedHistory", SpeedHistory.ToJson(history));
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        catch (SpeedStalledException ex)
+        {
+            speedError = ex.Upload ? L("The upload stalled halfway, so there is no honest result. Nothing was saved; try again.")
+                : L("The download stalled halfway, so there is no honest result. Nothing was saved; try again.");
+        }
         catch (Exception ex) when (!cts.IsCancellationRequested)
         {
             // Our own messages (Check) are already plain words; anything else is a connection problem, not raw .NET text.
             speedError = ex is HttpRequestException { StatusCode: not null } ? ex.Message
-                : L("No connection to Cloudflare's speed test. Check your internet connection and try again.");
+                : L("No connection to the speed test servers. Check your internet connection and try again.");
         }
         catch { }
         finally
@@ -216,6 +225,11 @@ public sealed partial class NetworkPage
             if (speedCts == cts) { speedCts = null; speedRunning = false; speedPhase = null; speedLive = null; if (visible) RenderSpeed(); }
         }
     }
+
+    static double? Worst(double? a, double? b) => a is { } x && b is { } y ? Math.Max(x, y) : a ?? b;
+
+    /// <summary>Other traffic only when it matters: at least 2 Mbit/s and a tenth of the result.</summary>
+    static double? Counts(SpeedDirection d) => d.Other >= 2 && d.Other > d.Mbit * 0.1 ? d.Other : null;
 
     void ClearHistory()
     {

@@ -19,16 +19,14 @@ public enum SpeedKind { Quick, Full }
 /// <summary>Speed test math (same numbers as the Mac's SpeedMath/SpeedKind).</summary>
 public static class SpeedMath
 {
-    public static int Streams(SpeedKind k) => k == SpeedKind.Quick ? 4 : 6;
-    public static double Seconds(SpeedKind k) => k == SpeedKind.Quick ? 5 : 15;
-    /// <summary>Ramp-up seconds that don't count.</summary>
-    public static int Skip(SpeedKind k) => k == SpeedKind.Quick ? 2 : 3;
-    public static long Cap(SpeedKind k) => k == SpeedKind.Quick ? 600_000_000 : 2_000_000_000;
+    /// <summary>Per direction: never done earlier / always done by then.</summary>
+    public static double MinSeconds(SpeedKind k) => k == SpeedKind.Quick ? 4 : 8;
+    public static double MaxSeconds(SpeedKind k) => k == SpeedKind.Quick ? 8 : 14;
+    public static int MaxStreams(SpeedKind k) => k == SpeedKind.Quick ? 8 : 16;
+    /// <summary>Most bytes per direction.</summary>
+    public static long Cap(SpeedKind k) => k == SpeedKind.Quick ? 1_000_000_000 : 3_000_000_000;
 
     public static double Mbps(long bytes, double seconds) => seconds > 0 ? bytes * 8 / seconds / 1e6 : 0;
-
-    /// <summary>Per-second samples without the ramp-up; always keeps at least one.</summary>
-    public static double[] Trimmed(IReadOnlyList<double> s, int skip) => s.Skip(Math.Min(skip, Math.Max(s.Count - 1, 0))).ToArray();
 
     public static double? Median(IReadOnlyList<double> v)
     {
@@ -45,6 +43,18 @@ public static class SpeedMath
     {
         if (v.Count < 2 || Mean(v) is not { } m || m <= 0) return null;
         return Math.Sqrt(v.Sum(x => (x - m) * (x - m)) / v.Count) / m;
+    }
+
+    /// <summary>Exactly what a network port can carry? Then a port or cable is probably the limit, not the subscription.</summary>
+    public static string? PortLimit(SpeedEntry r)
+    {
+        if (r.Variation is not < 0.05) return null;
+        return Math.Max(r.Down, r.Up) switch
+        {
+            >= 90 and <= 96.5 => L("This is the most a 100 Mbit/s port can carry. Do you pay for more? Then a cable, switch or router port on the way is stuck at 100 Mbit/s."),
+            >= 900 and <= 965 => L("This is the most a gigabit port can carry. A faster subscription needs 2.5 Gbit/s ports and cables all the way."),
+            _ => null,
+        };
     }
 
     public static string StabilityText(double cv)

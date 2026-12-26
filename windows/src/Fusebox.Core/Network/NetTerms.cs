@@ -57,7 +57,7 @@ public static class NetTerms
         NetTerm.Delay => L("The delay to the test server while the line is quiet. Below 20 ms is very good, below 50 ms fine."),
         NetTerm.BusyDelay => L("The delay while the line is full with a download or upload. If it rises a lot compared with the normal delay, calls and games suffer whenever someone downloads. A router with smart queueing (SQM) fixes this."),
         NetTerm.Stability => L("How much the speed changed from second to second during the test. ±10% or less is steady; above ±25% the line is unsteady, often from Wi-Fi interference or a busy network."),
-        NetTerm.Kinds => L("Quick takes about 10 seconds and gives a good estimate. Full takes about 30 seconds and also measures top speed, busy delay and stability."),
+        NetTerm.Kinds => L("Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better."),
         _ => "",
     };
 

@@ -10,9 +10,6 @@
 "Network report" = "Netzwerkbericht";
 "Contains no Wi-Fi name, network addresses, computer name or user name." = "Enthält keinen WLAN-Namen, keine Netzwerkadressen, keinen Computernamen und keinen Benutzernamen.";
 "A PDF with signal, ping and speed numbers and graphs to send to your provider or helpdesk. No Wi-Fi name or addresses." = "Ein PDF mit Signal-, Ping- und Geschwindigkeitswerten und Diagrammen für Ihren Anbieter oder den Helpdesk. Ohne WLAN-Namen und Adressen.";
-"Cloudflare is limiting speed tests from your connection right now. Try again in %lld min." = "Cloudflare begrenzt gerade Geschwindigkeitstests von deiner Verbindung. Versuche es in %lld Min. erneut.";
-"Cloudflare's speed test didn't accept the test (error %lld). Try again later." = "Der Geschwindigkeitstest von Cloudflare hat den Test abgelehnt (Fehler %lld). Versuche es später erneut.";
-"No connection to Cloudflare's speed test. Check your internet connection and try again." = "Keine Verbindung zum Geschwindigkeitstest von Cloudflare. Prüfe deine Internetverbindung und versuche es erneut.";
 /* PDF reports */
 "%@ ms while busy" = "%@ ms unter Last";
 "%@: reply times jump to %@ ms (typical %@ ms)" = "%@: Antwortzeiten springen auf %@ ms (typisch %@ ms)";
@@ -103,3 +100,7 @@
 "Whether name lookups are sent encrypted, so others on the network can't see which sites you look up. Windows 11 can turn this on by itself." = "Ob Namensabfragen verschlüsselt gesendet werden, damit andere im Netzwerk nicht sehen, welche Seiten du aufrufst. Windows 11 kann das selbst einschalten.";
 "Yes on mobile data, a phone hotspot or with a data limit set. Windows and apps then hold back big downloads and backups." = "Ja bei Mobilfunkdaten, einem Hotspot deines Telefons oder mit Datenlimit. Windows und Apps halten dann große Downloads und Backups zurück.";
 "How much the speed changed from second to second during the test. ±10% or less is steady; above ±25% the line is unsteady, often from Wi-Fi interference or a busy network." = "Wie stark sich die Geschwindigkeit während des Tests von Sekunde zu Sekunde geändert hat. ±10 % oder weniger ist stabil; bei mehr als ±25 % wackelt die Leitung, oft durch WLAN-Störungen oder ein ausgelastetes Netzwerk.";
+"Something else on this PC used about %@ during the test. For a cleaner result, pause downloads and test again." = "Etwas anderes auf diesem PC hat während des Tests etwa %@ genutzt. Für ein genaueres Ergebnis Downloads anhalten und erneut testen.";
+"The speed test servers are limiting tests from your connection right now. Try again in %lld min." = "Die Testserver begrenzen gerade Tests von deinem Anschluss. Versuche es in %lld Min. erneut.";
+"The speed test servers didn't accept the test (error %lld). Try again later." = "Die Testserver haben den Test abgelehnt (Fehler %lld). Versuche es später erneut.";
+"No connection to the speed test servers. Check your internet connection and try again." = "Keine Verbindung zu den Testservern. Prüfe deine Internetverbindung und versuche es erneut.";

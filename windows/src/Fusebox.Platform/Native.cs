@@ -50,6 +50,10 @@ internal static unsafe partial class Native
         public ulong OutOctets, OutUcastPkts, OutNUcastPkts, OutDiscards, OutErrors, OutUcastOctets, OutMulticastOctets, OutBroadcastOctets, OutQLen;
     }
 
+    /// <summary>Fill InterfaceIndex (or InterfaceLuid) first.</summary>
+    [LibraryImport("iphlpapi.dll")]
+    public static partial int GetIfEntry2(MIB_IF_ROW2* row);
+
     [LibraryImport("iphlpapi.dll")]
     public static partial int GetIfTable2(out IntPtr table);
 

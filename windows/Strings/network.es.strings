@@ -10,9 +10,6 @@
 "Network report" = "Informe de red";
 "Contains no Wi-Fi name, network addresses, computer name or user name." = "No contiene el nombre de la wifi, direcciones de red, nombre del equipo ni nombre de usuario.";
 "A PDF with signal, ping and speed numbers and graphs to send to your provider or helpdesk. No Wi-Fi name or addresses." = "Un PDF con valores de señal, ping y velocidad y gráficos para enviar a tu proveedor o al soporte. Sin nombre de wifi ni direcciones.";
-"Cloudflare is limiting speed tests from your connection right now. Try again in %lld min." = "Cloudflare está limitando ahora las pruebas de velocidad desde tu conexión. Vuelve a intentarlo en %lld min.";
-"Cloudflare's speed test didn't accept the test (error %lld). Try again later." = "La prueba de velocidad de Cloudflare rechazó la prueba (error %lld). Vuelve a intentarlo más tarde.";
-"No connection to Cloudflare's speed test. Check your internet connection and try again." = "No hay conexión con la prueba de velocidad de Cloudflare. Comprueba tu conexión a internet y vuelve a intentarlo.";
 /* PDF reports */
 "%@ ms while busy" = "%@ ms con carga";
 "%@: reply times jump to %@ ms (typical %@ ms)" = "%@: los tiempos de respuesta saltan a %@ ms (típico %@ ms)";
@@ -103,3 +100,7 @@
 "Whether name lookups are sent encrypted, so others on the network can't see which sites you look up. Windows 11 can turn this on by itself." = "Si las búsquedas de nombres se envían cifradas, para que otros en la red no vean qué sitios consultas. Windows 11 puede activarlo por sí solo.";
 "Yes on mobile data, a phone hotspot or with a data limit set. Windows and apps then hold back big downloads and backups." = "Sí con datos móviles, un punto de acceso de tu teléfono o con un límite de datos. Windows y las apps retienen entonces las descargas y copias de seguridad grandes.";
 "The share of messages that never came back. 0% is normal. Even 1 or 2% makes calls break up and pages load slowly." = "La parte de los mensajes que nunca volvieron. Un 0% indica normalidad. Incluso un 1 o 2 % hace que las llamadas se corten y las páginas carguen despacio.";
+"Something else on this PC used about %@ during the test. For a cleaner result, pause downloads and test again." = "Otra cosa en este PC usó unos %@ durante la prueba. Para un resultado más limpio, pausa las descargas y repite la prueba.";
+"The speed test servers are limiting tests from your connection right now. Try again in %lld min." = "Los servidores de prueba están limitando ahora las pruebas desde tu conexión. Inténtalo de nuevo en %lld min.";
+"The speed test servers didn't accept the test (error %lld). Try again later." = "Los servidores de prueba rechazaron la prueba (error %lld). Inténtalo más tarde.";
+"No connection to the speed test servers. Check your internet connection and try again." = "Sin conexión con los servidores de prueba. Comprueba tu conexión a internet e inténtalo de nuevo.";

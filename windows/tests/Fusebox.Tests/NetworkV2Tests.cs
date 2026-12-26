@@ -225,12 +225,12 @@ public class SpeedHistoryTests
         Assert.Equal("412 Mbit/s", SpeedHistory.MbitText(412.4, false));
         Assert.Equal("51.5 MB/s", SpeedHistory.MbitText(412, true));
         Assert.Equal("1 Mbit/s", SpeedHistory.MbitText(0.6, false));
-        Assert.Equal("at most 1.2 GB", SpeedHistory.Usage(SpeedKind.Quick, null));
-        Assert.Equal("at most 4.0 GB", SpeedHistory.Usage(SpeedKind.Full, null));
+        Assert.Equal("at most 2.0 GB", SpeedHistory.Usage(SpeedKind.Quick, null));
+        Assert.Equal("at most 6.0 GB", SpeedHistory.Usage(SpeedKind.Full, null));
         var last = new SpeedEntry(DateTime.UtcNow, 100, 20, 10);
-        Assert.Equal(75_000_000L + 15_000_000, SpeedHistory.Estimate(SpeedKind.Quick, last));     // 100 Mbit/s × 1.2 × 5 s = 75 MB, up 15 MB
-        Assert.Equal("about 90.0 MB", SpeedHistory.Usage(SpeedKind.Quick, last));
-        Assert.Equal(1_200_000_000L, SpeedHistory.Estimate(SpeedKind.Quick, new SpeedEntry(DateTime.UtcNow, 10_000, 10_000, null)));   // the cap per direction
+        Assert.Equal(90_000_000L + 18_000_000, SpeedHistory.Estimate(SpeedKind.Quick, last));     // 100 Mbit/s × 1.2 × 6 s = 90 MB, up 18 MB
+        Assert.Equal("about 108.0 MB", SpeedHistory.Usage(SpeedKind.Quick, last));
+        Assert.Equal(2_000_000_000L, SpeedHistory.Estimate(SpeedKind.Quick, new SpeedEntry(DateTime.UtcNow, 10_000, 10_000, null)));   // the cap per direction
         Assert.Equal("Quick test", SpeedHistory.KindName(SpeedKind.Quick)); Assert.Equal("single connection", SpeedHistory.KindName(null));
         var bars = SpeedHistory.BarHeights([new(DateTime.UtcNow, 200, 1, null), new(DateTime.UtcNow, 100, 1, null), new(DateTime.UtcNow, 1, 1, null)]);
         Assert.Equal(new[] { 3.0, 12, 24 }, bars);                                                // oldest first, min 3, 24 × down / max
