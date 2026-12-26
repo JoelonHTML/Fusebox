@@ -247,6 +247,7 @@ private struct SpeedCard: View {
             let v = SpeedMath.loadVerdict(idle: idle, loaded: busy)
             StatusLine(text: v.text, ok: v.ok)
         }
+        if let limit = SpeedMath.portLimit(last) { StatusLine(text: limit, ok: nil) }
         Text(verbatim: ([last.date.formatted(date: .abbreviated, time: .shortened), kindName(last.kind)] + [netName(last.net)].compactMap { $0 }).joined(separator: " · "))
             .font(theme.label(11)).foregroundStyle(theme.onRow(true))
         if let c = compare { Text(verbatim: c).font(theme.label(12)).foregroundStyle(theme.onRow()).fixedSize(horizontal: false, vertical: true) }
@@ -287,7 +288,7 @@ private struct SpeedCard: View {
                 Button { stats.requestSpeedTest(.full) } label: { NetPill(title: L("Full"), icon: "gauge.with.dots.needle.67percent") }.buttonStyle(.plain)
                 InfoTap(.kinds, title: L("What's the difference?")).font(theme.label(11)).foregroundStyle(theme.onRow(true))
             }
-            Text("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare)").font(theme.label(11)).foregroundStyle(theme.onRow(true))
+            Text("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare and Apple)").font(theme.label(11)).foregroundStyle(theme.onRow(true))
                 .fixedSize(horizontal: false, vertical: true)
         }
         if let e = stats.speedError { Text(verbatim: e).font(theme.label(11)).foregroundStyle(theme.tone(false)).fixedSize(horizontal: false, vertical: true) }

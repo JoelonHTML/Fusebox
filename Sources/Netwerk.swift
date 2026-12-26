@@ -1461,7 +1461,7 @@ final class NetScanner: ObservableObject {
         let holder = { (h: String) in InternetStats.parseHolder(Data(#"{"data":{"asns":[{"asn":1,"holder":"\#(h)"}]}}"#.utf8)) }
         precondition(holder("GTT-BACKBONE GTT Communications Inc.") == "GTT Communications Inc." && holder("KPN KPN B.V.") == "KPN B.V."
                      && holder("Ziggo") == "Ziggo" && InternetStats.parseHolder(Data("{}".utf8)) == nil, "provider")
-        SpeedMath.selfTest()
+        SpeedMath.selfTest(); SpeedCurve.selfTest()
         // Opslag: oude bestanden (zonder nieuwe velden) blijven leesbaar
         let old = Data(#"{"created":"2025-01-01T00:00:00Z","devices":{"B8:27:EB:01:02:03":{"name":"pi","first":"2025-01-01T00:00:00Z","last":"2025-01-02T00:00:00Z"}}}"#.utf8)
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601

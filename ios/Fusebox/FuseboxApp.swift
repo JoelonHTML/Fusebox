@@ -58,7 +58,7 @@ struct RootView: View {
 enum SelfTest {
     @MainActor static func run() {
         NetScanner.selfTest()
-        SpeedMath.selfTest()
+        SpeedMath.selfTest(); SpeedCurve.selfTest()
         InternetStats.findSelfTest()
         NetConnection.selfTest()
         ReportPDF.selfTest()

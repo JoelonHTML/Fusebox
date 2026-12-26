@@ -266,15 +266,6 @@ struct WifiNearby: Equatable {
 }
 
 /// Snel of Volledig. Oude metingen (één stroom, vaste bytes) hebben geen soort.
-enum SpeedKind: String, Codable {
-    case quick, full
-    var streams: Int { self == .quick ? 4 : 6 }
-    var secs: Double { self == .quick ? 5 : 15 }               // per richting
-    var skip: Int { self == .quick ? 2 : 3 }                     // aanloop (s) die niet meetelt
-    var cap: Int64 { self == .quick ? 600_000_000 : 2_000_000_000 }   // max bytes per richting
-    var title: String { self == .quick ? L("Quick") : L("Full") }
-}
-
 struct SpeedResult: Codable, Equatable {
     let date: Date, down: Double, up: Double, ping: Double?   // Mbit/s, ms
     // Nieuw (optioneel, oude opslag blijft leesbaar)
@@ -282,6 +273,8 @@ struct SpeedResult: Codable, Equatable {
     var downPeak: Double? = nil, upPeak: Double? = nil
     var loadedPing: Double? = nil      // ms tijdens de overdracht (slechtste richting)
     var variation: Double? = nil       // spreiding per seconde, 0.1 = ±10% (slechtste richting)
+    var jitter: Double? = nil          // ms, verschil tussen opeenvolgende antwoorden in rust
+    var other: Double? = nil           // Mbit/s dat iets anders op deze Mac intussen gebruikte (alleen als het telt)
     var net: String? = nil             // alleen iPhone: "wifi" of "mobile" (om wifi met mobiel te vergelijken)
     // ponytail: subnet + router-IP als netwerk; twee thuisnetwerken met 192.168.1.x via .1 tellen als één. Router-MAC als dat stoort.
     var place: String? = nil           // NetInfo.networkKey: op welk netwerk gemeten (nil = van vóór 0.15)
@@ -289,9 +282,6 @@ struct SpeedResult: Codable, Equatable {
 
 /// Rekenwerk van de snelheidstest, los van het netwerk (zelftest op verzonnen data).
 enum SpeedMath {
-    /// Per-seconde-metingen zonder de aanloop; houdt er altijd minstens één over.
-    static func trimmed(_ s: [Double], skip: Int) -> [Double] { Array(s.dropFirst(min(skip, max(s.count - 1, 0)))) }
-
     static func median(_ v: [Double]) -> Double? {
         guard !v.isEmpty else { return nil }
         let s = v.sorted(), m = s.count / 2
@@ -319,93 +309,40 @@ enum SpeedMath {
         return (L("Delay rises a lot while the line is busy (\(ms), \"bufferbloat\") → calls and games suffer during downloads; a router with smart queueing (SQM) helps"), false)
     }
 
+    /// Precies wat een netwerkpoort kan doorlaten? Dan is de kans groot dat een poort of kabel de grens is, niet het abonnement.
+    static func portLimit(_ r: SpeedResult) -> String? {
+        guard let v = r.variation, v < 0.05 else { return nil }
+        let top = max(r.down, r.up)
+        if (90...96.5).contains(top) { return L("This is the most a 100 Mbit/s port can carry. Do you pay for more? Then a cable, switch or router port on the way is stuck at 100 Mbit/s.") }
+        if (900...965).contains(top) { return L("This is the most a gigabit port can carry. A faster subscription needs 2.5 Gbit/s ports and cables all the way.") }
+        return nil
+    }
+
     /// Geschat dataverbruik in bytes op basis van de vorige uitslag; nil = onbekend (dan geldt het plafond).
     static func estimate(_ kind: SpeedKind, last: SpeedResult?) -> Int64? {
         guard let last else { return nil }
-        func dir(_ mbit: Double) -> Int64 { min(kind.cap, Int64(mbit * 1.2 * 1e6 / 8 * kind.secs)) }   // 20% marge: oude metingen lazen laag
+        func dir(_ mbit: Double) -> Int64 { min(kind.cap, Int64(mbit * 1.2 * 1e6 / 8 * (kind.minSecs + kind.maxSecs) / 2)) }
         return dir(max(last.down, last.downPeak ?? 0)) + dir(max(last.up, last.upPeak ?? 0))
     }
 
     static func selfTest() {
-        precondition(trimmed([1, 2, 3, 4, 5], skip: 2) == [3, 4, 5] && trimmed([7], skip: 3) == [7] && trimmed([], skip: 2).isEmpty, "aanloop")
         precondition(median([5, 1, 3]) == 3 && median([4, 1, 3, 2]) == 2.5 && median([]) == nil, "mediaan")
         precondition(variation([100, 100, 100]) == 0 && variation([5]) == nil, "spreiding vlak")
         precondition(abs(variation([90, 110])! - 0.1) < 1e-9, "spreiding ±10%")
-        // Verzonnen meting: traag begin (aanloop), daarna rond 500 met één piek
-        let run = trimmed([40, 220, 480, 510, 495, 620, 505], skip: 2)
-        precondition(median(run) == 505 && run.max() == 620 && mean(run)! > 480, "uitslag")
         precondition(stabilityText(0.04).hasPrefix("steady") && stabilityText(0.3).hasPrefix("unsteady"), "stabiliteit")
         precondition(loadVerdict(idle: 12, loaded: 20).ok == true && loadVerdict(idle: 12, loaded: 70).ok == nil, "bufferbloat licht")
         let bad = loadVerdict(idle: 12, loaded: 300)
         precondition(bad.ok == false && bad.text.contains("+288 ms") && bad.text.contains("bufferbloat"), "bufferbloat: \(bad.text)")
         let last = SpeedResult(date: Date(), down: 100, up: 20, ping: 10)
-        precondition(estimate(.quick, last: last) == 75_000_000 + 15_000_000 && estimate(.full, last: nil) == nil, "schatting")
-        precondition(estimate(.quick, last: SpeedResult(date: Date(), down: 10_000, up: 10_000, ping: nil)) == 1_200_000_000, "plafond")
+        precondition(estimate(.quick, last: last) == 90_000_000 + 18_000_000 && estimate(.full, last: nil) == nil, "schatting")
+        precondition(estimate(.quick, last: SpeedResult(date: Date(), down: 10_000, up: 10_000, ping: nil)) == 2_000_000_000, "plafond")
+        let port = SpeedResult(date: Date(), down: 93.4, up: 40, ping: nil, variation: 0.01)
+        precondition(portLimit(port)?.contains("100 Mbit/s") == true && portLimit(last) == nil, "poortgrens")
         // Oude opslag (zonder soort) blijft leesbaar
         let old = try? JSONDecoder().decode([SpeedResult].self, from: Data(#"[{"date":700000000,"down":90.5,"up":20,"ping":11}]"#.utf8))
         precondition(old?.first?.down == 90.5 && old?.first?.kind == nil, "oude geschiedenis")
         let full = SpeedResult(date: Date(timeIntervalSinceReferenceDate: 1), down: 1, up: 1, ping: nil, kind: .full, loadedPing: 40)
         precondition((try? JSONDecoder().decode(SpeedResult.self, from: JSONEncoder().encode(full))) == full, "nieuwe velden")
-    }
-}
-
-/// Telt de bytes van alle stromen van één richting. Callbacks komen binnen op achtergrondwachtrijen (niets per stukje op main).
-final class SpeedMeter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    static let upChunk = Data(count: 10_000_000)
-    static let downChunk = 50_000_000   // Cloudflare weigert vanaf 100 MB per verzoek
-    let upload: Bool, cap: Int64, deadline: Date
-    private let lock = NSLock()
-    private var total: Int64 = 0, stopped = false, alive = 0
-    private var lastError: Error?
-
-    init(upload: Bool, cap: Int64, secs: Double) {
-        self.upload = upload; self.cap = cap; deadline = Date().addingTimeInterval(secs)
-    }
-
-    var bytes: Int64 { lock.withLock { total } }
-    var finished: Bool { lock.withLock { stopped || alive == 0 } }
-    var error: Error? { lock.withLock { lastError } }
-    func stop() { lock.withLock { stopped = true } }
-    func shutdown(_ sessions: [URLSession]) { lock.withLock { stopped = true; sessions.forEach { $0.invalidateAndCancel() } } }
-
-    /// Eén stroom = één eigen sessie (eigen TCP-verbinding; HTTP/2 zou alles over één verbinding sturen).
-    func start(_ s: URLSession) {
-        lock.withLock { alive += 1 }
-        if !next(s) { lock.withLock { alive -= 1 } }
-    }
-
-    /// Onder het slot: zo kan `shutdown` nooit tussen de controle en het nieuwe verzoek vallen (taak op een opgeheven sessie = crash).
-    private func next(_ s: URLSession) -> Bool {
-        lock.withLock {
-            guard !stopped, total < cap, Date() < deadline else { return false }
-            if upload {
-                var req = URLRequest(url: URL(string: "https://speed.cloudflare.com/__up")!)
-                req.httpMethod = "POST"
-                req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                s.uploadTask(with: req, from: Self.upChunk).resume()
-            } else {
-                s.dataTask(with: URL(string: "https://speed.cloudflare.com/__down?bytes=\(Self.downChunk)")!).resume()
-            }
-            return true
-        }
-    }
-
-    private func add(_ n: Int64, _ task: URLSessionTask) {
-        let over = lock.withLock { total += n; return total >= cap }
-        if over { stop(); task.cancel() }
-    }
-
-    func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { add(Int64(data.count), dataTask) }
-    func urlSession(_ s: URLSession, task: URLSessionTask, didSendBodyData sent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) { add(sent, task) }
-    func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let status = (task.response as? HTTPURLResponse)?.statusCode
-        if error == nil, status == 200, next(s) { return }   // volgende stuk op dezelfde verbinding
-        lock.withLock {
-            alive -= 1
-            if !stopped, Date() < deadline, (error as? URLError)?.code != .cancelled {
-                lastError = error ?? URLError(.badServerResponse)   // fout of geweigerd: deze stroom stopt
-            }
-        }
     }
 }
 
@@ -523,29 +460,29 @@ final class InternetStats: ObservableObject {
         speedConfirm = nil; speedError = nil; speedLive = nil; speedProgress = 0
         speedPhase = L("Measuring delay…")
         speedTask = Task { [weak self] in
-            let probe = Self.speedSession(timeout: 5)
-            defer { probe.invalidateAndCancel() }
             do {
-                // Vertraging in rust: mediaan van 5 lege verzoeken (het eerste opent de verbinding en telt niet mee)
-                var idle: [Double] = []
-                for i in 0..<6 { let ms = try await Self.ping(probe); if i > 0 { idle.append(ms) } }
-                guard let down = try await self?.transfer(kind, upload: false, probe: probe),
-                      let up = try await self?.transfer(kind, upload: true, probe: probe), let self else { return }
-                let d = SpeedMath.trimmed(down.samples, skip: kind.skip), u = SpeedMath.trimmed(up.samples, skip: kind.skip)
-                let full = kind == .full
-                var r = SpeedResult(date: Date(), down: (full ? SpeedMath.median(d) : SpeedMath.mean(d)) ?? 0,
-                                    up: (full ? SpeedMath.median(u) : SpeedMath.mean(u)) ?? 0, ping: SpeedMath.median(idle), kind: kind)
-                if full {
-                    r.downPeak = d.max(); r.upPeak = u.max()
-                    r.loadedPing = [SpeedMath.median(down.pings), SpeedMath.median(up.pings)].compactMap { $0 }.max()
-                    r.variation = [SpeedMath.variation(d), SpeedMath.variation(u)].compactMap { $0 }.max()
+                let iface = await NetScanner.offMain { NetInfo.current()?.iface }
+                let o = try await SpeedTest.run(kind, iface: iface) { [weak self] upload, now, progress, streams in
+                    await self?.speedReport(kind, upload: upload, now: now, progress: progress, streams: streams)
                 }
+                guard let self, !Task.isCancelled else { return }
+                var r = SpeedResult(date: Date(), down: o.down.mbit, up: o.up.mbit, ping: o.ping, kind: kind)
+                r.downPeak = o.down.peak; r.upPeak = o.up.peak
+                r.loadedPing = [o.down.busy, o.up.busy].compactMap { $0 }.max()
+                r.variation = [o.down.variation, o.up.variation].compactMap { $0 }.max()
+                r.jitter = o.jitter
+                r.other = [(o.down.other, o.down.mbit), (o.up.other, o.up.mbit)].filter { $0.0 >= 2 && $0.0 > $0.1 * 0.1 }.map(\.0).max()
                 r.place = NetInfo.current()?.networkKey
                 #if os(iOS)
                 r.net = self.conn?.kind == "Wi-Fi" ? "wifi" : self.conn?.kind == NetConnection.mobile ? "mobile" : nil
                 #endif
                 self.history = Array(([r] + self.history).prefix(40))   // ruim, zodat er per netwerk genoeg overblijft
                 if let data = try? JSONEncoder().encode(self.history) { UserDefaults.standard.set(data, forKey: "speedHistory") }
+            } catch let stalled as SpeedTest.Stalled {
+                if !Task.isCancelled {
+                    self?.speedError = stalled.upload ? L("The upload stalled halfway, so there is no honest result. Nothing was saved; try again.")
+                                                      : L("The download stalled halfway, so there is no honest result. Nothing was saved; try again.")
+                }
             } catch {
                 if !Task.isCancelled { self?.speedError = L("Speed test failed: \(error.localizedDescription)") }
             }
@@ -553,59 +490,11 @@ final class InternetStats: ObservableObject {
         }
     }
 
-    /// Eén richting: `kind.streams` verbindingen tegelijk, op tijd (niet op bytes), tot het plafond.
-    /// Meet elke seconde de doorvoer; bij Volledig ook de vertraging tijdens de overdracht (na de aanloop).
-    private func transfer(_ kind: SpeedKind, upload: Bool, probe: URLSession) async throws -> (samples: [Double], pings: [Double]) {
-        let meter = SpeedMeter(upload: upload, cap: kind.cap, secs: kind.secs)
-        let sessions = (0..<kind.streams).map { _ in Self.speedSession(timeout: 15, delegate: meter) }
-        let pinger: Task<[Double], Never>? = kind == .full ? Task {
-            var out: [Double] = []
-            try? await Task.sleep(for: .seconds(kind.skip))
-            while !Task.isCancelled {
-                if let ms = try? await Self.ping(probe) { out.append(ms) }
-                try? await Task.sleep(for: .milliseconds(400))
-            }
-            return out
-        } : nil
-        defer { pinger?.cancel(); meter.shutdown(sessions) }
-        sessions.forEach(meter.start)
-        let start = Date(), name = upload ? L("Upload") : L("Download")
-        var samples: [Double] = [], lastBytes: Int64 = 0, lastT = start
-        while true {
-            try await Task.sleep(for: .milliseconds(250))   // vaak kijken (plafond, einde), per seconde meten
-            let now = Date(), dt = now.timeIntervalSince(lastT)
-            let done = meter.finished || now >= meter.deadline
-            if dt >= 1 || (done && dt >= 0.3) {
-                let b = meter.bytes
-                samples.append(Double(b - lastBytes) * 8 / dt / 1e6)
-                lastBytes = b; lastT = now
-                speedLive = samples.last
-            }
-            speedProgress = (upload ? 0.5 : 0) + 0.5 * min(1, now.timeIntervalSince(start) / kind.secs)
-            speedPhase = L("\(kind.title) · \(name) · \(kind.streams) connections · \(max(0, Int(meter.deadline.timeIntervalSince(now).rounded(.up)))) s left")
-            if done { break }
-        }
-        meter.shutdown(sessions)
-        pinger?.cancel()
-        let pings = await pinger?.value ?? []
-        if samples.isEmpty || meter.bytes < 1_000_000 { throw meter.error ?? URLError(.badServerResponse) }
-        return (samples, pings)
-    }
-
-    nonisolated private static func speedSession(timeout: Double, delegate: URLSessionDelegate? = nil) -> URLSession {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = timeout
-        cfg.waitsForConnectivity = false
-        cfg.urlCache = nil
-        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
-    }
-
-    /// Eén leeg verzoek, in ms.
-    nonisolated private static func ping(_ s: URLSession) async throws -> Double {
-        let t0 = Date()
-        _ = try await s.data(from: URL(string: "https://speed.cloudflare.com/__down?bytes=0")!)
-        return -t0.timeIntervalSinceNow * 1000
+    private func speedReport(_ kind: SpeedKind, upload: Bool?, now: Double?, progress: Double, streams: Int) {
+        guard speedTask != nil, !Task.isCancelled else { return }
+        speedLive = now; speedProgress = progress
+        guard let upload else { return speedPhase = L("Measuring delay…") }
+        speedPhase = L("\(kind.title) · \(upload ? L("Upload") : L("Download")) · \(streams) connections")
     }
 
     /// Dure verbinding: mobiel netwerk, iPhone-hotspot of Weinig-data-modus.

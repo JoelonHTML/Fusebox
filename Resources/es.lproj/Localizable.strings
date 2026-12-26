@@ -103,7 +103,6 @@
 "%@ used of %lld GB" = "%@ usados de %lld GB";
 "%@ uses %@ GB on average — close tabs you're not using; every tab costs memory" = "%@ usa %@ GB de media — cierra las pestañas que no uses; cada pestaña ocupa memoria";
 "%@ uses %@ GB on average — close windows and documents you're not using" = "%@ usa %@ GB de media — cierra las ventanas y documentos que no uses";
-"%@ · %@ · %lld connections · %lld s left" = "%@ · %@ · %lld conexiones · quedan %lld s";
 "%@ · %@: ↓%@ ↑%@" = "%@ · %@: ↓%@ ↑%@";
 "%@ · hottest core %@" = "%@ · núcleo más caliente %@";
 "%@ – %@" = "%@ – %@";
@@ -203,8 +202,6 @@
 "About" = "Acerca de";
 "About %@ Wh %@ (≈ %@ W while open)" = "Unos %@ Wh %@ (≈ %@ W mientras está abierta)";
 "About %@ of your Mac's energy %@" = "Aprox. el %@ de la energía de tu Mac %@";
-"About 10 s, 4 connections at once. The first 2 s, while the line speeds up, don't count." = "Unos 10 s, 4 conexiones a la vez. Los primeros 2 s, mientras la línea acelera, no cuentan.";
-"About 30 s, 6 connections: typical and top speed, delay while the line is busy (bufferbloat) and how steady it is." = "Unos 30 s, 6 conexiones: velocidad típica y máxima, retardo con la línea ocupada (bufferbloat) y estabilidad.";
 "Accent color" = "Color de acento";
 "Accessory" = "Accesorio";
 "Active" = "Activo";
@@ -873,7 +870,6 @@
 "Public IP" = "IP pública";
 "Quality (10 pings)" = "Calidad (10 pings)";
 "Quick" = "Rápida";
-"Quick uses %@, Full %@ (via Cloudflare)" = "La rápida usa %@, la completa %@ (vía Cloudflare)";
 "Quiet" = "Silencioso";
 "Quit" = "Salir";
 "Quit %@?" = "¿Salir de %@?";
@@ -1567,7 +1563,6 @@
 "Noise is background radio interference. SNR is the gap between signal and noise: above 25 dB is good, below 20 dB causes errors and slowdowns." = "El ruido son interferencias de radio de fondo. El SNR es la diferencia entre señal y ruido: por encima de 25 dB es bueno; por debajo de 20 dB provoca errores y lentitud.";
 "On means (some of) your traffic goes through an encrypted tunnel to a VPN server. That adds a little delay and can lower the speed." = "Activado significa que (parte de) tu tráfico pasa por un túnel cifrado hasta un servidor VPN. Eso añade algo de retardo y puede reducir la velocidad.";
 "Quick and Full" = "Rápida y Completa";
-"Quick takes about 10 seconds and gives a good estimate. Full takes about 30 seconds and also measures top speed, busy delay and stability." = "Rápida tarda unos 10 segundos y da una buena estimación. Completa tarda unos 30 segundos y mide también la velocidad máxima, el retardo con carga y la estabilidad.";
 "Reply times of the internet (line) and your router (thin line) over the last two minutes. Spikes are moments of delay; a flat, low line is best." = "Tiempos de respuesta de internet (línea) y de tu router (línea fina) en los últimos dos minutos. Los picos son momentos de retardo; lo mejor es una línea plana y baja.";
 "Router address" = "Dirección del router";
 "The Wi-Fi generation in use. Wi-Fi 6 and 7 are faster and cope better with many devices than Wi-Fi 4 or 5." = "La generación de Wi-Fi en uso. Wi-Fi 6 y 7 son más rápidos y llevan mejor muchos dispositivos que Wi-Fi 4 o 5.";
@@ -1943,3 +1938,14 @@
 "yes" = "sí";
 "Always the highest refresh rate" = "Siempre la frecuencia más alta";
 "When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on." = "Al conectar un monitor, pasa enseguida a la frecuencia de refresco más alta que ofrece con su resolución. También en cuanto activas esta opción.";
+"About 10 s. Stops as soon as the speed is steady; the start, while the line speeds up, doesn't count." = "Unos 10 s. Se detiene en cuanto la velocidad es estable; el inicio, mientras la línea acelera, no cuenta.";
+"About 20 to 30 s, with more connections and a longer look: best for fast or unsteady lines and for a report to your provider." = "Entre 20 y 30 s, con más conexiones y una medición más larga: lo mejor para líneas rápidas o inestables y para un informe a tu proveedor.";
+"Quick uses %@, Full %@ (via Cloudflare and Apple)" = "Rápida usa %@, Completa %@ (a través de Cloudflare y Apple)";
+"varies by %@ ms at rest" = "varía %@ ms en reposo";
+"Something else on this Mac used about %@ during the test. For a cleaner result, pause downloads and test again." = "Otra cosa en este Mac usó unos %@ durante la prueba. Para un resultado más limpio, pausa las descargas y repite la prueba.";
+"This is the most a 100 Mbit/s port can carry. Do you pay for more? Then a cable, switch or router port on the way is stuck at 100 Mbit/s." = "Es lo máximo que admite un puerto de 100 Mbit/s. ¿Pagas por más? Entonces un cable, switch o puerto del router en el camino está limitado a 100 Mbit/s.";
+"This is the most a gigabit port can carry. A faster subscription needs 2.5 Gbit/s ports and cables all the way." = "Es lo máximo que admite un puerto gigabit. Una tarifa más rápida necesita puertos y cables de 2,5 Gbit/s en todo el recorrido.";
+"The upload stalled halfway, so there is no honest result. Nothing was saved; try again." = "La subida se detuvo a medias, así que no hay un resultado fiable. No se guardó nada; inténtalo de nuevo.";
+"The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "La descarga se detuvo a medias, así que no hay un resultado fiable. No se guardó nada; inténtalo de nuevo.";
+"%@ · %@ · %lld connections" = "%@ · %@ · %lld conexiones";
+"Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Rápida tarda unos 10 segundos y es precisa para la mayoría de las líneas. Completa tarda entre 20 y 30 segundos, usa más conexiones y va mejor con líneas rápidas o inestables.";
