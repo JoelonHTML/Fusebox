@@ -655,7 +655,7 @@ enum Analysis {
         func lvl(_ minutes: Int, _ warn: Int = 1) -> Int { minutes * 10 >= max(r.minutes, 1) ? 2 : warn }   // ≥ 10% van de tijd = probleem
         let cpuPeak = r.peaks.filter { $0.kind == .cpu }.max { $0.top < $1.top }
         if let p = cpuPeak {
-            m.append(ReportMark(level: p.top >= 95 ? 1 : 0, text: L("Highest CPU: \(pct(p.top)) on \(span(p.at, p.at))") + (p.app.map { " · " + L("mostly \($0)") } ?? "")))
+            m.append(ReportMark(level: p.top >= 95 ? 1 : 0, text: L("Highest CPU: \(pct(p.top)) on \(span(p.at, p.at))") + (p.app.map { " · " + L("mostly \(AppMonitor.title($0))") } ?? "")))
         } else if let top = log.max(by: { $0.cpu < $1.cpu }), top.cpu >= 50 {
             m.append(ReportMark(level: 0, text: L("Highest CPU: \(pct(top.cpu)) on \(span(top.time, top.time))"), detail: L("Average of that minute")))
         }
@@ -847,8 +847,8 @@ enum Analysis {
         // ---- top-apps ----
         if !r.topCPU.isEmpty || !r.topRAM.isEmpty {
             doc.section(L("Top apps"))
-            doc.hbars(L("Top 5 CPU"), r.topCPU.map { (label: $0.name, value: $0.cpu, text: pct($0.cpu)) }, ReportPDF.accent)
-            doc.hbars(L("Top 5 RAM"), r.topRAM.map { (label: $0.name, value: $0.mem, text: one($0.mem) + " GB") }, ReportPDF.accent.tint(0.6))
+            doc.hbars(L("Top 5 CPU"), r.topCPU.map { (label: AppMonitor.title($0.name), value: $0.cpu, text: pct($0.cpu)) }, ReportPDF.accent)
+            doc.hbars(L("Top 5 RAM"), r.topRAM.map { (label: AppMonitor.title($0.name), value: $0.mem, text: one($0.mem) + " GB") }, ReportPDF.accent.tint(0.6))
         }
 
         // ---- crashes ----

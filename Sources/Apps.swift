@@ -31,10 +31,26 @@ struct AppUsage: Identifiable {
     var runningApp: NSRunningApplication? {
         let mains = pids.lazy.filter { Self.isMain(AppMonitor.path($0), of: id) }.compactMap { NSRunningApplication(processIdentifier: $0) }
         if let m = mains.first(where: { $0.activationPolicy == .regular }) { return m }
+        // Programma zonder bundel dat zelf nog draait en een gewone app startte: die app is niet het programma (zie `ownPids`)
+        if !id.hasSuffix(".app"), let own = pids.first(where: { AppMonitor.path($0) == id }) {
+            return NSRunningApplication(processIdentifier: own).flatMap { $0.activationPolicy == .regular ? $0 : nil }
+        }
         let regular = pids.compactMap { NSRunningApplication(processIdentifier: $0) }.filter { $0.activationPolicy == .regular }
         // Menubalk-app die een gewone app startte: dan de menubalk-app zelf
         if !regular.isEmpty, let m = mains.first(where: { $0.activationPolicy == .accessory }) { return m }
         return regular.min { ($0.launchDate ?? .distantFuture) < ($1.launchDate ?? .distantFuture) }
+    }
+
+    /// De processen voor een stopsignaal: zonder gewone apps (en hun hulpjes) die een programma zonder bundel startte.
+    var ownPids: [pid_t] {
+        guard !id.hasSuffix(".app") else { return pids }
+        return Self.own(pids.map { ($0, AppMonitor.path($0), NSRunningApplication(processIdentifier: $0)?.activationPolicy == .regular) }, of: id)
+    }
+
+    static func own(_ procs: [(pid: pid_t, path: String, regular: Bool)], of id: String) -> [pid_t] {
+        guard procs.contains(where: { $0.path == id }) else { return procs.map(\.pid) }
+        let foreign = Set(procs.filter { $0.regular && $0.path != id }.map { AppMonitor.groupKey($0.path) })
+        return procs.filter { $0.path == id || !foreign.contains(AppMonitor.groupKey($0.path)) }.map(\.pid)
     }
 
     /// Is dit het hoofdprogramma van app-bundel `id` (direct in Contents/MacOS), en geen hulpje of andere app?
@@ -306,7 +322,7 @@ final class AppMonitor: ObservableObject {
         let app = current(app)
         guard app.canStop else { return false }
         if let r = app.runningApp { return r.terminate() }
-        return Self.signal(app.pids, SIGTERM)
+        return Self.signal(app.ownPids, SIGTERM)
     }
 
     /// Geforceerd stoppen (zoals Forceer stoppen in macOS): de app krijgt geen kans om te bewaren.
@@ -315,7 +331,7 @@ final class AppMonitor: ObservableObject {
         let app = current(app)
         guard app.canStop else { return false }
         if let r = app.runningApp { return r.forceTerminate() }
-        return Self.signal(app.pids, SIGKILL)
+        return Self.signal(app.ownPids, SIGKILL)
     }
 
     /// De processen van nu: `app` kan van voor het bevestigingsvenster zijn.
@@ -455,6 +471,8 @@ final class AppMonitor: ObservableObject {
                      && groupKey("/A/Web.app/Contents/Frameworks/Web Helper.app/Contents/MacOS/Web Helper") == "/A/Web.app" && groupKey("/usr/bin/x") == "/usr/bin/x", "groep per app")
         precondition(AppUsage.isMain("/A/Web.app/Contents/MacOS/Web", of: "/A/Web.app") && !AppUsage.isMain("/A/Web.app/Contents/MacOS/x.app/Contents/MacOS/x", of: "/A/Web.app")
                      && !AppUsage.isMain("/A/Dev.app/Contents/MacOS/Dev", of: "/A/Web.app") && !AppUsage.isMain("/usr/bin/x", of: "/usr/bin/x"), "hoofdprogramma")
+        let procs: [(pid: pid_t, path: String, regular: Bool)] = [(1, "/x/tool", false), (2, "/A/Dev.app/Contents/MacOS/Dev", true), (3, "/A/Dev.app/Contents/XPC/helper", false), (4, "/x/child", false)]
+        precondition(AppUsage.own(procs, of: "/x/tool") == [1, 4] && AppUsage.own(Array(procs.dropFirst()), of: "/x/tool") == [2, 3, 4], "gestarte app krijgt geen stopsignaal")
         precondition(m.describe(key: "/usr/local/bin/syncer", pid: 98).kind == .background && m.describe(key: "/usr/libexec/iets", pid: 99).kind == .macos, "/usr/local is niet van macOS")
         let c = Counters(cpu: 5)
         precondition(previous(nil, started: 20, lastMeasure: 10) == Counters() && previous(nil, started: 5, lastMeasure: 10) == nil

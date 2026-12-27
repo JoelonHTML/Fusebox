@@ -820,7 +820,7 @@ The details are a `VStack(leading, spacing 5)` in font `theme.label(11)` and col
 | Confirm | "Stop {name}?" | "Unsaved work in {name} may be lost." | "Stop" (destructive), "Cancel" |
 | Failure | "{name} couldn't be stopped" | "macOS doesn't allow it, or the app isn't responding." | "OK" |
 
-- **How "Stop" works:** for a regular app (an `NSRunningApplication` with a regular activation policy), a polite terminate, like ⌘Q. It must be the app itself (its executable sits directly in `{id}/Contents/MacOS`), not another app that it started; without such a process, the regular app that launched first. Otherwise every pid in the group gets SIGTERM; a process that is already gone counts as stopped.
+- **How "Stop" works:** for a regular app (an `NSRunningApplication` with a regular activation policy), a polite terminate, like ⌘Q. It must be the app itself (its executable sits directly in `{id}/Contents/MacOS`), not another app that it started; without such a process, the regular app that launched first. Otherwise every pid in the group gets SIGTERM, except regular apps (and their helpers) started by a program without a bundle; a process that is already gone counts as stopped.
 - **`canStop`:** false for the macOS kind, for groups without a positive pid, and for Fusebox itself.
 - **Windows:**
   - Stop: `CloseMainWindow` / WM_CLOSE to the main windows first. For windowless processes, `TerminateProcess`, or tell the user a service can't be stopped.
