@@ -18,9 +18,9 @@ public static class PeakSnapshots
 {
     public sealed record Snap(DateTime Time, PeakKind Kind, IReadOnlyList<AppGroup> Groups);
 
-    static readonly ProcessSampler sampler = new();
+    static readonly Lazy<ProcessSampler> sampler = new(() => new());   // opened on the worker thread, at the first peak
     static readonly List<Snap> snaps = [];
-    static readonly Dictionary<PeakKind, DateTime> last = [];
+    static readonly Dictionary<PeakKind, long> last = [];
     static bool started, busy;
 
     public static void Start()
@@ -28,23 +28,25 @@ public static class PeakSnapshots
         if (started) return;
         started = true;
         App.Live.Peaks.Started += OnStarted;
+        App.Live.MinuteTick += Prune;
     }
 
     static async void OnStarted(PeakKind kind)
     {
         if (busy || LowImpact.On && kind != PeakKind.Cpu) return;
-        if (last.TryGetValue(kind, out var t) && (DateTime.Now - t).TotalSeconds < 30) return;
-        last[kind] = DateTime.Now;
+        if (last.TryGetValue(kind, out var t) && Environment.TickCount64 - t < 30_000) return;
+        last[kind] = Environment.TickCount64;
         busy = true;
         try
         {
-            var groups = await Task.Run(() => { sampler.Sample(); Thread.Sleep(1000); return sampler.Sample().Groups; });
+            var groups = await Task.Run(() => { sampler.Value.Sample(); Thread.Sleep(1000); return PeakInfo.Biggest(sampler.Value.Sample().Groups); });
             snaps.Add(new(DateTime.Now, kind, groups));
-            snaps.RemoveAll(s => (DateTime.Now - s.Time).TotalHours > 1);
         }
         catch { }
         finally { busy = false; }
     }
+
+    static void Prune() => snaps.RemoveAll(s => (DateTime.Now - s.Time).TotalHours > 1);
 
     /// <summary>The snapshot closest to the peak's top moment (≤ 20 s away), or null.</summary>
     public static Snap? Near(Peak p) =>

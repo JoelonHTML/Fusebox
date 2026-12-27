@@ -57,7 +57,7 @@ public static class SelfUsage
                 s == null || double.IsNaN(s.Battery) ? "ac" : s.Charging ? "charging" : s.OnAc ? "ac" : "battery");
             var text = SelfLog.Line(row);
             var file = CsvLog.FileFor(DateTime.Now, "self");
-            _ = Task.Run(() => CsvLog.Append(file, SelfLog.Header, text));
+            _ = Task.Run(() => CsvLog.Put(file, SelfLog.Header, text));
         }
         catch { }
     }
@@ -80,7 +80,7 @@ public static class SelfUsage
             var rows = new List<SelfRow>();
             var from = DateTime.Now.Date.AddDays(-6);
             for (var d = from; d <= DateTime.Now.Date; d = d.AddDays(1))
-                try { rows.AddRange(SelfLog.Parse(File.ReadAllText(CsvLog.FileFor(d, "self")))); } catch { }
+                try { rows.AddRange(SelfLog.Parse(Fusebox.Core.Checkup.DayLoader.ReadShared(CsvLog.FileFor(d, "self")))); } catch { }
             var hw = App.Live.Hardware;
             string machine = $"{hw.CpuName} · Windows {Environment.OSVersion.Version} · {RuntimeInformation.ProcessArchitecture} · {Environment.ProcessorCount} cores"
                 + $" · {(double.IsFinite(App.Live.Last?.RamTotal ?? double.NaN) ? $"{Math.Round(App.Live.Last!.RamTotal / 1e9)} GB" : "? GB")} · {displays} display(s)";
@@ -95,7 +95,7 @@ public static class SelfUsage
             var dir = Windows.Storage.UserDataPaths.GetDefault().Downloads;
             if (string.IsNullOrEmpty(dir)) dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
             Directory.CreateDirectory(dir);
-            var file = Path.Combine(dir, $"Fusebox-performance-{DateTime.Now:yyyy-MM-dd}.txt");
+            var file = Path.Combine(dir, $"Fusebox-performance-{DateTime.Now.ToString("yyyy-MM-dd", CsvLog.Culture)}.txt");
             await File.WriteAllTextAsync(file, report);
             try
             {

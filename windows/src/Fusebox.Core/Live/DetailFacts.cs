@@ -84,7 +84,7 @@ public static class DetailFacts
             case Metric.Net:
                 f.Add(new(L("Download now"), Fmt.Short(s.NetIn, o.NetBits)));
                 f.Add(new(L("Upload now"), Fmt.Short(s.NetOut, o.NetBits)));
-                if (o.HasPingHost) f.Add(new(L("Response time"), double.IsFinite(s.PingMs) ? $"{Math.Round(s.PingMs):0} ms" : L("no answer")));
+                if (o.HasPingHost && !s.PingPending) f.Add(new(L("Response time"), double.IsFinite(s.PingMs) ? $"{Math.Round(s.PingMs):0} ms" : L("no answer")));
                 f.Add(new(L("Downloaded (%@)", period), Fmt.Bytes(Sum(x => x.NetIn))));
                 f.Add(new(L("Uploaded (%@)", period), Fmt.Bytes(Sum(x => x.NetOut))));
                 f.Add(new(L("Fastest download"), Fmt.Short(Peak(x => x.NetIn), o.NetBits)));

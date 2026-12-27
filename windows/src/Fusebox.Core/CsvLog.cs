@@ -17,12 +17,14 @@ public static class CsvLog
     public const string BatteryFile = "battery-health.csv";
     /// <summary>Day files removed by <see cref="Prune"/> (battery-health.csv is never pruned).</summary>
     public static readonly string[] DayPrefixes = ["meterkast", "apps", "peaks", "self", "logboek"];
+    /// <summary>ping_ms when no response time was measured (check off, just started); empty = measured, no answer.</summary>
+    public const string NotMeasured = "-";
     const double GiB = 1073741824, GB = 1e9;
 
     public static string Stamp(DateTime t) => t.ToString("yyyy-MM-dd HH:mm:ss", Culture);
 
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Fusebox");
-    public static string FileFor(DateTime day, string prefix = "meterkast", string? dir = null) => Path.Combine(dir ?? Dir, $"{prefix}-{day:yyyy-MM-dd}.csv");
+    public static string FileFor(DateTime day, string prefix = "meterkast", string? dir = null) => Path.Combine(dir ?? Dir, $"{prefix}-{day.ToString("yyyy-MM-dd", Culture)}.csv");
 
     // Required columns: non-finite → 0. Optional columns (temperatures, ping, battery, fan, Wi-Fi): empty when unknown.
     static string F1(double v) => (double.IsFinite(v) ? v : 0).ToString("0.0", Culture);
@@ -34,7 +36,7 @@ public static class CsvLog
     /// <summary>One main-log row. Windows has no CPU/GPU temperature or fans: those columns stay empty; swap unknown → 0.</summary>
     public static string Line(LiveSample s) => string.Join(',',
         Stamp(s.Time), F1(s.Cpu), F1(s.RamPercent), F1(s.RamUsed / GiB), s.Pressure.ToString(Culture), F1(s.Gpu),
-        Opt1(s.TempC), Opt1(s.GpuTempC), I(s.NetIn), I(s.NetOut), Opt1(s.PingMs), F1(s.DiskFree / GB), Opt1(s.Battery),
+        Opt1(s.TempC), Opt1(s.GpuTempC), I(s.NetIn), I(s.NetOut), s.PingPending ? NotMeasured : Opt1(s.PingMs), F1(s.DiskFree / GB), Opt1(s.Battery),
         F1(s.DiskTotal / GB), I(s.DiskRead), I(s.DiskWrite), F2(s.SwapBytes / GiB), "", OptI(s.WifiDbm)) + "\n";
 
     static readonly object appendGate = new();
@@ -54,6 +56,51 @@ public static class CsvLog
         catch { return false; }
     }
 
+    // ---- lines waiting to be written ----
+
+    /// <summary>OneDrive uploads a changed file again: with the logs in a synced folder, write only this often.</summary>
+    const long CloudEveryMs = 600_000;
+    static readonly Dictionary<string, (string Header, StringBuilder Text)> pending = new(StringComparer.OrdinalIgnoreCase);
+    static long lastCloudWrite = -CloudEveryMs;
+    static readonly Lazy<bool> cloud = new(() => InFolder(Dir, new[] { "OneDrive", "OneDriveConsumer", "OneDriveCommercial" }.Select(Environment.GetEnvironmentVariable)));
+
+    /// <summary>
+    /// Adds lines to a day file: now, or in a OneDrive folder every 10 minutes. What can't be written (disk full, open in Excel) waits for the
+    /// next call. Readers call <see cref="WritePending"/> first, so they never miss lines. Any thread.
+    /// </summary>
+    public static void Put(string file, string header, string text, bool? slow = null)
+    {
+        if (text.Length == 0) return;
+        lock (appendGate)
+        {
+            if (!pending.TryGetValue(file, out var p)) pending[file] = p = (header, new());
+            p.Text.Append(text);
+            Cap(p.Text);
+            long now = Environment.TickCount64;
+            if (slow ?? cloud.Value)
+            {
+                if (now - lastCloudWrite < CloudEveryMs && File.Exists(file)) return;
+                lastCloudWrite = now;
+            }
+            WritePending();
+        }
+    }
+
+    /// <summary>Writes the lines that still wait (of one file, or all).</summary>
+    public static void WritePending(string? file = null)
+    {
+        lock (appendGate)
+            foreach (var (f, p) in pending)
+                if ((file == null || f.Equals(file, StringComparison.OrdinalIgnoreCase)) && Append(f, p.Header, p.Text.ToString())) pending.Remove(f);
+    }
+
+    /// <summary>Is a folder one of these, or inside one of them?</summary>
+    public static bool InFolder(string dir, IEnumerable<string?> roots)
+    {
+        static string Slash(string p) => p.TrimEnd('\\', '/') + "/";
+        return roots.Any(r => !string.IsNullOrEmpty(r) && Slash(dir).Replace('\\', '/').StartsWith(Slash(r).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Buffer cap after failed flushes: above 2 MB keep the last 1 MB (whole lines).</summary>
     public static void Cap(StringBuilder buffer, int max = 2_000_000, int keep = 1_000_000)
     {
@@ -71,7 +118,7 @@ public static class CsvLog
     {
         try
         {
-            if (!File.Exists(file)) return false;
+            if (!File.Exists(file) || File.ReadLines(file).FirstOrDefault() == header.TrimEnd('\n')) return false;   // current: don't read the whole day
             var text = File.ReadAllText(file);
             var rewritten = Remap(text, header, aliases);
             if (rewritten == null) return false;
@@ -123,6 +170,7 @@ public static class CsvLog
     /// <summary>"Delete all logs": every Fusebox day file (as the Mac: other files in the folder and battery-health.csv stay).</summary>
     public static void DeleteAll(string? dir = null)
     {
+        lock (appendGate) foreach (var f in pending.Keys) if (Path.GetDirectoryName(f) == (dir ?? Dir)) pending.Remove(f);
         try { foreach (var f in Directory.EnumerateFiles(dir ?? Dir, "*.csv")) if (DayOf(Path.GetFileName(f)) != null) File.Delete(f); } catch { }
     }
 
@@ -179,7 +227,8 @@ public static class CsvLog
 
     /// <summary>
     /// §5.4 minute aggregation: mean CPU and RAM GB, highest pressure, mean temperature (non-empty only), last disk free/total, mean ping and down/up rate;
-    /// offline = the ping column exists but fewer than half the samples have a ping; wifiDrop = any wifi_dbm 0; mean of negative Wi-Fi values.
+    /// offline = from the file's first answer on, fewer than half the samples of a minute that measured the ping have an answer (a file without
+    /// any answer: check off, or a Fusebox that didn't measure it yet); wifiDrop = any wifi_dbm 0; mean of negative Wi-Fi values.
     /// </summary>
     public static List<Minute> ReadMinutes(string csv)
     {
@@ -188,11 +237,13 @@ public static class CsvLog
         int cpu = t.Col("cpu_pct"), ping = t.Col("ping_ms"), wifi = t.Col("wifi_dbm");
         if (cpu < 0) return result;
         static double Mean(List<double> v) { var ok = v.Where(double.IsFinite).ToList(); return ok.Count == 0 ? double.NaN : ok.Average(); }
+        var firstAnswer = t.Rows.Find(r => r[0].Length >= 16 && double.IsFinite(t.Num(r, ping)))?[0][..16];
         foreach (var g in t.Rows.Where(r => r[0].Length >= 16 && double.IsFinite(t.Num(r, cpu))).GroupBy(r => r[0][..16]))
         {
             if (!DateTime.TryParseExact(g.Key, "yyyy-MM-dd HH:mm", Culture, DateTimeStyles.None, out var time)) continue;
             var rows = g.ToList();
             var pings = rows.Select(r => t.Num(r, ping)).ToList();
+            int measured = rows.Count(r => t.Text(r, "ping_ms") != NotMeasured);
             var wifis = rows.Select(r => t.Num(r, wifi)).ToList();
             result.Add(new Minute(time,
                 Mean(rows.Select(r => t.Num(r, cpu)).ToList()),
@@ -202,7 +253,7 @@ public static class CsvLog
                 rows.Select(r => t.Num(r, "schijf_vrij_gb")).LastOrDefault(double.IsFinite, double.NaN),
                 rows.Select(r => t.Num(r, "schijf_totaal_gb")).LastOrDefault(double.IsFinite, double.NaN),
                 Mean(pings),
-                ping >= 0 && pings.Count(double.IsFinite) * 2 < rows.Count,
+                firstAnswer != null && string.CompareOrdinal(g.Key, firstAnswer) >= 0 && pings.Count(double.IsFinite) * 2 < measured,
                 wifis.Any(v => v == 0),
                 Mean(wifis.Where(v => v < 0).ToList()),
                 rows.Count,

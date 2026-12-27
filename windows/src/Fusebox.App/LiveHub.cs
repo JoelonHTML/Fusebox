@@ -1,7 +1,9 @@
 using System.Text;
 using Fusebox.Core;
+using Fusebox.Core.Live;
 using Fusebox.Core.Processes;
 using Fusebox.Platform;
+using Fusebox.Platform.Network;
 using Microsoft.UI.Dispatching;
 
 namespace Fusebox.App;
@@ -14,14 +16,18 @@ namespace Fusebox.App;
 /// </summary>
 public sealed partial class LiveHub
 {
-    readonly LiveSampler sampler = new();
-    readonly ProcessSampler appSampler = new();   // its own instance: CPU per app = average over the minute since the last call
+    // Lazy: opening the performance counters takes a moment, so that happens at the first sample, on the worker thread.
+    readonly Lazy<LiveSampler> sampler = new(() => new());
+    readonly Lazy<ProcessSampler> appSampler = new(() => new());   // its own instance: CPU per app = average over the minute since the last call
+    readonly PingClock ping = new();
     readonly BatteryEta eta = new();
     readonly StringBuilder samples = new(), peakLines = new(), appLines = new();
     DispatcherQueueTimer? timer;
     bool busy, appsBusy;
     int ticks;
-    DateTime lastMinute = DateTime.MinValue, lastFlush = DateTime.Now, logDay;
+    // Intervals on the tick count, not on the clock: that can be set back an hour.
+    long lastMinute = -60_000, lastFlush = Environment.TickCount64, nextHealth;
+    DateTime logDay;
 
     /// <summary>Every sample of the last hour + today's minute averages. Use <see cref="Values"/> for graphs.</summary>
     public SampleHistory History { get; } = new();
@@ -96,12 +102,18 @@ public sealed partial class LiveHub
         timer.IsRepeating = true;
         timer.Tick += async (_, _) => await Tick();
         timer.Start();
-        _ = Task.Run(appSampler.Sample);   // zero point for the first minute's CPU per app
+        _ = Task.Run(() => appSampler.Value.Sample());   // zero point for the first minute's CPU per app
         await Tick();
     }
 
     /// <summary>Low impact changed: new interval (the timer keeps one tick per interval, no extra wake-ups).</summary>
-    public void ApplyInterval() { if (timer != null) timer.Interval = Interval; }
+    public void ApplyInterval()
+    {
+        if (timer == null || timer.Interval == Interval) return;
+        timer.Stop();
+        timer.Interval = Interval;
+        timer.Start();
+    }
 
     /// <summary>The window or flyout just came back: show the newest values now instead of at the next tick.</summary>
     public void Refresh() { if (Last != null && Watched()) Updated?.Invoke(); }
@@ -112,18 +124,25 @@ public sealed partial class LiveHub
         busy = true;
         try
         {
-            var s = await Task.Run(sampler.Sample);
+            var s = await Task.Run(() => sampler.Value.Sample());
             s.Pressure = MemoryPressure.FromRamPercent(s.RamPercent);
             eta.Add(s.Time, s.Battery);
             if (s.Charging && double.IsNaN(s.BatteryMinutes)) s.BatteryMinutes = eta.ToFull(s.Time, s.Battery);
+            _ = MeasurePing();
+            ping.Apply(s);
             Last = s;
             History.Add(s);
-            if (s.Time.Date != logDay) Flush(s.Time);   // midnight: the old day's lines go to the old day's file
-            Peaks.Feed(s, StepSeconds, Prefs.Double("warnTemp"));
+            Peaks.Feed(s, StepSeconds, Prefs.Double("warnTemp"));   // before the flush: a peak from before sleep belongs to the old day
+            if (s.Time.Date != logDay)   // midnight: the old day's lines go to the old day's file, and logs past "Keep logs" go
+            {
+                Flush(s.Time);
+                int keep = Prefs.Int("keepDays");
+                _ = Task.Run(() => CsvLog.Prune(keep, s.Time));
+            }
             samples.Append(CsvLog.Line(s));
             ticks++;
-            if ((s.Time - lastMinute).TotalSeconds >= 59) Minute(s);
-            if ((s.Time - lastFlush).TotalSeconds >= 60) Flush(s.Time);
+            if (Environment.TickCount64 - lastMinute >= 59_000) Minute(s);
+            if (Environment.TickCount64 - lastFlush >= 60_000) Flush(s.Time);
             Sampled?.Invoke();
             if (ticks <= 5 || Watched()) Updated?.Invoke();
         }
@@ -131,11 +150,27 @@ public sealed partial class LiveHub
         finally { busy = false; }
     }
 
+    /// <summary>Internet response time (pref pingHost, "" = no traffic at all): now and then one connection on a worker thread. The tick never
+    /// waits for it; the samples carry the last answer.</summary>
+    async Task MeasurePing()
+    {
+        var host = Prefs.Str("pingHost");
+        int round = ping.Start(host, PingClock.EverySeconds(LowImpact.On, Watched()), Environment.TickCount64);
+        if (round == 0) return;
+        double? ms = null;
+        try { ms = await Task.Run(() => LivePing.Measure(host)); } catch { }
+        ping.Done(round, ms);
+    }
+
     /// <summary>Per-minute work: battery health (once a day), the app measurement + apps log, then <see cref="MinuteTick"/>.</summary>
     void Minute(LiveSample s)
     {
-        lastMinute = s.Time;
-        if (double.IsFinite(s.BatteryHealth)) _ = Task.Run(() => CsvLog.AppendBatteryHealth(s.Time, s.BatteryHealth, s.BatteryCycles));
+        lastMinute = Environment.TickCount64;
+        if (double.IsFinite(s.BatteryHealth) && lastMinute >= nextHealth)   // one line a day; looking once an hour is enough
+        {
+            nextHealth = lastMinute + 3_600_000;
+            _ = Task.Run(() => CsvLog.AppendBatteryHealth(s.Time, s.BatteryHealth, s.BatteryCycles));
+        }
         if (appsBusy || ticks < 3) { MinuteTick?.Invoke(); return; }
         appsBusy = true;
         _ = MeasureApps(s.Time);
@@ -145,7 +180,7 @@ public sealed partial class LiveHub
     {
         try
         {
-            var snap = await Task.Run(appSampler.Sample);
+            var snap = await Task.Run(() => appSampler.Value.Sample());
             Apps = snap.Groups;
             appLines.Append(AppsLog.Lines(t, snap.Groups));
         }
@@ -167,26 +202,23 @@ public sealed partial class LiveHub
 
     void Flush(DateTime now, bool wait = false)
     {
-        lastFlush = now;
+        lastFlush = Environment.TickCount64;
         var day = logDay;
         logDay = now.Date;
-        if (samples.Length == 0 && peakLines.Length == 0 && appLines.Length == 0) return;
+        if (!wait && samples.Length == 0 && peakLines.Length == 0 && appLines.Length == 0) return;
         string a = samples.ToString(), b = peakLines.ToString(), c = appLines.ToString();
         samples.Clear(); peakLines.Clear(); appLines.Clear();
         void Write()
         {
-            if (b.Length > 0) CsvLog.Append(CsvLog.FileFor(day, "peaks"), PeakWatch.CsvHeader, b);
-            if (c.Length > 0) CsvLog.Append(CsvLog.FileFor(day, "apps"), AppsLog.Header, c);
-            // Disk full: keep the main log in memory (above 2 MB only the last 1 MB) and try again at the next flush.
-            if (a.Length > 0 && !CsvLog.Append(CsvLog.FileFor(day), CsvLog.Header, a) && !wait)
-                ui?.TryEnqueue(() => { samples.Insert(0, a); CsvLog.Cap(samples); });
+            CsvLog.Put(CsvLog.FileFor(day, "peaks"), PeakWatch.CsvHeader, b);
+            CsvLog.Put(CsvLog.FileFor(day, "apps"), AppsLog.Header, c);
+            CsvLog.Put(CsvLog.FileFor(day), CsvLog.Header, a);
+            if (wait) CsvLog.WritePending();
         }
         if (wait) Write(); else _ = Task.Run(Write);
     }
 
-    readonly DispatcherQueue? ui = DispatcherQueue.GetForCurrentThread();
-
-    /// <summary>On quit: write what is still buffered.</summary>
+    /// <summary>On quit or when Windows shuts down: write what is still buffered.</summary>
     public void Shutdown()
     {
         timer?.Stop();

@@ -85,6 +85,7 @@ public sealed record AppUsage(int Minutes, double AvgCpu, double PeakCpu, double
             try
             {
                 if (!File.Exists(file)) continue;
+                CsvLog.WritePending(file);
                 using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var rd = new StreamReader(fs);
                 rows.AddRange(AppsLog.Parse(rd.ReadToEnd()));

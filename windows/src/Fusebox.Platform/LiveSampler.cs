@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Fusebox.Core;
+using Fusebox.Core.Live;
 using static Fusebox.Platform.Native;
 
 namespace Fusebox.Platform;
@@ -20,7 +21,7 @@ public sealed unsafe partial class LiveSampler : IDisposable
     public void Dispose() { pdh.Dispose(); battery.Dispose(); }
 
     SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[] prevCpu = [];
-    (ulong inB, ulong outB, long ticks) prevNet;
+    readonly NetRates net = new();
 
     public LiveSample Sample()
     {
@@ -94,23 +95,14 @@ public sealed unsafe partial class LiveSampler : IDisposable
         {
             uint count = *(uint*)table;
             var rows = (MIB_IF_ROW2*)((byte*)table + 8);   // ULONG NumEntries + padding to 8
-            ulong inB = 0, outB = 0;
             for (int i = 0; i < count; i++)
             {
                 ref var r = ref rows[i];
                 bool hardware = (r.InterfaceAndOperStatusFlags & 1) != 0;
                 if (!hardware || r.Type == 24 /* loopback */ || r.OperStatus != 1 /* up */) continue;
-                inB += r.InOctets;
-                outB += r.OutOctets;
+                net.Add(r.InterfaceLuid, r.InOctets, r.OutOctets, Math.Max(r.ReceiveLinkSpeed, r.TransmitLinkSpeed));
             }
-            long now = Environment.TickCount64;
-            if (prevNet.ticks > 0 && now > prevNet.ticks && inB >= prevNet.inB && outB >= prevNet.outB)
-            {
-                double sec = (now - prevNet.ticks) / 1000.0;
-                s.NetIn = (inB - prevNet.inB) / sec;
-                s.NetOut = (outB - prevNet.outB) / sec;
-            }
-            prevNet = (inB, outB, now);
+            (s.NetIn, s.NetOut) = net.Finish(Environment.TickCount64);
         }
         finally { FreeMibTable(table); }
     }

@@ -57,6 +57,13 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         if (AppWindow.Presenter is OverlappedPresenter p) p.IsMaximizable = false;   // 2 caption buttons: 6 tabs fit in 316 DIPs (Mac minimum)
         unsafe { SettingsNative.SetWindowSubclass(hwnd, &WndProc, 2, 0); }
+        try
+        {
+            var display = Win32.GUID_SESSION_DISPLAY_STATUS;
+            Win32.RegisterPowerSettingNotification(hwnd, in display, 0);
+            Win32.WTSRegisterSessionNotification(hwnd, 0);
+        }
+        catch { }   // without these messages it counts as "someone looks", as before
         BuildTabs();
         Keys();
         ThemeService.Attach(this);
@@ -75,6 +82,18 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Visible and not minimized. App.Live.Watched combines this with the tray flyout.</summary>
     public bool IsOnScreen => AppWindow.IsVisible && AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+
+    bool displayOff, locked;
+
+    /// <summary>The screen is off or the PC is locked: the window still counts as visible then, but drawing it is for nobody.</summary>
+    public bool NobodyLooks => displayOff || locked;
+
+    void SetSeen(bool off, bool isLocked)
+    {
+        bool was = NobodyLooks;
+        displayOff = off; locked = isLocked;
+        if (was && !NobodyLooks) App.Live.Refresh();
+    }
 
     /// <summary>Page type now in the host (smoke test report).</summary>
     public string CurrentPage => Host.CurrentSourcePageType?.Name ?? "none";
@@ -344,6 +363,15 @@ public sealed partial class MainWindow : Window
                 return r;
             }
             if (msg == Win32.WM_EXITSIZEMOVE) instance?.SaveRect();
+            if (msg == Win32.WM_ENDSESSION && wParam != 0) App.EndSession();
+            if (msg == Win32.WM_WTSSESSION_CHANGE && wParam is 7 or 8) instance?.SetSeen(instance.displayOff, wParam == 7);   // 7 = locked, 8 = unlocked
+            if (msg == Win32.WM_POWERBROADCAST && wParam == 0x8013 /* PBT_POWERSETTINGCHANGE */ && lParam != 0)
+            {
+                var p = (Win32.POWERBROADCAST_SETTING*)lParam;
+                if (p->PowerSetting == Win32.GUID_SESSION_DISPLAY_STATUS) instance?.SetSeen(p->Data == 0, instance.locked);   // 0 off, 1 on, 2 dimmed
+            }
+            // Someone uses this window: whatever message was missed, it is seen.
+            if (msg == Win32.WM_ACTIVATE && (wParam & 0xFFFF) != 0) instance?.SetSeen(false, false);
         }
         catch { }
         return SettingsNative.DefSubclassProc(h, msg, wParam, lParam);

@@ -17,6 +17,13 @@ public static class PeakInfo
         return top != null && by(top) > 0 ? (top.Name, by(top)) : null;
     }
 
+    /// <summary>What a snapshot must remember of all apps: the top 3 per kind (what <see cref="Cause"/> and the peak popover show).</summary>
+    public static List<AppGroup> Biggest(IReadOnlyList<AppGroup> apps)
+    {
+        var real = apps.Where(g => g.Kind != AppKind.Windows).ToList();
+        return real.OrderByDescending(g => g.Cpu).Take(3).Concat(real.OrderByDescending(g => g.Ram).Take(3)).Concat(real.OrderByDescending(g => g.Gpu).Take(3)).Distinct().ToList();
+    }
+
     /// <summary>"8 s" (min "2 s") below 2 minutes, then "5 min".</summary>
     public static string Length(int seconds) => seconds >= 120 ? $"{seconds / 60} min" : $"{Math.Max(seconds, 2)} s";
 

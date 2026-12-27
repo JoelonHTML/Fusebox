@@ -18,7 +18,7 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Main = new MainWindow();
-        Live.Watched = () => (Main?.IsOnScreen ?? false) || (Tray?.FlyoutOpen ?? false);
+        Live.Watched = () => Main is { NobodyLooks: false } && (Main.IsOnScreen || (Tray?.FlyoutOpen ?? false));
         Main.Activate();
         Live.Start();
         // Tray icon unless its style is "off" (Mac menubarStyle). Prefs never allows it off together with the taskbar button.
@@ -191,6 +191,15 @@ public partial class App : Application
     {
         ShowMain();
         Main?.Open(tag, parameter);
+    }
+
+    /// <summary>Windows shuts down or signs out: only save what is still in memory (WM_ENDSESSION; the process ends right after).</summary>
+    public static void EndSession()
+    {
+        if (Quitting) return;
+        Quitting = true;
+        Logbook.Stop();
+        Live.Shutdown();
     }
 
     /// <summary>Really quit: flush the logs, remove the tray icon, close everything.</summary>

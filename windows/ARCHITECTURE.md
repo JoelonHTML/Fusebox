@@ -66,9 +66,11 @@ live and how a page uses them. Section numbers like §3.2 refer to FEATURES.md.
 ## 5. Data — `App/LiveHub.cs`, `Core/Metric.cs`, `Core/CsvLog.cs`, `Core/Peaks.cs`, `Core/Processes/AppsLog.cs`
 
 - `App.Live` (one clock, 2 s / 5 s Low impact, measuring on a worker thread). UI-thread events: `Updated` (only while watched: main
-  window on screen or flyout open, plus the first 5 ticks), `Sampled` (always; trivially cheap work only), `MinuteTick` (≥ 59 s apart,
+  window on screen or flyout open, screen on and not locked, plus the first 5 ticks), `Sampled` (always; trivially cheap work only), `MinuteTick` (≥ 59 s apart,
   watched or not: alerts, peak notifications, self log). Properties: `Last` (LiveSample), `History`, `Peaks`, `Apps` (last minute's
   app groups, CPU averaged over the minute), `Hardware`, `Status`, `Cpu30`, `StepSeconds`, `ShortMinutes`.
+- Internet response time: `PingClock` says when (10 s watched, 30 s otherwise, 60 s Low impact; `pingHost` "" = no traffic), `LivePing`
+  measures on a worker thread, every sample carries the last answer (`PingMs`; `PingPending` = not measured, show nothing).
 - History (`SampleHistory`): `Recent` (last 3600 s, cap 1800), `Since(seconds, step)` (half-step margin), `Today` (minute averages,
   seeded from today's CSV at start, + running minute), `Range(TimeRange.Short|Hour|Today, shortMinutes, step)`. Graph values:
   `App.Live.Values(Metric.Cpu, TimeRange.Short)`; stats `Metrics.Stats(values)`. Titles `TimeRanges.Title`.
@@ -76,7 +78,9 @@ live and how a page uses them. Section numbers like §3.2 refer to FEATURES.md.
 - CSVs in `Documents\Fusebox` with the Mac's file names and Dutch columns: `meterkast-YYYY-MM-DD.csv` (`CsvLog.Line`, every sample,
   flushed ≥ 60 s; no CPU temp/fans on Windows → empty; swap 0), `apps-…csv` (`AppsLog.Lines`, per minute: top 10 CPU ∪ top 10 memory
   ∪ apps with a window; energy 0), `peaks-…csv` (`PeakWatch.CsvLine`, header `tijd,eind,soort,hoogte,app,app_waarde`),
-  `battery-health.csv` (once a day). Retention `CsvLog.Prune(keepDays)` by filename date at start (battery-health never);
+  `battery-health.csv` (once a day). Lines go through `CsvLog.Put` (every 10 minutes when the folder is in
+  OneDrive; unwritable lines wait), so readers call `CsvLog.WritePending(file)` first (`DayLoader.ReadShared` does). `ping_ms`: empty = no
+  answer, `-` = not measured. Retention `CsvLog.Prune(keepDays)` by filename date at start and at midnight (battery-health never);
   `CsvLog.DeleteAll()`. Today's files with an old header are remapped by name (`CsvLog.MigrateHeader`).
 - Readers for Checkup (malformed lines skipped): `CsvLog.ReadSamples(csv)`, `CsvLog.ReadMinutes(csv)` (§5.4 minute aggregation:
   offline, wifiDrop …), `AppsLog.Parse(csv)` (header or fixed Mac order), `PeakWatch.Parse(csv)`, generic `CsvTable`.
