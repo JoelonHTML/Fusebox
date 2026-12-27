@@ -28,6 +28,9 @@ live and how a page uses them. Section numbers like §3.2 refer to FEATURES.md.
   `ResetAll()`, `Export()` (pretty sorted JSON, Shared keys only → "Fusebox-settings.json"), `ImportFile(path)` → applied count or null
   ("Fusebox can't read this file."). Import = trust boundary: < 100 000 bytes, JSON object, known Shared keys only, same type as the
   default (real bool; exact integer; finite double; string ≤ 200). `Profile.All` has id/title/blurb/values.
+- Changes are in memory at once and written ≤ 0.3 s later on a worker (`PrefStore.Flush()` = now; runs on quit and process exit). The first
+  save of a run keeps the old file as `settings.json.bak`; a damaged file is kept as `.corrupt` and the `.bak` is used; a file that can't be
+  read (locked) is never overwritten.
 - v1 files are migrated once on load (`PrefStore.Migrate`): language→appLanguage, appearance→appearanceMode, glass→glas,
   blocks→blokken, segoe→sfPro, cascadia→mono, lowImpactMode→lowImpact, logDays→keepDays, tray=false→menubarStyle off,
   hotkey=false→hotkeyCode −1, windowRect→windowTopLeft, metric id bat→battery.

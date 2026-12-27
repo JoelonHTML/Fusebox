@@ -8,7 +8,7 @@ using static Fusebox.Core.Strings;
 
 namespace Fusebox.App.Settings;
 
-/// <summary>Settings › Privacy (FEATURES.md §9.15): how long logs are kept, where they are, delete them, and the one optional internet connection (ping).</summary>
+/// <summary>Settings › Privacy (FEATURES.md §9.15): how long logs are kept, where they are, delete them, and which internet connections Fusebox makes.</summary>
 public sealed partial class PrivacySettingsPage : Page
 {
     public PrivacySettingsPage()
@@ -45,13 +45,14 @@ public sealed partial class PrivacySettingsPage : Page
         void Show()
         {
             host.IsEnabled = toggle.IsOn;
-            ping.SetDescriptionText(toggle.IsOn ? L("One short connection to this server every 10 s, port 443. Nothing else goes to the internet.")
-                                               : L("Off: Fusebox makes no internet connections at all."));
+            ping.SetDescriptionText(toggle.IsOn ? L("One short connection to this server every 10 to 60 s: port 443, or a ping if that doesn't answer.")
+                                               : L("Off: no latency measurement."));
         }
         toggle.Toggled += (_, _) => { Prefs.Set("pingHost", toggle.IsOn ? "1.1.1.1" : ""); host.Text = Prefs.Str("pingHost"); Show(); };
         host.LostFocus += (_, _) => { var h = host.Text.Trim(); if (h.Length > 0 && h.Length <= 200) Prefs.Set("pingHost", h); else host.Text = Prefs.Str("pingHost"); };
         ping.Action = toggle;
         Body.Children.Add(Expand(ping, hostCard));
+        Footer(Body, L("Fusebox also checks GitHub for updates. The Network page and a speed test use the internet when you open or start them."));
         Show();
     }
 }

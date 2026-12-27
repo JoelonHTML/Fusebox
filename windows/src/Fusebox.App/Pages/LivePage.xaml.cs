@@ -55,7 +55,7 @@ public sealed partial class LivePage : Page
     }
 
     static readonly HashSet<string> Watching =
-        ["metrics", "absolute", "graphs", "shortMinutes", "perCore", "showAdvice", "netBits", "netPing", "pingHost", "batteryTime", "numberStyle", "smoothBig", "warnCPU", "warnTemp", "warnPing"];
+        ["metrics", "absolute", "graphs", "shortMinutes", "perCore", "showAdvice", "netBits", "netPing", "netSpeed", "speedHistory", "pingHost", "batteryTime", "numberStyle", "smoothBig", "warnCPU", "warnTemp", "warnPing"];
 
     void OnPref(string key) { if (Watching.Contains(key)) ui.TryEnqueue(() => { layoutKey = ""; Render(); }); }
     void OnTheme() { layoutKey = ""; Render(); }
@@ -158,6 +158,7 @@ public sealed partial class LivePage : Page
             if (s != null)
             {
                 f.Data = LiveCards.Card(m, s, o);
+                if (m == Metric.Net && tier > Tier.XS) f.Data = LiveCards.WithSpeed(f.Data, o.NetSpeed);
                 f.RecentPeak = PeakInfo.Recent(m, today, DateTime.Now);
                 if (f.Graph)
                 {

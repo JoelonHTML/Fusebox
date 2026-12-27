@@ -7,7 +7,7 @@ namespace Fusebox.App.Controls;
 
 /// <summary>
 /// One bar per logical core (§3.6, §10.11): efficiency cores first, then a gap, then performance cores. Track = accent 15 %, fill = accent
-/// (white on Color blocks) scaled from the bottom. Header version: fixed bars (6 wide at L/XL, 4 smaller, spacing 2); wide version
+/// (white on Color blocks) scaled from the bottom. Header version: fixed bars (6 wide at L/XL, 4 smaller, thinner when the card is narrow); wide version
 /// (detail screen): bars share the width, spacing 3, 54 high. Moves toward new values in 6 smoothstep steps on the shared clock.
 /// </summary>
 public sealed partial class CoreBars : Canvas
@@ -17,14 +17,15 @@ public sealed partial class CoreBars : Canvas
     int[] order = [];
     int efficient;
     bool wide;
-    double barWidth = 4, barHeight = 14, version;
+    double barWidth = 4, barHeight = 14, barSpacing = 2, version;
 
     public CoreBars() => SizeChanged += (_, _) => { if (wide) Layout(); };
 
-    /// <summary>Header bars (card): bar width and height in DIPs. Pass wide = true for the detail screen (54 high, bars fill the width).</summary>
-    public void Configure(bool wideMode, double width, double height)
+    /// <summary>Header bars (card): bar width, height and spacing in DIPs. Pass wide = true for the detail screen (54 high, bars fill the width).</summary>
+    public void Configure(bool wideMode, double width, double height, double spacing = 2)
     {
-        wide = wideMode; barWidth = width; barHeight = height;
+        if (wide == wideMode && barWidth == width && barHeight == height && barSpacing == spacing && Height == height) return;
+        wide = wideMode; barWidth = width; barHeight = height; barSpacing = spacing;
         Height = height;
         Layout();
     }
@@ -73,13 +74,13 @@ public sealed partial class CoreBars : Canvas
     }
 
     /// <summary>Width the header version needs (so the card can reserve it).</summary>
-    public double HeaderWidth => tracks.Count == 0 ? 0 : tracks.Count * barWidth + (tracks.Count - 1) * 2 + (efficient > 0 ? 4 : 0);
+    public double HeaderWidth => CoreBarFit.Width(tracks.Count, barWidth, barSpacing, efficient > 0);
 
     void Layout()
     {
         int n = tracks.Count;
         if (n == 0) return;
-        double spacing = wide ? 3 : 2, extra = efficient > 0 ? (wide ? 8 : 4) : 0;
+        double spacing = wide ? 3 : barSpacing, extra = efficient > 0 ? (wide ? 8 : CoreBarFit.SplitGap) : 0;
         double w = wide ? Math.Max((ActualWidth - (n - 1) * spacing - extra) / n, 2) : barWidth;
         if (!wide) Width = HeaderWidth;
         for (int k = 0; k < n; k++)

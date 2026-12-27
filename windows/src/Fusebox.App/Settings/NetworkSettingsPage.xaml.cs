@@ -45,7 +45,7 @@ public sealed partial class NetworkSettingsPage : Page
         var change = new Button { Content = L("Change in Privacy") };
         change.Click += (_, _) => SettingsWindow.GoTo("data");
         var ping = Card("Ping", "", change, "");
-        ping.SetDescriptionText(Prefs.Str("pingHost") is { Length: > 0 } h ? L("On, to %@", h) : L("Off: Fusebox makes no internet connections"));
+        ping.SetDescriptionText(Prefs.Str("pingHost") is { Length: > 0 } h ? L("On, to %@", h) : L("Off: no latency measurement."));
         Body.Children.Add(ping);
     }
 }

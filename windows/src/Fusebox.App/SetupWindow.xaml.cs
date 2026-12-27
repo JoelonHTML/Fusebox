@@ -59,7 +59,7 @@ public sealed partial class SetupWindow : Window
         Prefs.Store.Import(snapshot);
         Prefs.Set("keepDays", keepDays);
         Prefs.Set("pingHost", pingHost);
-        StartAtLogin.Set(login);
+        if (StartAtLogin.Enabled != login) StartAtLogin.Set(login);   // unchanged: leave it, also when Windows itself switched it off
     }
 
     void Finish() { finished = true; Prefs.Set("setupDone", true); Close(); }
@@ -190,7 +190,7 @@ public sealed partial class SetupWindow : Window
         BodyHost.Children.Add(Card("Keep measurement history for", "", bar, ""));
         var ping = new ToggleSwitch { IsOn = Prefs.Str("pingHost").Length > 0, MinWidth = 0 };
         ping.Toggled += (_, _) => Prefs.Set("pingHost", ping.IsOn ? "1.1.1.1" : "");
-        BodyHost.Children.Add(Card("Measure internet response time", "Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all.", ping, ""));
+        BodyHost.Children.Add(Card("Measure internet response time", "Every 10 to 60 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent.", ping, ""));
     }
 
     /// <summary>Windows needs no prompt for notifications; this step shows whether they are allowed and links to Windows Settings.</summary>

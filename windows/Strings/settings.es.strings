@@ -5,7 +5,6 @@
 "A thin bar per processor core. Large windows always show them." = "Una barra fina por núcleo del procesador. Las ventanas grandes siempre las muestran.";
 "Battery alert" = "Aviso de batería";
 "Beta: how light is Fusebox on this PC?" = "Beta: ¿cuánto pesa Fusebox en este PC?";
-"Columns appear when the window is wide enough. Network: download and upload per app, read on this PC only while you look at Fusebox. Also shows the busiest app on the Live NET card." = "Las columnas aparecen cuando la ventana es lo bastante ancha. Red: descarga y subida por app, leídas en este PC solo mientras miras Fusebox. También muestra la app más activa en la tarjeta NET de Live.";
 "Couldn't save the report." = "No se pudo guardar el informe.";
 "Couldn't update Fusebox: %@. Copy Fusebox into Programs yourself." = "No se pudo actualizar Fusebox: %@. Copia Fusebox tú mismo en Programas.";
 "Esc cancels, Delete turns it off. Use Ctrl or Alt." = "Esc cancela, Supr lo desactiva. Usa Ctrl o Alt.";
@@ -22,7 +21,6 @@
 "Measurements in the tray (max. 4)" = "Mediciones en el área de notificación (máx. 4)";
 "Next to BAT: on battery, how long until empty; while charging (battery with a bolt), how long until full. Windows' own estimate." = "Junto a BAT: con batería, cuánto falta para que se agote; cargando (batería con rayo), cuánto falta para que se llene. Estimación propia de Windows.";
 "No notification? Allow Fusebox in Windows Settings › System › Notifications." = "¿No llega la notificación? Permite Fusebox en Configuración › Sistema › Notificaciones.";
-"On battery, \"time left\" comes from how fast your battery drained over the last 7 days, mixed with the last 15 minutes. Needs 2 hours on battery first; until then Windows' estimate." = "Con batería, el «tiempo restante» sale de lo rápido que se descargó tu batería en los últimos 7 días, combinado con los últimos 15 minutos. Antes necesita 2 horas con batería; hasta entonces, la estimación de Windows.";
 "Open Battery settings" = "Abrir la configuración de batería";
 "Open Windows notification settings" = "Abrir la configuración de notificaciones de Windows";
 "PC too hot" = "PC demasiado caliente";
@@ -52,3 +50,7 @@
 "Hides items under 1% CPU and under 200 MB memory. \"Show all\" brings them back." = "Oculta los ítems con menos del 1 % de CPU y menos de 200 MB de memoria. «Mostrar todo» los recupera.";
 "Minutes in a row" = "Minutos seguidos";
 "%lld of %lld shown" = "%lld de %lld visibles";
+"One short connection to this server every 10 to 60 s: port 443, or a ping if that doesn't answer." = "Una conexión corta a este servidor cada 10 a 60 s: puerto 443, o un ping si no responde.";
+"Off: no latency measurement." = "Desactivado: no se mide el tiempo de respuesta.";
+"Fusebox also checks GitHub for updates. The Network page and a speed test use the internet when you open or start them." = "Fusebox también busca actualizaciones en GitHub. La página Red y una prueba de velocidad usan internet cuando las abres o las inicias.";
+"Every 10 to 60 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent." = "Cada 10 a 60 segundos Fusebox hace una conexión diminuta a 1.1.1.1 para medir el tiempo. No se envía nada sobre ti.";

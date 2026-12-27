@@ -52,6 +52,7 @@ public sealed partial class MetricCard : UserControl   // Border is sealed in Wi
     readonly ChangingText side;
     readonly CoreBars cores = new() { Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
     readonly ChangingText value;
+    readonly StackPanel valueStack = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
     readonly TextBlock unit = new() { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4), TextWrapping = TextWrapping.NoWrap };
     readonly Viewbox valueBox = new() { StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
     readonly Grid facts = new() { ColumnSpacing = 28, RowSpacing = 6, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 6) };
@@ -60,6 +61,7 @@ public sealed partial class MetricCard : UserControl   // Border is sealed in Wi
     Tier tier = Tier.S;
     Peak? dotPeak;
     int factCols = 1, factCount;
+    LiveSample? barSample;   // CPU with per-core bars on: the sample they show, else null
     bool revealed;
 
     public MetricCard(Metric m, int index)
@@ -74,9 +76,8 @@ public sealed partial class MetricCard : UserControl   // Border is sealed in Wi
         left.Children.Add(label); left.Children.Add(dot); left.Children.Add(warn); left.Children.Add(sideIcon); left.Children.Add(side); left.Children.Add(cores);
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var vs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        vs.Children.Add(value); vs.Children.Add(unit);
-        valueBox.Child = vs;
+        valueStack.Children.Add(value); valueStack.Children.Add(unit);
+        valueBox.Child = valueStack;
         Grid.SetColumn(valueBox, 1);
         header.Children.Add(left); header.Children.Add(valueBox);
 
@@ -92,7 +93,7 @@ public sealed partial class MetricCard : UserControl   // Border is sealed in Wi
         row.Tapped += (_, _) => Clicked?.Invoke(Metric, null);
         dot.Tapped += (_, e) => { e.Handled = true; Clicked?.Invoke(Metric, dotPeak); };
         spark.PeakClicked += (span, pos) => { if (span.Tag is Peak pk) PeakPopover.Show(spark, pos, pk); };
-        row.SizeChanged += (_, _) => Columns();
+        row.SizeChanged += (_, _) => { Columns(); FitCores(); };
         Loaded += (_, _) => { ThemeService.ThemeChanged += Restyle; Restyle(); };
         Unloaded += (_, _) => ThemeService.ThemeChanged -= Restyle;
         Restyle();
@@ -171,14 +172,13 @@ public sealed partial class MetricCard : UserControl   // Border is sealed in Wi
 
         // per-core bars on CPU: always at L and up, or pref perCore
         bool bars = Metric == Metric.Cpu && f.Sample is { Cores.Length: > 0 } && (f.Tier >= Tier.L || f.PerCore);
-        cores.Visibility = bars ? Visibility.Visible : Visibility.Collapsed;
+        barSample = bars ? f.Sample : null;
+        FitCores();
         if (bars)
         {
             var hw = App.Live.Hardware;
-            cores.Configure(false, f.Tier >= Tier.L ? 6 : 4, f.Tier >= Tier.L ? 18 : f.Tier == Tier.XS ? 10 : 14);
-            cores.Set(f.Sample!.Cores, hw.EfficiencyLogical);
             ToolTipService.SetToolTip(cores, hw.EfficiencyCores > 0
-                ? L("Per core: %lld efficiency + %lld performance", hw.EfficiencyCores, hw.PerformanceCores) : L("Per core · %lld cores", f.Sample.Cores.Length));
+                ? L("Per core: %lld efficiency + %lld performance", hw.EfficiencyCores, hw.PerformanceCores) : L("Per core · %lld cores", f.Sample!.Cores.Length));
         }
 
         // facts (L/XL)
@@ -202,6 +202,28 @@ public sealed partial class MetricCard : UserControl   // Border is sealed in Wi
             }
         }
     }
+
+    /// <summary>The bars get what the label, the side text and the value leave over: thinner bars, or none, on a narrow card with many threads.</summary>
+    void FitCores()
+    {
+        (double Bar, double Spacing)? size = null;
+        var hw = App.Live.Hardware;
+        if (barSample != null && row.ActualWidth > 0)   // no size yet: SizeChanged calls again
+        {
+            double room = row.ActualWidth - row.Padding.Left - row.Padding.Right - row.BorderThickness.Left - row.BorderThickness.Right
+                - left.Spacing - cores.Margin.Left - header.ColumnSpacing
+                - Math.Max(ThemeService.Current.Size(80 * LiveCards.ValueSize(Metric, tier == Tier.XS) / 30), valueStack.ActualWidth);
+            foreach (var c in left.Children)
+                if (c is FrameworkElement e && e != cores && e.Visibility == Visibility.Visible) room -= e.ActualWidth + (e == label ? 0 : left.Spacing);
+            size = CoreBarFit.Pick(room, barSample.Cores.Length, hw.EfficiencyCores > 0, tier >= Tier.L ? 6 : 4);
+        }
+        cores.Visibility = size != null ? Visibility.Visible : Visibility.Collapsed;
+        if (size is not { } b) return;
+        cores.Configure(false, b.Bar, tier >= Tier.L ? 18 : tier == Tier.XS ? 10 : 14, b.Spacing);
+        if (!ReferenceEquals(shownBars, barSample)) { shownBars = barSample; cores.Set(barSample!.Cores, hw.EfficiencyLogical); }
+    }
+
+    LiveSample? shownBars;
 
     void RenderFacts(IReadOnlyList<Fact> list, bool xl)
     {

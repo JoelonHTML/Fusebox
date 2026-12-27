@@ -14,8 +14,12 @@ public sealed class PrefStore
 {
     public const int MaxImportBytes = 100_000, MaxString = 200;
     readonly string? path;
-    readonly object gate = new();
+    readonly object gate = new(), fileGate = new();   // order: fileGate, then gate
     readonly JsonObject data;
+    readonly bool saves;          // false: memory only, or the file could not be read (then it is never overwritten)
+    string? goodText;             // the file as it was read: becomes the .bak just before the first save
+    bool dirty, scheduled;
+    const int SaveDelayMs = 300;
 
     /// <summary>Raised after a value really changed (also for each key of a bulk change), on the thread that changed it.</summary>
     public event Action<string>? Changed;
@@ -24,10 +28,53 @@ public sealed class PrefStore
     public PrefStore(string? path)
     {
         this.path = path;
+        saves = path != null;
         JsonObject? d = null;
-        if (path != null) try { d = JsonNode.Parse(File.ReadAllText(path)) as JsonObject; } catch { }
+        bool restored = false, lost = false;
+        if (path != null)
+        {
+            try
+            {
+                var text = ReadLocked(path);
+                d = text == null ? null : TryParse(text);
+                if (d != null) goodText = text;
+                else if (text != null)
+                {
+                    // Damaged (power cut, disk error): keep it for a look and go on with the last good copy.
+                    try { File.Copy(path, path + ".corrupt", overwrite: true); } catch { }
+                    try { d = TryParse(File.ReadAllText(path + ".bak")); } catch { }
+                    restored = d != null;
+                    lost = d == null;
+                }
+            }
+            catch { saves = false; lost = true; }   // still locked or no access: defaults for this run, the user's file stays as it is
+        }
         data = d ?? new JsonObject();
-        if (Migrate(data)) Save();
+        if (lost) data["keepDays"] = 0L;   // the user's choice is unknown: the default (30 days) would delete older history for good at this start
+        if (Migrate(data) || restored) { dirty = true; Flush(); }
+    }
+
+    /// <summary>The file's text; null when there is none (first start). A backup or virus scanner may hold it for a moment: tries for half a second, then throws.</summary>
+    static string? ReadLocked(string path)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+            catch (Exception e) when (i < 5 && (e is IOException || e is UnauthorizedAccessException)) { Thread.Sleep(100); }
+        }
+    }
+
+    /// <summary>Null = not a JSON object.</summary>
+    static JsonObject? TryParse(string text)
+    {
+        try
+        {
+            var o = JsonNode.Parse(text) as JsonObject;
+            _ = o?.Count;   // reads the keys now, so a damaged object fails here
+            return o;
+        }
+        catch { return null; }
     }
 
     // ---- reads: stored value of the right type, else the table default ----
@@ -243,21 +290,53 @@ public sealed class PrefStore
             var old = data[key];
             if (remove ? old == null && !data.ContainsKey(key) : old != null && JsonNode.DeepEquals(old, node)) return;
             if (remove) data.Remove(key); else data[key] = node;
-            Save();
+            SaveSoon();
         }
         Changed?.Invoke(key);
     }
 
-    void Save()
+    /// <summary>One write shortly after a change, on a worker: dragging a slider changes a value dozens of times. Call inside <see cref="gate"/>.</summary>
+    void SaveSoon()
     {
-        if (path == null) return;
-        try
+        if (!saves) return;
+        dirty = true;
+        if (scheduled) return;
+        scheduled = true;
+        Task.Delay(SaveDelayMs).ContinueWith(_ => { lock (gate) scheduled = false; Flush(); }, TaskScheduler.Default);
+    }
+
+    /// <summary>Writes what is not on disk yet, now. Call before the app stops.</summary>
+    public void Flush()
+    {
+        if (!saves) return;
+        lock (fileGate)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, data.ToJsonString());
-            File.Move(tmp, path, overwrite: true);
+            string json;
+            lock (gate)
+            {
+                if (!dirty) return;
+                dirty = false;
+                json = data.ToJsonString();
+            }
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                if (goodText != null) { WriteDurable(path + ".bak", goodText); goodText = null; }
+                WriteDurable(path!, json);
+            }
+            catch { lock (gate) dirty = true; /* disk full / read-only: keep the in-memory value, try again at the next change or on quit */ }
         }
-        catch { /* disk full / read-only: keep the in-memory value */ }
+    }
+
+    /// <summary>Temporary file, really on the disk, then renamed: after a power cut there is an old or a new file, never an empty one.</summary>
+    static void WriteDurable(string file, string text)
+    {
+        var tmp = file + ".tmp";
+        using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            f.Write(Encoding.UTF8.GetBytes(text));
+            f.Flush(flushToDisk: true);
+        }
+        File.Move(tmp, file, overwrite: true);
     }
 }

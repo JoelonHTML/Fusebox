@@ -214,6 +214,7 @@ public partial class App : Application
         if (!stopLogged) Logbook.Stop();
         Blackout.Shutdown();
         Live.Shutdown();
+        Prefs.Store.Flush();
         Tray?.Dispose();
         Current.Exit();
     }

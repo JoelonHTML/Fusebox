@@ -5,7 +5,6 @@
 "A thin bar per processor core. Large windows always show them." = "Een dun balkje per processorkern. Grote vensters tonen ze altijd.";
 "Battery alert" = "Batterijmelding";
 "Beta: how light is Fusebox on this PC?" = "Bèta: hoe licht is Fusebox op deze pc?";
-"Columns appear when the window is wide enough. Network: download and upload per app, read on this PC only while you look at Fusebox. Also shows the busiest app on the Live NET card." = "Kolommen verschijnen als het venster breed genoeg is. Netwerk: download en upload per app, alleen op deze pc gelezen terwijl je naar Fusebox kijkt. Toont ook de drukste app op de Live NET-kaart.";
 "Couldn't save the report." = "Kon het rapport niet opslaan.";
 "Couldn't update Fusebox: %@. Copy Fusebox into Programs yourself." = "Kon Fusebox niet bijwerken: %@. Kopieer Fusebox zelf naar Programma's.";
 "Esc cancels, Delete turns it off. Use Ctrl or Alt." = "Esc annuleert, Delete zet hem uit. Gebruik Ctrl of Alt.";
@@ -22,7 +21,6 @@
 "Measurements in the tray (max. 4)" = "Metingen in het systeemvak (max. 4)";
 "Next to BAT: on battery, how long until empty; while charging (battery with a bolt), how long until full. Windows' own estimate." = "Naast BAT: op batterij hoe lang tot hij leeg is; tijdens het laden (batterij met bliksem) hoe lang tot hij vol is. De eigen schatting van Windows.";
 "No notification? Allow Fusebox in Windows Settings › System › Notifications." = "Geen melding? Sta Fusebox toe in Instellingen › Systeem › Meldingen.";
-"On battery, \"time left\" comes from how fast your battery drained over the last 7 days, mixed with the last 15 minutes. Needs 2 hours on battery first; until then Windows' estimate." = "Op batterij komt \"tijd over\" uit hoe snel je batterij de afgelopen 7 dagen leegliep, gemengd met de laatste 15 minuten. Heeft eerst 2 uur op batterij nodig; tot dan de schatting van Windows.";
 "Open Battery settings" = "Open batterij-instellingen";
 "Open Windows notification settings" = "Open Windows-meldingsinstellingen";
 "PC too hot" = "Pc te heet";
@@ -50,3 +48,7 @@
 "tray icon" = "systeemvakpictogram";
 "Minutes in a row" = "Minuten achter elkaar";
 "%lld of %lld shown" = "%lld van %lld zichtbaar";
+"One short connection to this server every 10 to 60 s: port 443, or a ping if that doesn't answer." = "Eén korte verbinding met deze server elke 10 tot 60 s: poort 443, of een ping als die niet antwoordt.";
+"Off: no latency measurement." = "Uit: geen meting van de reactietijd.";
+"Fusebox also checks GitHub for updates. The Network page and a speed test use the internet when you open or start them." = "Fusebox kijkt ook op GitHub of er een update is. De pagina Netwerk en een snelheidstest gebruiken internet als je ze opent of start.";
+"Every 10 to 60 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent." = "Elke 10 tot 60 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd.";

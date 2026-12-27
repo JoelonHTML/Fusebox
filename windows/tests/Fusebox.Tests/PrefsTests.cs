@@ -50,6 +50,7 @@ public class PrefsTests
         {
             var a = new PrefStore(f);
             a.Set("theme", "terminal"); a.Set("warnCPU", 70.0); a.Set("keepDays", 7);
+            a.Flush();
             var b = new PrefStore(f);
             Assert.Equal("terminal", b.String("theme"));
             Assert.Equal(70.0, b.Double("warnCPU"));
@@ -57,6 +58,72 @@ public class PrefsTests
         }
         finally { File.Delete(f); }
     }
+
+    static void InFolder(Action<string> test)
+    {
+        var dir = Directory.CreateTempSubdirectory("fusebox-prefs-").FullName;
+        try { test(Path.Combine(dir, "settings.json")); }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void DamagedFileFallsBackToTheLastGoodCopy() => InFolder(f =>
+    {
+        File.WriteAllText(f, "{\"theme\":\"terminal\"}");
+        var a = new PrefStore(f);
+        a.Set("warnCPU", 70.0); a.Flush();                       // the first save of a run keeps what was there as .bak
+        Assert.Contains("terminal", File.ReadAllText(f + ".bak"));
+        File.WriteAllText(f, "\0\0\0");
+        var b = new PrefStore(f);
+        Assert.Equal("terminal", b.String("theme"));
+        Assert.True(File.Exists(f + ".corrupt"));
+        Assert.Equal("terminal", new PrefStore(f).String("theme"));   // and the file is whole again
+    });
+
+    [Fact]
+    public void DamagedFileWithoutACopyStartsEmptyAndIsKept() => InFolder(f =>
+    {
+        File.WriteAllText(f, "");
+        var a = new PrefStore(f);
+        Assert.False(a.IsSet("theme"));
+        Assert.Equal(0, a.Int("keepDays"));                      // unknown choice: never delete old history by default
+        a.Set("theme", "minimal"); a.Flush();
+        Assert.Equal("minimal", new PrefStore(f).String("theme"));
+        Assert.True(File.Exists(f + ".corrupt"));
+        Assert.False(File.Exists(f + ".bak"));                   // nothing good to keep
+    });
+
+    [Fact]
+    public void MissingFileIsAFirstStart() => InFolder(f =>
+    {
+        var a = new PrefStore(f);
+        Assert.False(File.Exists(f + ".corrupt"));
+        Assert.Equal(30, a.Int("keepDays"));
+        a.Set("theme", "minimal"); a.Flush();
+        Assert.Equal("minimal", new PrefStore(f).String("theme"));
+    });
+
+    [Fact]
+    public void UnreadableFileIsNeverOverwritten() => InFolder(f =>
+    {
+        Directory.CreateDirectory(f);                            // reading a folder as a file fails everywhere, like a locked file
+        var a = new PrefStore(f);
+        Assert.Equal(0, a.Int("keepDays"));
+        a.Set("theme", "minimal"); a.Flush();
+        Assert.Equal("minimal", a.String("theme"));
+        Assert.True(Directory.Exists(f));
+        Assert.False(File.Exists(f + ".tmp"));
+    });
+
+    [Fact]
+    public void ChangesAreWrittenOnceAMomentLater() => InFolder(f =>
+    {
+        var a = new PrefStore(f);
+        for (int i = 0; i < 80; i++) a.Set("brightMaster", i);
+        Assert.Equal(79, a.Int("brightMaster"));                 // in memory at once
+        for (int i = 0; i < 100 && !File.Exists(f); i++) Thread.Sleep(50);
+        Assert.Equal(79, new PrefStore(f).Int("brightMaster"));
+    });
 
     [Fact]
     public void ExportImportRoundTripSkipsLocalKeys()

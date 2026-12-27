@@ -6,7 +6,7 @@ using static Fusebox.Core.Strings;
 namespace Fusebox.App.Settings;
 
 /// <summary>
-/// Settings › Tray icon (the Mac's "Menu bar", FEATURES.md §9.11): six icon styles with previews, one icon per measurement,
+/// Settings › Tray icon (the Mac's "Menu bar", FEATURES.md §9.11): six icon styles with previews,
 /// which measurements (max 4), what a click opens, and what the panel or menu contains.
 /// </summary>
 public sealed partial class TraySettingsPage : Page
@@ -26,8 +26,6 @@ public sealed partial class TraySettingsPage : Page
         styles.Children.Add(Parts.TrayStyleCards());
         styles.Children.Add(dockNote);
         Body.Children.Add(Block(styles));
-        var split = Card("Each measurement in its own spot (max. 3)", "", Toggle("menubarSplit"), "");
-        Body.Children.Add(split);
 
         Body.Children.Add(Section("Measurements in the tray (max. 4)"));
         Body.Children.Add(Block(MetricsEditor.Create("menubarMetrics", limit: 4)));
