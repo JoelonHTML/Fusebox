@@ -72,6 +72,22 @@ internal static unsafe class Displays
         return skip;
     }
 
+    /// <summary>Is a laptop panel on now? True when Windows doesn't say, and on a PC with a battery (some laptops report their panel as an external screen).</summary>
+    public static bool HasBuiltIn()
+    {
+        SYSTEM_POWER_STATUS s;
+        if (!GetSystemPowerStatus(&s) || (s.BatteryFlag & 128 /* no battery */) == 0) return true;
+        uint np = 0, nm = 0;
+        if (GetDisplayConfigBufferSizes(2, &np, &nm) != 0) return true;
+        var paths = new byte[np * PathSize + 8]; var modes = new byte[nm * ModeSize + 8];
+        fixed (byte* pp = paths) fixed (byte* pm = modes)
+        {
+            if (QueryDisplayConfig(2, &np, pp, &nm, pm, IntPtr.Zero) != 0) return true;
+            for (uint i = 0; i < np; i++) if (DisplayMap.IsBuiltIn(*(uint*)(pp + i * PathSize + 36))) return true;
+        }
+        return false;
+    }
+
     // DISPLAYCONFIG_DEVICE_INFO_HEADER: type u32 @0, size u32 @4, adapter luid 8 @8, id u32 @16
     static void Header(byte* b, uint type, uint size, byte* luid, uint id)
     {

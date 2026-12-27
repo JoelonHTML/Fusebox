@@ -8,7 +8,7 @@ using static Fusebox.Core.Strings;
 namespace Fusebox.App;
 
 /// <summary>
-/// System tray icon (Shell_NotifyIconW) with a hidden message-only window; the Windows counterpart of the Mac menu bar item.
+/// System tray icon (Shell_NotifyIconW) with a hidden window (top-level: a message-only window never hears that Explorer restarted); the Windows counterpart of the Mac menu bar item.
 /// Left click = flyout (<see cref="TrayFlyout"/>), right click = menu (status, Open, Settings, Quit). The window procedure is an [UnmanagedCallersOnly]
 /// function pointer (AOT-safe, no delegates to keep alive). Everything runs on the UI thread.
 /// </summary>
@@ -17,13 +17,13 @@ public sealed unsafe partial class Tray : IDisposable
     const uint WM_APP_TRAY = 0x8001, WM_LBUTTONUP = 0x202, WM_RBUTTONUP = 0x205, WM_CONTEXTMENU = 0x7B;
     const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
     const uint CmdOpen = 1, CmdQuit = 2, CmdSettings = 3, CmdStatus = 4, CmdCheckup = 5, CmdSetup = 6, CmdBlack = 7, CmdValue = 100;
-    static readonly nint HwndMessage = -3;
 
     static Tray? instance;                 // the window procedure is static; there is one tray icon per process
     readonly uint taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
     nint hwnd, icon;
     string tip = "";
     bool added;
+    int retries;                           // adds tried again after a failure (a busy sign-in)
     TrayFlyout? flyout;
     uint[]? lastPixels;                    // the icon image now shown: the HICON is rebuilt only when this changes
     bool lightTaskbar;
@@ -45,7 +45,7 @@ public sealed unsafe partial class Tray : IDisposable
                 lpszClassName = cls,
             };
             RegisterClassExW(&wc);
-            hwnd = CreateWindowExW(0, cls, cls, 0, 0, 0, 0, 0, HwndMessage, 0, wc.hInstance, 0);
+            hwnd = CreateWindowExW(0x80 /* TOOLWINDOW */, cls, cls, 0x80000000 /* WS_POPUP, never shown */, 0, 0, 0, 0, 0, 0, wc.hInstance, 0);
         }
         int size = GetSystemMetrics(49 /* SM_CXSMICON */);
         fixed (char* path = Path.Combine(AppContext.BaseDirectory, "Assets", "FuseboxBars.ico"))
@@ -80,9 +80,23 @@ public sealed unsafe partial class Tray : IDisposable
         else if (!visible && added) { Notify(NIM_DELETE); added = false; }
     }
 
-    void Add()
+    /// <summary>Also fine when the icon is there already (an add that timed out, TaskbarCreated after a scaling change): a second NIM_ADD would fail then.</summary>
+    void Add() => added = Notify(NIM_MODIFY) || Notify(NIM_ADD);
+
+    void AddSun()
     {
-        added = Notify(NIM_ADD);
+        if (sunIcon == 0) MakeSun();
+        sunAdded = SunNotify(NIM_MODIFY) || SunNotify(NIM_ADD);
+    }
+
+    /// <summary>The taskbar didn't take an icon (not ready yet at sign-in): try again at the next samples, about a minute long.</summary>
+    void Retry()
+    {
+        bool icon = !added && Prefs.Str("menubarStyle") != "off", sun = !sunAdded && Prefs.Bool("brightnessMenu");
+        if (!icon && !sun || retries >= 30) return;
+        retries++;
+        if (icon) { Add(); if (added) App.TrayIsBack(); }
+        if (sun) AddSun();
     }
 
     // ---- brightness sun (uID 2; Mac: its own menu bar item) ----
@@ -93,7 +107,7 @@ public sealed unsafe partial class Tray : IDisposable
     /// <summary>Show or remove the brightness sun next to the Fusebox icon.</summary>
     public void SetSun(bool on)
     {
-        if (on && !sunAdded) { if (sunIcon == 0) MakeSun(); sunAdded = SunNotify(NIM_ADD); }
+        if (on && !sunAdded) AddSun();
         else if (!on && sunAdded) { SunNotify(NIM_DELETE); sunAdded = false; }
     }
 
@@ -127,6 +141,7 @@ public sealed unsafe partial class Tray : IDisposable
     /// </summary>
     void OnSampled()
     {
+        Retry();
         if (App.Live.Last is not { } s || double.IsNaN(s.Cpu)) return;
         string style = Prefs.Str("menubarStyle");
         if (style == "off") return;
@@ -255,7 +270,7 @@ public sealed unsafe partial class Tray : IDisposable
         if (cmd == CmdOpen) App.ShowMain();
         else if (cmd == CmdCheckup) App.ShowMain("Checkup");
         else if (cmd == CmdSetup) Boot.ShowSetup();
-        else if (cmd == CmdBlack) Blackout.Toggle();
+        else if (cmd == CmdBlack) Blackout.Toggle(fromUi: true);
         else if (cmd == CmdSettings) Settings.SettingsWindow.Open();
         else if (cmd == CmdQuit) App.Quit();
     }
@@ -278,10 +293,12 @@ public sealed unsafe partial class Tray : IDisposable
                 }
                 if (msg == t.taskbarCreated)   // Explorer restarted: put the icons back
                 {
-                    if (t.added) t.Add();
-                    if (t.sunAdded) t.sunAdded = t.SunNotify(NIM_ADD);
+                    t.retries = 0;
+                    if (Prefs.Str("menubarStyle") != "off") t.Add();
+                    if (Prefs.Bool("brightnessMenu")) t.AddSun();
                     return 0;
                 }
+                if (msg == 0x10 /* WM_CLOSE */) return 0;   // from another program: the icons need this window
             }
         }
         catch { }

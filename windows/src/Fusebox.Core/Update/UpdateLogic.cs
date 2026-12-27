@@ -107,6 +107,18 @@ public static class UpdateLogic
         return best;
     }
 
+    /// <summary>
+    /// What an automatic check does: the newest release without the one that failed to install (<paramref name="failedBuild"/>). When nothing else
+    /// is newer than <paramref name="current"/> but the failed one is, that one is offered with Install = false: shown, not installed by itself.
+    /// </summary>
+    public static (UpdateOffer? Offer, bool Install) PickAutomatic(string? json, string arch, long current, long failedBuild, string repo = Repo, bool? requireSig = null)
+    {
+        var offer = PickUpdate(json, arch, repo, failedBuild, requireSig);
+        if (failedBuild > 0 && (offer == null || offer.Build <= current)
+            && PickUpdate(json, arch, repo, 0, requireSig) is { } failed && failed.Build > current) return (failed, false);
+        return (offer, true);
+    }
+
     static (Uri? Url, string? Sha256) Asset(JsonArray assets, string name, string repo)
     {
         foreach (var a in assets)

@@ -19,7 +19,10 @@ public partial class App : Application
     {
         Main = new MainWindow();
         Live.Watched = () => Main is { NobodyLooks: false } && (Main.IsOnScreen || (Tray?.FlyoutOpen ?? false));
-        Main.Activate();
+        // Started at login: the window isn't shown at all (no flash, no stolen focus); Boot puts it on the taskbar when there is no tray icon.
+        // Without a window on screen, closing Settings must not end the app.
+        if (Boot.Background && !Boot.NeedsSetup) DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
+        else Main.Activate();
         Live.Start();
         // Tray icon unless its style is "off" (Mac menubarStyle). Prefs never allows it off together with the taskbar button.
         // The brightness sun lives in the same tray window, so the tray also exists for it alone.
@@ -35,6 +38,7 @@ public partial class App : Application
                 bool on = Prefs.Str("menubarStyle") != "off";
                 if (on && Tray == null) Tray = new Tray();
                 else Tray?.SetVisible(on);
+                if (!on && !Main.AppWindow.IsVisible) ToTaskbar();   // it was hidden to the icon that just went
             });
         };
         Boot.OnLaunched();
@@ -183,7 +187,32 @@ public partial class App : Application
         Main.AppWindow.Show();
         if (Main.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
         Main.Activate();
+        SettingsNative.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(Main));   // Activate alone leaves an open window behind other apps
         Live.Refresh();
+    }
+
+    /// <summary>Main window minimized with a taskbar button, without taking the focus: the way back when there is no tray icon.</summary>
+    public static void ToTaskbar()
+    {
+        if (Main == null) return;
+        Main.AppWindow.IsShownInSwitchers = true;   // also with "dockIcon" off: the tray icon may be missing because Windows refused it
+        if (!Main.AppWindow.IsVisible)
+        {
+            parked = true;
+            SettingsNative.ShowWindow(WinRT.Interop.WindowNative.GetWindowHandle(Main), 7 /* SW_SHOWMINNOACTIVE: straight to minimized, no flash */);
+        }
+        else if (Main.AppWindow.Presenter is OverlappedPresenter p) p.Minimize();
+    }
+
+    static bool parked;   // hidden window put on the taskbar by ToTaskbar
+
+    /// <summary>The tray icon came after all (<see cref="Tray"/> tried again): a window that only waited on the taskbar goes back to it.</summary>
+    public static void TrayIsBack()
+    {
+        if (Main == null) return;
+        if (parked && !Main.IsOnScreen) Main.AppWindow.Hide();
+        parked = false;
+        Main.AppWindow.IsShownInSwitchers = Prefs.Bool("dockIcon");
     }
 
     /// <summary>Main window on a tab (tray flyout tiles, notifications).</summary>
@@ -211,6 +240,8 @@ public partial class App : Application
     {
         if (Quitting) return;
         Quitting = true;
+        // Safety net: should a window or a log keep the process alive, end it anyway (an update waits for this process, and rolls back after 2 min)
+        _ = Task.Run(async () => { await Task.Delay(10_000); Environment.Exit(0); });
         if (!stopLogged) Logbook.Stop();
         Blackout.Shutdown();
         Live.Shutdown();

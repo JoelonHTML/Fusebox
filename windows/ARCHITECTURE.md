@@ -105,7 +105,8 @@ live and how a page uses them. Section numbers like §3.2 refer to FEATURES.md.
   (TranslationTransition, not in Low impact), Ctrl+1…5 and Ctrl+, , tooltips "Live  Ctrl+1". Two sizes: `liveSize` / `windowSize`
   ("w,h" DIPs, saved at the end of a user resize), `windowTopLeft` ("x,y" pixels); tab minimums grow only (0.2 s, top-left fixed);
   minimum 316×120; no maximize button (6 tabs + 2 caption buttons fit 316). Launch: Live, saved Live size and position if on a screen,
-  0.18 s fade. Close: `keepRunning` → hide to the tray (or minimize without a tray icon), else quit. `onTop`, `dockIcon` applied live.
+  0.18 s fade. Close: `keepRunning` → hide to the tray (or `App.ToTaskbar()` without a tray icon), else quit. Started with `--background`: not shown at all
+  until the first `App.ShowMain()`. `onTop`, `dockIcon` applied live.
 - Page transition: fade + 10 DIPs up in 0.22 s (skipped when `ThemeService.Motion` is false).
 
 ## 7. Settings window — `App/Settings/`
@@ -143,7 +144,7 @@ live and how a page uses them. Section numbers like §3.2 refer to FEATURES.md.
 
 ## 8. Tray — `App/Tray.cs`, `App/TrayFlyout.xaml(.cs)`
 
-- `Tray`: Shell_NotifyIcon; left click = flyout, right click = menu (status sentence, Open Fusebox, Settings…, Quit Fusebox);
+- `Tray`: Shell_NotifyIcon on a hidden top-level window (it must hear TaskbarCreated when Explorer restarts); left click = flyout, right click = menu (status sentence, Open Fusebox, Settings…, Quit Fusebox);
   `IconRect()` = the icon's screen rectangle. The icon bitmap/tooltip follows `LiveHub.Sampled` (redraw only on change).
 - `TrayFlyout`: 336 DIPs, padding 12, rows 10 apart, above the icon like Quick Settings (`Placement.Flyout`), themed (bg or Mica),
   tool window (no taskbar/Alt+Tab), closes on deactivate, height follows the content. Add rows in `Build()` with `AddRow(content,

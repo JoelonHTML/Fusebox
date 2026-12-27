@@ -28,7 +28,12 @@ public static partial class Brightness
     static BrightnessFlyout? flyout;
     static readonly Lock ddcGate = new();
     static readonly Dictionary<string, int> wanted = [];      // newest level asked per screen (older writes are skipped)
+    static readonly HashSet<string> missed = [];              // DDC screens whose level changed while the screens were being found again
+    static readonly SemaphoreSlim panelGate = new(1);         // one PowerShell for the laptop panel at a time
     static CancellationTokenSource? panelWrite, saveSoon;
+    static nint listener;                                     // hidden window that hears screen changes, only while brightness is on
+    static int layoutChange, lastFloor;
+    static readonly HashSet<string> ddcSeen = [];             // screens that answered DDC since the start
 
     public static IReadOnlyList<Screen> Screens => screens;
     public static bool On => Prefs.Bool("brightnessMenu");
@@ -48,8 +53,10 @@ public static partial class Brightness
         started = true;
         Prefs.Changed += k =>
         {
-            if (k is "brightnessMenu" or "brightMethod" or "brightMin") App.Main?.DispatcherQueue.TryEnqueue(Apply);
+            if (k is "brightnessMenu" or "brightMethod") App.Main?.DispatcherQueue.TryEnqueue(Apply);
+            else if (k == "brightMin") App.Main?.DispatcherQueue.TryEnqueue(ApplyFloor);
         };
+        lastFloor = Floor;
         Apply();
     }
 
@@ -62,10 +69,21 @@ public static partial class Brightness
             flyout?.Hide();
             foreach (var s in screens) { DestroyOverlay(s); s.Port?.Dispose(); }
             screens = [];
+            missed.Clear();
+            if (listener != 0) { DestroyWindow(listener); listener = 0; }
             ScreensChanged?.Invoke();
             return;
         }
+        if (listener == 0) listener = MakeListener();
         Rebuild();
+    }
+
+    /// <summary>"Lowest level" changed: only screens that are below it, or were held at the old one, are written; the others may have been set with their own buttons.</summary>
+    static void ApplyFloor()
+    {
+        int limit = Math.Max(Floor, lastFloor);
+        lastFloor = Floor;
+        foreach (var s in screens) if (s.Model.Kind != ScreenKind.Overlay && Actual(s) < limit) Write(s);
     }
 
     public static void Toggle()
@@ -87,6 +105,8 @@ public static partial class Brightness
         building = true;
         var forced = BrightnessMath.ParseKeys(Prefs.Str("brightMethod"));
         var old = screens.Where(s => s.Port != null).Select(s => s.Port!).ToList();
+        var ddc = ddcSeen.ToHashSet();
+        lock (ddcGate) { missed.UnionWith(wanted.Keys); wanted.Clear(); }   // not written yet: their port closes now, so after finding them again
         Task.Run(() =>
         {
             lock (ddcGate) foreach (var p in old) p.Dispose();   // reopened below; a monitor may have gone
@@ -97,6 +117,8 @@ public static partial class Brightness
             {
                 if (panels.TryGetValue(BrightnessMath.HardwareId(d.Key), out var p) && !forced.Contains(d.Key)) { found.Add((d, ScreenKind.Builtin, null, p)); continue; }
                 var port = forced.Contains(d.Key) ? null : DdcPort.Open(d.Monitor);
+                // A monitor that did DDC before is often deaf for a moment after a change; a dark layer over it would dim it twice
+                for (int i = 0; port == null && i < 3 && ddc.Contains(d.Key) && !forced.Contains(d.Key); i++) { Thread.Sleep(1000); port = DdcPort.Open(d.Monitor); }
                 found.Add(port != null ? (d, ScreenKind.Ddc, port, port.Percent) : (d, ScreenKind.Overlay, null, null));
             }
             App.Main?.DispatcherQueue.TryEnqueue(() => Finish(found));
@@ -116,6 +138,7 @@ public static partial class Brightness
         foreach (var (d, kind, port, level) in found)
         {
             n++;
+            if (kind == ScreenKind.Ddc) ddcSeen.Add(d.Key);
             int own = previous.TryGetValue(d.Key, out var p) ? p
                 : level is { } l ? BrightnessMath.OwnFromActual(l, m)
                 : saved.TryGetValue(d.Key, out var v) ? v : 100;
@@ -131,6 +154,9 @@ public static partial class Brightness
         foreach (var h in spare.Values) DestroyWindow(h);
         screens = next;
         ScreensChanged?.Invoke();
+        // Only levels moved meanwhile: the other monitors may have been set with their own buttons
+        foreach (var s in screens) if (missed.Contains(s.Model.Key)) Write(s);
+        missed.Clear();
         if (pending) { pending = false; Rebuild(); }
     }
 
@@ -163,6 +189,7 @@ public static partial class Brightness
             case ScreenKind.Overlay:
                 if (s.Overlay != 0) SetLayeredWindowAttributes(s.Overlay, 0, BrightnessMath.Alpha(v), 2);
                 break;
+            case ScreenKind.Ddc when building: missed.Add(s.Model.Key); break;   // its port is closed: Finish writes it
             case ScreenKind.Ddc when s.Port is { } port:
                 int target = Math.Max(v, Floor);
                 string key = s.Model.Key;
@@ -184,8 +211,8 @@ public static partial class Brightness
                 int level = Math.Max(v, Floor);
                 Task.Run(async () =>
                 {
-                    try { await Task.Delay(350, cts.Token); } catch { return; }
-                    Displays.SetPanel(level);
+                    try { await Task.Delay(350, cts.Token); await panelGate.WaitAsync(cts.Token); } catch { return; }   // a newer level is on its way
+                    try { Displays.SetPanel(level); } finally { panelGate.Release(); }
                 });
                 break;
         }
@@ -224,20 +251,34 @@ public static partial class Brightness
 
     static ushort overlayClass;
 
+    static unsafe void RegisterOverlayClass(nint inst, char* cls)
+    {
+        if (overlayClass != 0) return;
+        var wc = new WNDCLASSEXW
+        {
+            cbSize = (uint)sizeof(WNDCLASSEXW), hInstance = inst, lpszClassName = cls, hbrBackground = GetStockObject(4 /* BLACK_BRUSH */),
+            lpfnWndProc = (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&OverlayProc,
+        };
+        overlayClass = RegisterClassExW(&wc);
+    }
+
+    /// <summary>A real top-level window that is never shown: it hears screen changes, also when no screen has a dark layer (a message-only window doesn't).</summary>
+    static unsafe nint MakeListener()
+    {
+        var inst = GetModuleHandleW(null);
+        fixed (char* cls = "FuseboxDim")
+        {
+            RegisterOverlayClass(inst, cls);
+            return CreateWindowExW(0x80 /* TOOLWINDOW */ | 0x08000000 /* NOACTIVATE */, cls, cls, 0x80000000 /* WS_POPUP */, 0, 0, 0, 0, 0, 0, inst, 0);
+        }
+    }
+
     static unsafe nint MakeOverlay(Display d, byte alpha)
     {
         var inst = GetModuleHandleW(null);
         fixed (char* cls = "FuseboxDim")
         {
-            if (overlayClass == 0)
-            {
-                var wc = new WNDCLASSEXW
-                {
-                    cbSize = (uint)sizeof(WNDCLASSEXW), hInstance = inst, lpszClassName = cls, hbrBackground = GetStockObject(4 /* BLACK_BRUSH */),
-                    lpfnWndProc = (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&OverlayProc,
-                };
-                overlayClass = RegisterClassExW(&wc);
-            }
+            RegisterOverlayClass(inst, cls);
             const uint exStyle = 0x80000 /* LAYERED */ | 0x20 /* TRANSPARENT: clicks go through */ | 0x8 /* TOPMOST */ | 0x80 /* TOOLWINDOW */ | 0x08000000 /* NOACTIVATE */;
             var h = CreateWindowExW(exStyle, cls, cls, 0x80000000 /* WS_POPUP */, d.X, d.Y, d.Width, d.Height, 0, 0, inst, 0);
             if (h == 0) return 0;
@@ -252,29 +293,34 @@ public static partial class Brightness
 
     static void DestroyOverlay(Screen s) { if (s.Overlay != 0) { DestroyWindow(s.Overlay); s.Overlay = 0; } }
 
-    /// <summary>The layers are real top-level windows, so they hear screen changes (the tray's message-only window doesn't): find the screens again.</summary>
+    /// <summary>Of the layers and the hidden listener: clicks go through, and a screen change finds the screens again.</summary>
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static nint OverlayProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
         try
         {
             if (msg == 0x84 /* WM_NCHITTEST */) return -1;   // HTTRANSPARENT
-            if (msg == 0x7E /* WM_DISPLAYCHANGE */ && screens.Count > 0 && screens[0].Overlay == hwnd)
+            if (msg == 0x7E /* WM_DISPLAYCHANGE */ && hwnd == listener)
                 App.Main?.DispatcherQueue.TryEnqueue(() => _ = RebuildLater());
         }
         catch { }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    /// <summary>Windows announces a new screen layout in a few steps: wait a moment.</summary>
-    static async Task RebuildLater() { await Task.Delay(800); Rebuild(); }
+    /// <summary>Windows announces a new screen layout in a few steps: wait until it has been quiet for a moment.</summary>
+    static async Task RebuildLater()
+    {
+        int mine = ++layoutChange;
+        await Task.Delay(800);
+        if (mine == layoutChange) Rebuild();
+    }
 
-    /// <summary>Opening the flyout: did screens come or go (no layer heard it, e.g. without dimmed screens)? Then look again.</summary>
+    /// <summary>Opening the flyout: did screens come, go or change after all (also a new monitor handle)? Then look again.</summary>
     public static void CheckScreens()
     {
         if (!On || building) return;
         var now = Displays.List();
-        if (now.Count != screens.Count || now.Any(d => !screens.Any(s => s.Display.Key == d.Key && s.Display.X == d.X && s.Display.Y == d.Y && s.Display.Width == d.Width)))
+        if (now.Count != screens.Count || now.Any(d => !screens.Any(s => s.Display == d)))
             Rebuild();
     }
 

@@ -9,7 +9,7 @@ namespace Fusebox.App;
 /// <summary>
 /// Global shortcuts. "hotkey" (Prefs "hotkeyCode" = virtual key, −1 = off; "hotkeyMods" = MOD_* flags; default Ctrl+Alt+F) shows or hides
 /// the main window; "blackToggle", "blackOn" and "blackOff" (off by default) turn the black screen (<see cref="Blackout"/>) on and off.
-/// RegisterHotKey posts WM_HOTKEY to a hidden message-only window of our own (like the tray icon's), so the shortcuts never depend on the
+/// RegisterHotKey posts WM_HOTKEY to a hidden message-only window of our own, so the shortcuts never depend on the
 /// WinUI window and its message handling. A key needs Ctrl or Alt, except F13–F24, Pause and Scroll Lock (<see cref="HotkeyLogic.Valid"/>).
 /// </summary>
 public static unsafe partial class Hotkey
@@ -22,6 +22,7 @@ public static unsafe partial class Hotkey
         ("blackOn", 0x4644, () => Blackout.Set(true)),
         ("blackOff", 0x4645, () => Blackout.Set(false)),
     ];
+    const int EscapeId = 0x4646;
     static nint hwnd, mainHwnd;
     static Window? window;
     static bool suspended;
@@ -76,6 +77,15 @@ public static unsafe partial class Hotkey
         Changed?.Invoke();
     }
 
+    /// <summary>Esc turns the black screen off, only while <see cref="Blackout"/> asks for it (no other way back). True when Windows gave it to us.</summary>
+    public static bool CatchEscape(bool on)
+    {
+        if (hwnd == 0) return false;
+        if (on) return SettingsNative.RegisterHotKey(hwnd, EscapeId, SettingsNative.MOD_NOREPEAT, 0x1B /* VK_ESCAPE */);
+        SettingsNative.UnregisterHotKey(hwnd, EscapeId);
+        return false;
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static nint WndProc(nint h, uint msg, nuint wParam, nint lParam)
     {
@@ -83,6 +93,7 @@ public static unsafe partial class Hotkey
         {
             if (msg == SettingsNative.WM_HOTKEY)
             {
+                if ((int)wParam == EscapeId) { window?.DispatcherQueue.TryEnqueue(() => Blackout.Set(false)); return 0; }
                 foreach (var s in Slots)
                     if ((int)wParam == s.Id) { var run = s.Run; window?.DispatcherQueue.TryEnqueue(() => run()); return 0; }
             }
@@ -100,7 +111,7 @@ public static unsafe partial class Hotkey
         if (aw.IsVisible && !minimized && SettingsNative.GetForegroundWindow() == mainHwnd)
         {
             // Hide to the tray; without a tray icon minimize, so the taskbar button stays (never unreachable).
-            if (App.Tray is { Visible: true }) aw.Hide(); else if (aw.Presenter is OverlappedPresenter op) op.Minimize();
+            if (App.Tray is { Visible: true }) aw.Hide(); else App.ToTaskbar();
             return;
         }
         aw.Show();

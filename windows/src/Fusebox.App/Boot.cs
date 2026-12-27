@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Fusebox.Core;
-using Microsoft.UI.Windowing;
 
 namespace Fusebox.App;
 
@@ -28,7 +27,7 @@ public static class Boot
         IconRefresh.BeforeUi();
     }
 
-    /// <summary>App.OnLaunched, after App.Main exists, activated and Live started.</summary>
+    /// <summary>App.OnLaunched, after App.Main exists (activated, unless started at login) and Live started.</summary>
     public static void OnLaunched()
     {
         var main = App.Main!;
@@ -42,12 +41,8 @@ public static class Boot
         Updater.Start();
         Task.Run(() => Uninstaller.EnsureRegistered());   // keeps the version in Windows' Installed apps current
         if (NeedsSetup) ShowSetup();
-        else if (Background)
-        {
-            // Started at login: no window in your face. With the tray icon on it hides there, otherwise it is minimized.
-            if ((Prefs.Str("menubarStyle") != "off")) main.AppWindow.Hide();
-            else if (main.AppWindow.Presenter is OverlappedPresenter p) p.Minimize();
-        }
+        // Started at login: no window in your face. It wasn't shown; without a tray icon (off, or Windows didn't take it yet) it is minimized.
+        else if (Background && App.Tray is not { Visible: true }) App.ToTaskbar();
         // Still running after 3 s = this build starts: confirms an update (no rollback) and removes its leftovers.
         var t = App.Main!.DispatcherQueue.CreateTimer();
         t.Interval = TimeSpan.FromSeconds(3);

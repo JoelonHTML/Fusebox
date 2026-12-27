@@ -394,6 +394,6 @@ public sealed partial class MainWindow : Window
         if (!Prefs.Bool("keepRunning")) { App.Quit(); return; }
         e.Cancel = true;
         if (App.Tray is { Visible: true }) sender.Hide();
-        else if (sender.Presenter is OverlappedPresenter p) p.Minimize();
+        else App.ToTaskbar();
     }
 }
