@@ -40,6 +40,7 @@ public static class CheckupData
             var (from, to) = Periods.Range(p, now);
             var crashes = CrashAnalysis.Build(CrashEvents(), from, to);
             var report = Analysis.Build(p, now, days, prev, Environment.ProcessorCount, crashes);
+            DayLoader.Trim(now);
             var ctx = new TipContext
             {
                 UptimeDays = CheckupReaderSafe(() => CheckupReader.UptimeDays()), RestartDays = restartDays,

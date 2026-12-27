@@ -41,7 +41,9 @@ internal static unsafe class Displays
                     { num = *(uint*)(mode + 40); den = *(uint*)(mode + 44); }
                 }
                 var name = TargetName(path + 20, tgtId);
-                var (nw, nh, maxHz) = Modes(SourceName(path, srcId), name);
+                var (pw, ph) = Preferred(path + 20, tgtId);
+                var (nw, nh) = RefreshMath.Native(pw, ph, w, h);
+                int maxHz = RefreshMath.Top(Modes(SourceName(path, srcId), name, h > w), w, h);
                 var (hdr, bits) = Color(path + 20, tgtId);
                 res.Add(new DisplayInfo(name, DisplayMap.Connection(tech), w, h, DisplayMap.Hz(num, den), hdr, tech, nw, nh, maxHz, Scale(px, py), bits));
             }
@@ -105,26 +107,23 @@ internal static unsafe class Displays
         return DisplayConfigGetDeviceInfo(b) == 0 ? new string((char*)(b + 20)) : null;
     }
 
-    /// <summary>Largest mode the monitor supports (native) and the highest refresh at that size. DEVMODEW: dmSize u16 @68, bits @168 (unused), width @172, height @176, frequency @184.</summary>
-    static readonly Dictionary<string, (int, int, double)> modeCache = new();   // the list only changes with another monitor: key = GDI name + monitor name
-
-    static (int W, int H, double Hz) Modes(string? gdiName, string monitor)
+    /// <summary>DISPLAYCONFIG_TARGET_PREFERRED_MODE (80 bytes): header 20, width @20, height @24, signal info @32. (0, 0) when unknown.</summary>
+    static (int W, int H) Preferred(byte* luid, uint id)
     {
-        if (gdiName == null) return (0, 0, 0);
-        lock (modeCache) if (modeCache.TryGetValue(gdiName + "|" + monitor, out var c)) return c;
-        byte* dm = stackalloc byte[220];
-        int bw = 0, bh = 0; uint hz = 0;
-        for (uint i = 0; i < 4000; i++)
-        {
-            new Span<byte>(dm, 220).Clear();
-            *(ushort*)(dm + 68) = 220;
-            if (!EnumDisplaySettingsEx(gdiName, i, dm, 0)) break;
-            int w = *(int*)(dm + 172), h = *(int*)(dm + 176); uint f = *(uint*)(dm + 184);
-            if ((long)w * h > (long)bw * bh) { bw = w; bh = h; hz = f; }
-            else if (w == bw && h == bh && f > hz) hz = f;
-        }
-        lock (modeCache) modeCache[gdiName + "|" + monitor] = (bw, bh, hz);
-        return (bw, bh, hz);
+        byte* b = stackalloc byte[80];
+        Header(b, 3, 80, luid, id);
+        return DisplayConfigGetDeviceInfo(b) == 0 ? (*(int*)(b + 20), *(int*)(b + 24)) : (0, 0);
+    }
+
+    // The list only changes with another monitor or when the screen is turned: key = GDI name, monitor name, upright.
+    static readonly Dictionary<(string, string, bool), List<RefreshMode>> modeCache = new();
+
+    static List<RefreshMode> Modes(string? gdiName, string monitor, bool upright)
+    {
+        if (gdiName == null) return [];
+        lock (modeCache) if (modeCache.TryGetValue((gdiName, monitor, upright), out var c)) return c;
+        var modes = RefreshRate.Modes(gdiName);
+        lock (modeCache) return modeCache[(gdiName, monitor, upright)] = modes;
     }
 
     /// <summary>DPI scaling in percent of the monitor at the source's desktop position; null when unknown.</summary>

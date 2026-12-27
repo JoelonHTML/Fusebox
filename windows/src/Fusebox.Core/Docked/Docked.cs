@@ -7,12 +7,13 @@ namespace Fusebox.Core.Docked;
 /// One USB device; the tree is flattened depth-first, Depth = indentation. Bps/MaxBps = link now / capable of (bit/s, 0 = unknown).
 /// Path = port numbers from the root hub ("0/3/2"), never an instance id (those can contain serial numbers).
 /// Connectable = the root port is a user-reachable connector (USB_PORT_PROPERTIES), null = unknown.
+/// Companion = port number of the other half of the same connector (a USB 3 hub is two devices: one on a USB 2 port, one on a USB 3 port), 0 = unknown.
 /// Raw = a few plain device properties for "All values"; run through <see cref="RawFilter"/> before showing.
 /// </summary>
 public sealed record UsbNode(string Name, string? Maker, int Depth, bool IsHub, string? Speed, string? Max, bool Slow, bool? TypeC,
     long Bps = 0, long MaxBps = 0, int? Vid = null, int? Pid = null, int Class = -1, int? Ma = null, bool? Connectable = null,
-    string Path = "", int Root = 0, IReadOnlyList<(string Key, string Value)>? Raw = null);
-/// <summary>Tech = DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY. Native/MaxHz from the mode list, Scale = DPI scaling in percent, Bits = bits per channel.</summary>
+    string Path = "", int Root = 0, IReadOnlyList<(string Key, string Value)>? Raw = null, int Companion = 0);
+/// <summary>Tech = DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY. Native = the size the monitor prefers (0 = unknown), MaxHz = the highest rate at the current size, Scale = DPI scaling in percent, Bits = bits per channel.</summary>
 public sealed record DisplayInfo(string Name, string Connection, int Width, int Height, double Hz, bool? Hdr,
     uint Tech = 0, int NativeW = 0, int NativeH = 0, double MaxHz = 0, int? Scale = null, int? Bits = null);
 /// <summary>Kind = <see cref="BtKind"/> id ("" unknown).</summary>
@@ -29,22 +30,23 @@ public sealed record DockedSnapshot(PowerInfo Power, IReadOnlyList<UsbNode> Usb,
 public static class UsbSpeed
 {
     public const uint FlagRunsSuper = 1, FlagCapableSuper = 2, FlagRunsSuperPlus = 4, FlagCapableSuperPlus = 8;
-    public const uint ProtoUsb300 = 4;
 
-    /// <summary>speed = USB_DEVICE_SPEED (0 low, 1 full, 2 high, 3 super); flags = EX_V2 Flags; protocols = SupportedUsbProtocols.</summary>
-    public static (string Now, string Max, bool Slow) Describe(int speed, uint flags, uint protocols)
+    /// <summary>speed = USB_DEVICE_SPEED (0 low, 1 full, 2 high, 3 super); flags = EX_V2 Flags (about the device; its protocols field is about the port).</summary>
+    public static (string Now, string Max, bool Slow) Describe(int speed, uint flags, bool hub = false)
     {
-        var (now, max) = Ranks(speed, flags, protocols);
+        var (now, max) = Ranks(speed, flags, hub);
         return (Name(now), Name(max), max > now);
     }
 
     /// <summary>Rank now / capable: 0 low, 1 full, 2 high, 3 SuperSpeed, 4 SuperSpeed+.</summary>
-    public static (int Now, int Max) Ranks(int speed, uint flags, uint protocols)
+    public static (int Now, int Max) Ranks(int speed, uint flags, bool hub = false)
     {
         int now = speed switch { 0 => 0, 1 => 1, 2 => 2, 3 => 3, _ => 2 };
+        if ((flags & FlagRunsSuper) != 0) now = Math.Max(now, 3);   // some stacks say "high speed" for every USB 3 device
         if ((flags & FlagRunsSuperPlus) != 0) now = 4;
+        if (hub && now <= 2) return (now, now);   // the USB 2 half of a USB 3 hub: its other half runs at full speed beside it
         int max = now;
-        if ((flags & FlagCapableSuper) != 0 || (protocols & ProtoUsb300) != 0) max = Math.Max(max, 3);
+        if ((flags & FlagCapableSuper) != 0) max = Math.Max(max, 3);
         if ((flags & FlagCapableSuperPlus) != 0) max = 4;
         return (now, max);
     }
@@ -100,6 +102,12 @@ public static class BtBattery
 {
     /// <summary>PnP property {104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2: a byte 0..100; anything else = unknown.</summary>
     public static int? Parse(byte[]? raw) => raw is { Length: >= 1 } && raw[0] <= 100 ? raw[0] : null;
+
+    /// <summary>The device address inside a PnP id ("BTHENUM\DEV_AABBCCDDEEFF\…" or "BTHENUM\{0000111E-…}…\…&amp;AABBCCDDEEFF_C00000000"), only to match
+    /// a headset with its hands-free service; never shown or logged. Null when there is none.</summary>
+    public static string? Address(string id) =>
+        System.Text.RegularExpressions.Regex.Match(id, @"(?:\\DEV_|&)([0-9A-F]{12})(?:[_\\]|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
+            ? m.Groups[1].Value.ToUpperInvariant() : null;
 }
 
 public static class AudioMap

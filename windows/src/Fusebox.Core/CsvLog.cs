@@ -17,6 +17,8 @@ public static class CsvLog
     public const string BatteryFile = "battery-health.csv";
     /// <summary>Day files removed by <see cref="Prune"/> (battery-health.csv is never pruned).</summary>
     public static readonly string[] DayPrefixes = ["meterkast", "apps", "peaks", "self", "logboek"];
+    /// <summary>ping_ms when no response time was measured (check off, just started); empty = measured, no answer.</summary>
+    public const string NotMeasured = "-";
     const double GiB = 1073741824, GB = 1e9;
 
     public static string Stamp(DateTime t) => t.ToString("yyyy-MM-dd HH:mm:ss", Culture);
@@ -179,7 +181,8 @@ public static class CsvLog
 
     /// <summary>
     /// §5.4 minute aggregation: mean CPU and RAM GB, highest pressure, mean temperature (non-empty only), last disk free/total, mean ping and down/up rate;
-    /// offline = the ping column exists but fewer than half the samples have a ping; wifiDrop = any wifi_dbm 0; mean of negative Wi-Fi values.
+    /// offline = from the file's first answer on, fewer than half the samples of a minute that measured the ping have an answer (a file without
+    /// any answer: check off, or a Fusebox that didn't measure it yet); wifiDrop = any wifi_dbm 0; mean of negative Wi-Fi values.
     /// </summary>
     public static List<Minute> ReadMinutes(string csv)
     {
@@ -188,11 +191,13 @@ public static class CsvLog
         int cpu = t.Col("cpu_pct"), ping = t.Col("ping_ms"), wifi = t.Col("wifi_dbm");
         if (cpu < 0) return result;
         static double Mean(List<double> v) { var ok = v.Where(double.IsFinite).ToList(); return ok.Count == 0 ? double.NaN : ok.Average(); }
+        var firstAnswer = t.Rows.Find(r => r[0].Length >= 16 && double.IsFinite(t.Num(r, ping)))?[0][..16];
         foreach (var g in t.Rows.Where(r => r[0].Length >= 16 && double.IsFinite(t.Num(r, cpu))).GroupBy(r => r[0][..16]))
         {
             if (!DateTime.TryParseExact(g.Key, "yyyy-MM-dd HH:mm", Culture, DateTimeStyles.None, out var time)) continue;
             var rows = g.ToList();
             var pings = rows.Select(r => t.Num(r, ping)).ToList();
+            int measured = rows.Count(r => t.Text(r, "ping_ms") != NotMeasured);
             var wifis = rows.Select(r => t.Num(r, wifi)).ToList();
             result.Add(new Minute(time,
                 Mean(rows.Select(r => t.Num(r, cpu)).ToList()),
@@ -202,7 +207,7 @@ public static class CsvLog
                 rows.Select(r => t.Num(r, "schijf_vrij_gb")).LastOrDefault(double.IsFinite, double.NaN),
                 rows.Select(r => t.Num(r, "schijf_totaal_gb")).LastOrDefault(double.IsFinite, double.NaN),
                 Mean(pings),
-                ping >= 0 && pings.Count(double.IsFinite) * 2 < rows.Count,
+                firstAnswer != null && string.CompareOrdinal(g.Key, firstAnswer) >= 0 && pings.Count(double.IsFinite) * 2 < measured,
                 wifis.Any(v => v == 0),
                 Mean(wifis.Where(v => v < 0).ToList()),
                 rows.Count,

@@ -7,7 +7,7 @@ namespace Fusebox.Platform.Checkup;
 /// <summary>
 /// Everything that starts with Windows (§5.B.1 on Windows): Run / RunOnce (HKCU, HKLM, WOW6432Node), the Startup folders, Task Scheduler logon
 /// tasks (schtasks /query /xml, parsed in Core) and auto-start services from other makers. State comes from Explorer\StartupApproved like
-/// Task Manager. Blocking: run on a background thread, once per page visit.
+/// Task Manager. Blocking: run on a background thread, at most once a minute.
 /// </summary>
 public static class StartupScanner
 {
@@ -110,7 +110,7 @@ public static class StartupScanner
                 {
                     var v = FileVersionInfo.GetVersionInfo(i.Exe);
                     if (i.Kind == StartupKind.Service) { if (v.CompanyName?.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase) == true) i.Name = ""; }
-                    else product = v.ProductName;
+                    else if (StartupParse.NamesProduct(i.Exe, v.CompanyName, Environment.GetFolderPath(Environment.SpecialFolder.Windows))) product = v.ProductName;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }

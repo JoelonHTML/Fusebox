@@ -119,5 +119,5 @@ public static class CheckupReader
 
     /// <summary>Works without admin.</summary>
     public static List<DiskInfo> Disks() =>
-        CheckupParsers.ParseDisks(PowerShell("Get-PhysicalDisk | Select-Object FriendlyName,MediaType,HealthStatus,Size | ConvertTo-Json", 30000));
+        CheckupParsers.ParseDisks(PowerShell("Get-PhysicalDisk | Select-Object DeviceId,FriendlyName,MediaType,HealthStatus,Size | ConvertTo-Json", 30000));
 }

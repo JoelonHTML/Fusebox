@@ -1,3 +1,4 @@
+using Fusebox.Core.Processes;
 using static Fusebox.Core.Strings;
 
 namespace Fusebox.Core.Checkup;
@@ -13,9 +14,9 @@ public static class Housekeeping
     // Names are matched case-insensitively as substrings of the app name (apps log) or process image name.
     public static readonly Job[] Jobs =
     [
-        new("Windows Search is indexing", ["searchindexer", "search indexer", "windows search"]),
+        new("Windows Search is indexing", ["searchindexer", "searchprotocolhost", "searchfilterhost", "search indexer", "windows search"]),
         new("OneDrive is syncing", ["onedrive"]),
-        new("Windows Update is installing updates", ["tiworker", "modules installer", "mousocoreworker", "usocoreworker", "update orchestrator", "wuauclt"]),
+        new("Windows Update is installing updates", ["tiworker", "trustedinstaller", "modules installer", "mousocoreworker", "usocoreworker", "update orchestrator", "wuauclt"]),
         new("Microsoft Defender is scanning", ["msmpeng", "antimalware service", "mpdefendercoreservice"]),
     ];
 
@@ -24,6 +25,9 @@ public static class Housekeeping
 
     public static string? JobFor(string name)
     {
+        // The apps log has our own names for these two (KnownProcesses); compared whole, another program may have them in its name.
+        if (name == KnownProcesses.FriendlyName("tiworker")) name = "tiworker";
+        else if (name == KnownProcesses.FriendlyName("msmpeng")) name = "msmpeng";
         foreach (var j in Jobs)
             foreach (var n in j.Names)
                 if (name.Contains(n, StringComparison.OrdinalIgnoreCase)) return j.Text;

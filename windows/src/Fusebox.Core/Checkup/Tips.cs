@@ -108,7 +108,7 @@ public static class Tips
             Add("runaway" + x.App, L("%@ used a full processor core for %@ (%@).", x.App, CheckupFmt.Mins(x.Minutes), CheckupFmt.Span(x.Start, x.End)), Stop(x.App));
 
         // Heavy or long-running apps (not Windows itself, not already a leak).
-        foreach (var a in r.All.Where(a => a.Name != "Windows" && !leaking.Contains(a.Name)
+        foreach (var a in r.All.Where(a => !a.Windows && !leaking.Contains(a.Name)
                      && (a.MemGb > 2 || (a.Minutes >= 30 && (a.MemGb > 0.3 || a.Cpu > 5)))).OrderByDescending(a => a.MemGb).Take(3))
         {
             if (a.MemGb > 2)

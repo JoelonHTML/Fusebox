@@ -55,6 +55,13 @@ public class CheckupTests
         Assert.Null(err);
         Assert.Single(disks);
         Assert.Equal(new DiskReliability("0", 12, 41, 0, 800), rel[0]);
+        var pc = CheckupParsers.ParseDisks("[{\"DeviceId\":\"0\",\"FriendlyName\":\"Old HDD\",\"MediaType\":\"HDD\"},{\"DeviceId\":\"1\",\"FriendlyName\":\"Good\",\"MediaType\":\"SSD\"},{\"DeviceId\":\"2\",\"FriendlyName\":\"Tired\",\"MediaType\":\"SSD\"}]");
+        var ssds = pc.Where(x => x.MediaType == "SSD").ToList();
+        List<DiskReliability> counters = [new("0", 0, 30, 99, 40000), new("1", 3, 30, 0, 500)];   // the hard disk comes first and has read errors
+        var worst = SsdCounters.Worst(ssds, counters)!;
+        Assert.Equal(("Good", 500L, false), (worst.Disk.Name, worst.Counters.PowerOnHours, worst.Counters.Bad));
+        Assert.Equal("Tired", SsdCounters.Worst(ssds, [.. counters, new("2", 85, null, null, null)])!.Disk.Name);
+        Assert.Null(SsdCounters.Worst(ssds, [new("0", 1, 1, 1, 1), new("1", null, null, null, null)]));
         Assert.Equal("boom", CheckupParsers.ParseSsd("{\"error\":\"boom\"}").Error);
         Assert.Equal(new BatteryHealth(85, 312), CheckupParsers.ParseBattery("{\"Full\":42500,\"Design\":50000,\"Cycles\":312}"));
         Assert.Null(CheckupParsers.ParseBattery("{\"Full\":null,\"Design\":null,\"Cycles\":null}")!.Percent);

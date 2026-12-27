@@ -52,7 +52,8 @@ internal static class CheckupShare
         int? cycles = last != null && double.IsFinite(last.BatteryCycles) ? (int)last.BatteryCycles : null;
         return () =>
         {
-            var minutes = DayLoader.LoadDays(b.Report.Period, b.Made).SelectMany(d => d.Minutes).ToList();   // cached per file: normally no re-read
+            var minutes = DayLoader.LoadDays(b.Report.Period, b.Made).SelectMany(d => d.Minutes).ToList();   // the minutes are cached per file
+            DayLoader.Trim(b.Made);
             return CheckupPdf.Build(new CheckupPdfInput(b.Report, b.Tips, Info(last, cpu), minutes, b.Made, startup, battery, cycles), CheckupReader.Identity());
         };
     }

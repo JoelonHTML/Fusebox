@@ -147,3 +147,6 @@
 "mostly %@" = "surtout %@";
 "of %@" = "sur %@";
 "upload %@" = "envoi %@";
+"at least %@" = "au moins %@";
+"Windows gives no details for this drive" = "Windows ne fournit pas de détails sur ce disque";
+"Windows Security" = "Sécurité Windows";

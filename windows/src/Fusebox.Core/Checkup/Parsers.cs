@@ -107,7 +107,7 @@ public static class CheckupParsers
                 media = media switch { "3" => "HDD", "4" => "SSD", "5" => "SCM", "0" => "", _ => media };
                 var health = Str(o["HealthStatus"]);
                 health = health switch { "0" => "Healthy", "1" => "Warning", "2" => "Unhealthy", _ => health };
-                return new DiskInfo(Str(o["FriendlyName"]), media, health, (long)(Num(o["Size"]) ?? 0));
+                return new DiskInfo(Str(o["FriendlyName"]), media, health, (long)(Num(o["Size"]) ?? 0), Str(o["DeviceId"]));
             }).ToList();
         }
         catch (System.Text.Json.JsonException) { return []; }

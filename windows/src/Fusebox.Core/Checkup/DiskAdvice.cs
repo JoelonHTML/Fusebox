@@ -4,8 +4,15 @@ namespace Fusebox.Core.Checkup;
 
 public enum Verdict { Safe, Careful, Keep, Unknown }
 
-/// <summary>One folder row of "What takes my disk space?" (§5.B.2).</summary>
-public sealed record DiskRow(string Title, string Path, long Bytes, List<(string Name, long Bytes)> Children, string? Key = null);
+/// <summary>One folder row of "What takes my disk space?" (§5.B.2). Partial = measuring took too long: there is more than this.</summary>
+public sealed record DiskRow(string Title, string Path, long Bytes, List<(string Name, long Bytes)> Children, string? Key = null, bool Partial = false);
+
+/// <summary>Reparse points: links to somewhere else (junctions, symlinks) must not be followed, but a OneDrive folder is one too and holds real files.</summary>
+public static class ReparseTag
+{
+    /// <summary>IO_REPARSE_TAG_CLOUD and its variants _1 … _F: a folder or file kept in sync by OneDrive or another cloud app.</summary>
+    public static bool IsCloud(uint tag) => (tag & 0xFFFF0FFF) == 0x9000001A;
+}
 
 /// <summary>Advice per folder (relative path first, then the last path component), Windows edition of the Mac table.</summary>
 public static class DiskAdvice
@@ -68,6 +75,7 @@ public static class DiskAdvice
     /// <summary>"Biggest inside: name 12.0 GB (can go) · …": up to 3 children over 100 MB, with their verdict label when they have advice.</summary>
     public static string? BiggestInside(DiskRow row, string relative)
     {
+        if (row.Partial) return null;   // the biggest one may not have been counted yet
         var big = row.Children.Where(c => c.Bytes > 100_000_000).OrderByDescending(c => c.Bytes).Take(3).ToList();
         if (big.Count == 0) return null;
         string Part((string Name, long Bytes) c) =>

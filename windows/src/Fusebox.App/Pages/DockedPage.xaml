@@ -11,7 +11,8 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <ContentPresenter Content="{TemplateBinding Content}"
+                        <!-- A background, or the empty part of the row does not hear clicks. -->
+                        <ContentPresenter Content="{TemplateBinding Content}" Background="Transparent"
                                           Padding="{TemplateBinding Padding}"
                                           HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />

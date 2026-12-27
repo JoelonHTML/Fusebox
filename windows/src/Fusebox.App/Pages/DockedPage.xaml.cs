@@ -3,6 +3,8 @@ using Fusebox.Platform.Docked;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.Devices.Enumeration;
 using static Fusebox.Core.Strings;
@@ -16,20 +18,19 @@ namespace Fusebox.App.Pages;
 /// </summary>
 public sealed partial class DockedPage : Page
 {
-    // USB device interfaces, Bluetooth classic endpoints, audio render endpoints, monitors.
+    // USB device interfaces; the other watchers (Bluetooth, audio, monitors) use selectors of Windows itself.
     const string UsbFilter = "System.Devices.InterfaceClassGuid:=\"{A5DCBF10-6530-11D2-901F-00C04FB951ED}\" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True";
-    const string BtFilter = "System.Devices.Aep.ProtocolId:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\"";
     static readonly string[] PrefKeys = ["dockedInternals", "dockedEmpty", "dockedDisplays", "dockedWireless", "dockedBytes"];
 
     readonly List<DeviceWatcher> watchers = new();
     readonly Dictionary<string, Button> buttons = new();
     DispatcherQueueTimer? debounce;
     int generation, watchSession;
-    bool reading, again, wide, pairedOpen, otherOpen;
+    bool reading, again, wide, pairedOpen, otherOpen, rawOpen;
     long lastRead;
     DockedSnapshot? snap;
     DockedView? view;
-    string lastSig = "";
+    string lastSig = "", lastHead = "";
     string? selected, refocus;
 
     public DockedPage() => InitializeComponent();
@@ -39,7 +40,7 @@ public sealed partial class DockedPage : Page
         debounce = DispatcherQueue.CreateTimer();
         debounce.Interval = TimeSpan.FromSeconds(0.6);
         debounce.IsRepeating = false;
-        debounce.Tick += (_, _) => Reload();
+        debounce.Tick += (_, _) => { if (OnScreen) Reload(); else lastRead = 0; };   // hidden: read once when the window is back (OnTick)
         App.Live.Updated += OnTick;
         Prefs.Changed += OnPref;
         ThemeService.ThemeChanged += OnTheme;
@@ -66,11 +67,14 @@ public sealed partial class DockedPage : Page
 
     // ----- refresh -----
 
-    /// <summary>The Live clock only ticks while the window is watched, so this is the "5 s timer only while visible".</summary>
+    /// <summary>The Live clock only ticks while the window (or the tray flyout) is watched, so this is the "5 s timer only while visible".</summary>
     void OnTick()
     {
-        if (Environment.TickCount64 - lastRead >= 5000) Reload();
+        if (OnScreen && Environment.TickCount64 - lastRead >= 5000) Reload();
     }
+
+    /// <summary>Hiding the window to the tray does not leave the page.</summary>
+    static bool OnScreen => App.Main?.IsOnScreen ?? false;
 
     void OnPref(string key)
     {
@@ -113,14 +117,12 @@ public sealed partial class DockedPage : Page
         _ = Task.Run(() =>
         {
             var started = new List<DeviceWatcher>();
-            try
-            {
-                started.Add(StartWatcher(DeviceInformation.CreateWatcher(UsbFilter, Array.Empty<string>(), DeviceInformationKind.DeviceInterface), queue));
-                started.Add(StartWatcher(DeviceInformation.CreateWatcher(BtFilter, Array.Empty<string>(), DeviceInformationKind.AssociationEndpoint), queue));
-                started.Add(StartWatcher(DeviceInformation.CreateWatcher(DeviceClass.AudioRender), queue));
-                started.Add(StartWatcher(DeviceInformation.CreateWatcher(Windows.Devices.Display.DisplayMonitor.GetDeviceSelector()), queue));
-            }
-            catch { }
+            void Add(Func<DeviceWatcher> make) { try { started.Add(StartWatcher(make(), queue)); } catch { } }   // one that fails doesn't take the others along
+            Add(() => DeviceInformation.CreateWatcher(UsbFilter, Array.Empty<string>(), DeviceInformationKind.DeviceInterface));
+            // Paired devices only: a watcher that also takes unpaired ones makes the radio search for them.
+            Add(() => DeviceInformation.CreateWatcher(Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromPairingState(true), new string[] { "System.Devices.Aep.IsConnected" }, DeviceInformationKind.AssociationEndpoint));
+            Add(() => DeviceInformation.CreateWatcher(DeviceClass.AudioRender));
+            Add(() => DeviceInformation.CreateWatcher(Windows.Devices.Display.DisplayMonitor.GetDeviceSelector()));
             queue.TryEnqueue(() =>
             {
                 if (session == watchSession) watchers.AddRange(started);
@@ -163,8 +165,16 @@ public sealed partial class DockedPage : Page
         if (snap == null) return;
         var v = DockedBuilder.Build(snap, Options());
         bool w = Scroller.ActualWidth - 24 >= 900;
-        if (!force && v.Signature == lastSig && w == wide) return;
-        view = v; lastSig = v.Signature; wide = w;
+        if (!force && v.Signature == lastSig && w == wide)
+        {
+            if (v.HeaderSignature == lastHead) return;
+            view = v; lastHead = v.HeaderSignature;
+            Body.Children[0] = DockedUi.HeaderCard(v.Header);   // only the numbers at the top moved: leave the rows alone
+            return;
+        }
+        view = v; lastSig = v.Signature; lastHead = v.HeaderSignature; wide = w;
+        // Someone walking through the rows with the keyboard stays on the same row. Not after a click: focusing would scroll back to it.
+        if (refocus == null && XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Button { FocusState: FocusState.Keyboard, Tag: string id }) refocus = id;
         if (selected != null && !v.AllRows.Any(r => r.Id == selected && r.Detail != null)) selected = null;
 
         buttons.Clear();
@@ -186,7 +196,7 @@ public sealed partial class DockedPage : Page
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.Children.Add(list);
             var detail = selected == null ? null : v.AllRows.First(r => r.Id == selected).Detail;
-            var card = DockedUi.GroupCard(detail != null ? DockedUi.DetailPanel(detail) : Note(L("Click a row for its details.")), 0);
+            var card = DockedUi.GroupCard(detail != null ? DockedUi.DetailPanel(detail, rawOpen, o => rawOpen = o) : Note(L("Click a row for its details.")), 0);
             card.VerticalAlignment = VerticalAlignment.Top;
             Grid.SetColumn(card, 1); grid.Children.Add(card);
             Body.Children.Add(grid);
@@ -210,7 +220,7 @@ public sealed partial class DockedPage : Page
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         content.Children.Add(DockedUi.Glyph("", 11));
         content.Children.Add(label);
-        var btn = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Right, Background = null, BorderThickness = new Thickness(0), Padding = new Thickness(8, 4, 8, 4) };
+        var btn = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Right, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(8, 4, 8, 4) };
         btn.Click += (_, _) => Prefs.Set("dockedInternals", !on);   // Prefs.Changed redraws
         return btn;
     }
@@ -267,7 +277,7 @@ public sealed partial class DockedPage : Page
             var r = rows[i];
             bool hasKids = i + 1 < rows.Count && rows[i + 1].Cols.Count > r.Cols.Count;
             bool open = inline && selected == r.Id && r.Detail != null;
-            sp.Children.Add(DockedUi.Row(r, selected == r.Id, hasKids, style, OnRow, open ? DockedUi.DetailPanel(r.Detail!) : null, buttons));
+            sp.Children.Add(DockedUi.Row(r, selected == r.Id, hasKids, style, OnRow, open ? DockedUi.DetailPanel(r.Detail!, rawOpen, o => rawOpen = o) : null, buttons));
         }
         return sp;
     }
@@ -275,6 +285,7 @@ public sealed partial class DockedPage : Page
     void OnRow(TreeRow r)
     {
         selected = selected == r.Id ? null : r.Id;   // click again = deselect
+        rawOpen = false;
         refocus = r.Id;
         Draw(true);
     }

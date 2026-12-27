@@ -44,6 +44,18 @@ internal static unsafe partial class CheckupNative
     public const uint AttrOffline = 0x1000, AttrRecallOnOpen = 0x40000, AttrRecallOnDataAccess = 0x400000;
     public static bool IsPlaceholder(uint attrs) => (attrs & (AttrOffline | AttrRecallOnOpen | AttrRecallOnDataAccess)) != 0;
 
+    /// <summary>A link to another place (junction, symlink, mount point …): never followed, it would count files twice. Cloud folders are real folders.</summary>
+    public static bool IsLink(uint attrs, uint reparseTag) => (attrs & AttrReparsePoint) != 0 && !Fusebox.Core.Checkup.ReparseTag.IsCloud(reparseTag);
+
+    /// <summary>Attributes and reparse tag of one folder, without opening it; null when it can't be read.</summary>
+    public static (uint Attrs, uint Tag)? Entry(string path)
+    {
+        var h = FindFirstFileExW(@"\\?\" + path, FindExInfoBasic, out var d, FindExSearchNameMatch, IntPtr.Zero, 0);
+        if (h == new IntPtr(-1)) return null;
+        FindClose(h);
+        return (d.dwFileAttributes, d.dwReserved0);   // dwReserved0 = the reparse tag
+    }
+
     [LibraryImport("kernel32.dll", EntryPoint = "FindFirstFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial IntPtr FindFirstFileExW(string fileName, int infoLevel, out WIN32_FIND_DATAW data, int searchOp, IntPtr filter, int flags);
 

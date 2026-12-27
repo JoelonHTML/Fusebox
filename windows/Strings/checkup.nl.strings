@@ -147,3 +147,6 @@
 "mostly %@" = "vooral %@";
 "of %@" = "van %@";
 "upload %@" = "upload %@";
+"at least %@" = "minstens %@";
+"Windows gives no details for this drive" = "Windows geeft geen details voor deze schijf";
+"Windows Security" = "Windows-beveiliging";

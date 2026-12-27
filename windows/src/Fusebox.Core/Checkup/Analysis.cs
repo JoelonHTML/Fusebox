@@ -47,6 +47,17 @@ public static class DayLoader
         return r.ReadToEnd();
     }
 
+    /// <summary>
+    /// Drops the parsed app rows and peaks from before yesterday (megabytes per day, only needed while a report is built). The small minute
+    /// lists stay, and so do the days the battery card reads.
+    /// </summary>
+    public static void Trim(DateTime now)
+    {
+        lock (cache)
+            foreach (var path in cache.Keys)
+                if (cache[path].Value is not List<CsvLog.Minute> && CsvLog.DayOf(Path.GetFileName(path)) < now.Date.AddDays(-1)) cache.Remove(path);
+    }
+
     public static List<DayData> LoadDays(Period p, DateTime now, string? dir = null) => Periods.Days(p).Select(d => Load(now.Date.AddDays(-d), dir)).ToList();
     public static List<DayData> LoadPrevious(Period p, DateTime now, string? dir = null) => Periods.PrevDays(p).Select(d => Load(now.Date.AddDays(-d), dir)).ToList();
 }
@@ -146,7 +157,7 @@ public static class Analysis
             if (!agg.TryGetValue(a.Name, out var g)) agg[a.Name] = g = new() { Windows = a.Windows };
             g.Cpu += a.Cpu; g.Mem += a.Mem; g.N++; g.PeakCpu = Math.Max(g.PeakCpu, a.Cpu); g.PeakMem = Math.Max(g.PeakMem, a.Mem);
         }
-        AppStat Stat(KeyValuePair<string, Agg> kv) => new(kv.Key, kv.Value.Cpu / kv.Value.N, kv.Value.Mem / kv.Value.N, kv.Value.N, kv.Value.PeakCpu, kv.Value.PeakMem);
+        AppStat Stat(KeyValuePair<string, Agg> kv) => new(kv.Key, kv.Value.Cpu / kv.Value.N, kv.Value.Mem / kv.Value.N, kv.Value.N, kv.Value.PeakCpu, kv.Value.PeakMem, kv.Value.Windows);
         r.All = agg.Select(Stat).ToList();
         int solid = (int)Math.Min(5, Math.Max(r.Minutes / 20, 1));
         var solids = r.All.Where(a => a.Minutes >= solid).ToList();
