@@ -24,6 +24,7 @@ public static partial class Blackout
     static DispatcherQueueTimer? keepOnTop;
     static ushort windowClass;
     static (int, int, int, int, int) layout;   // the screens at the last Show
+    static int settle;                         // seconds to keep looking after a change: Windows may not know every screen (or its name) at once
     static bool wayBack, escape;               // no way back but the mouse: notice above the black for a moment, and Esc (when Windows gave it)
     static long noticeUntil;
 
@@ -91,7 +92,13 @@ public static partial class Blackout
         {
             keepOnTop = q.CreateTimer();
             keepOnTop.Interval = TimeSpan.FromSeconds(1);
-            keepOnTop.Tick += (_, _) => { if (Layout() != layout) Show(); else Raise(); };
+            keepOnTop.Tick += (_, _) =>
+            {
+                if (Layout() != layout) settle = 3;
+                else if (settle > 0) settle--;
+                else if (windows.Count >= shown.Count) { Raise(); return; }   // fewer: a black window couldn't be made, try again
+                Show();
+            };
         }
         keepOnTop?.Start();
         Raise();

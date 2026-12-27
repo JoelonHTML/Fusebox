@@ -32,7 +32,8 @@ public static partial class Brightness
     static readonly SemaphoreSlim panelGate = new(1);         // one PowerShell for the laptop panel at a time
     static CancellationTokenSource? panelWrite, saveSoon;
     static nint listener;                                     // hidden window that hears screen changes, only while brightness is on
-    static int layoutChange;
+    static int layoutChange, lastFloor;
+    static readonly HashSet<string> ddcSeen = [];             // screens that answered DDC since the start
 
     public static IReadOnlyList<Screen> Screens => screens;
     public static bool On => Prefs.Bool("brightnessMenu");
@@ -55,6 +56,7 @@ public static partial class Brightness
             if (k is "brightnessMenu" or "brightMethod") App.Main?.DispatcherQueue.TryEnqueue(Apply);
             else if (k == "brightMin") App.Main?.DispatcherQueue.TryEnqueue(ApplyFloor);
         };
+        lastFloor = Floor;
         Apply();
     }
 
@@ -76,10 +78,12 @@ public static partial class Brightness
         Rebuild();
     }
 
-    /// <summary>"Lowest level" changed: only screens now below it are written; the others may have been set with their own buttons.</summary>
+    /// <summary>"Lowest level" changed: only screens that are below it, or were held at the old one, are written; the others may have been set with their own buttons.</summary>
     static void ApplyFloor()
     {
-        foreach (var s in screens) if (s.Model.Kind != ScreenKind.Overlay && Actual(s) < Floor) Write(s);
+        int limit = Math.Max(Floor, lastFloor);
+        lastFloor = Floor;
+        foreach (var s in screens) if (s.Model.Kind != ScreenKind.Overlay && Actual(s) < limit) Write(s);
     }
 
     public static void Toggle()
@@ -101,6 +105,7 @@ public static partial class Brightness
         building = true;
         var forced = BrightnessMath.ParseKeys(Prefs.Str("brightMethod"));
         var old = screens.Where(s => s.Port != null).Select(s => s.Port!).ToList();
+        var ddc = ddcSeen.ToHashSet();
         lock (ddcGate) { missed.UnionWith(wanted.Keys); wanted.Clear(); }   // not written yet: their port closes now, so after finding them again
         Task.Run(() =>
         {
@@ -112,6 +117,8 @@ public static partial class Brightness
             {
                 if (panels.TryGetValue(BrightnessMath.HardwareId(d.Key), out var p) && !forced.Contains(d.Key)) { found.Add((d, ScreenKind.Builtin, null, p)); continue; }
                 var port = forced.Contains(d.Key) ? null : DdcPort.Open(d.Monitor);
+                // A monitor that did DDC before is often deaf for a moment after a change; a dark layer over it would dim it twice
+                for (int i = 0; port == null && i < 3 && ddc.Contains(d.Key) && !forced.Contains(d.Key); i++) { Thread.Sleep(1000); port = DdcPort.Open(d.Monitor); }
                 found.Add(port != null ? (d, ScreenKind.Ddc, port, port.Percent) : (d, ScreenKind.Overlay, null, null));
             }
             App.Main?.DispatcherQueue.TryEnqueue(() => Finish(found));
@@ -131,6 +138,7 @@ public static partial class Brightness
         foreach (var (d, kind, port, level) in found)
         {
             n++;
+            if (kind == ScreenKind.Ddc) ddcSeen.Add(d.Key);
             int own = previous.TryGetValue(d.Key, out var p) ? p
                 : level is { } l ? BrightnessMath.OwnFromActual(l, m)
                 : saved.TryGetValue(d.Key, out var v) ? v : 100;

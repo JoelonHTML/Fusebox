@@ -196,8 +196,23 @@ public partial class App : Application
     {
         if (Main == null) return;
         Main.AppWindow.IsShownInSwitchers = true;   // also with "dockIcon" off: the tray icon may be missing because Windows refused it
-        if (!Main.AppWindow.IsVisible) Main.AppWindow.Show(false);
-        if (Main.AppWindow.Presenter is OverlappedPresenter p) p.Minimize();
+        if (!Main.AppWindow.IsVisible)
+        {
+            parked = true;
+            SettingsNative.ShowWindow(WinRT.Interop.WindowNative.GetWindowHandle(Main), 7 /* SW_SHOWMINNOACTIVE: straight to minimized, no flash */);
+        }
+        else if (Main.AppWindow.Presenter is OverlappedPresenter p) p.Minimize();
+    }
+
+    static bool parked;   // hidden window put on the taskbar by ToTaskbar
+
+    /// <summary>The tray icon came after all (<see cref="Tray"/> tried again): a window that only waited on the taskbar goes back to it.</summary>
+    public static void TrayIsBack()
+    {
+        if (Main == null) return;
+        if (parked && !Main.IsOnScreen) Main.AppWindow.Hide();
+        parked = false;
+        Main.AppWindow.IsShownInSwitchers = Prefs.Bool("dockIcon");
     }
 
     /// <summary>Main window on a tab (tray flyout tiles, notifications).</summary>

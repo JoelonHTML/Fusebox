@@ -95,7 +95,7 @@ public sealed unsafe partial class Tray : IDisposable
         bool icon = !added && Prefs.Str("menubarStyle") != "off", sun = !sunAdded && Prefs.Bool("brightnessMenu");
         if (!icon && !sun || retries >= 30) return;
         retries++;
-        if (icon) Add();
+        if (icon) { Add(); if (added) App.TrayIsBack(); }
         if (sun) AddSun();
     }
 

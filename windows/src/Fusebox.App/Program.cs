@@ -19,6 +19,7 @@ public static class Program
         if (!key.IsCurrent)
         {
             var activation = AppInstance.GetCurrent().GetActivatedEventArgs();
+            SettingsNative.AllowSetForegroundWindow(key.ProcessId);   // the user started us, so we may let the running one come to the front
             using var done = new ManualResetEventSlim();
             // Redirecting from an STA thread can deadlock: do it on a pool thread and wait.
             Task.Run(async () => { try { await key.RedirectActivationToAsync(activation); } finally { done.Set(); } });
