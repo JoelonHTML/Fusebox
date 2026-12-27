@@ -143,9 +143,35 @@ public class InternetVerdictTests
         Assert.True(V().Ok);
         Assert.Equal("All good: router 3 ms (internet check is off in Settings), no packet loss", V(check: false).Text);
         Assert.Equal("All good: router doesn't answer pings, internet 15 ms, no packet loss", V(router: P(0, 0)).Text);
+        // the pings work but names don't
+        var noDns = InternetVerdict.Verdict(true, null, null, P(3), P(15), null, true, dnsFailed: true);
+        Assert.False(noDns.Ok); Assert.StartsWith("Name lookups (DNS) fail", noDns.Text);
+        Assert.True(InternetVerdict.Verdict(true, null, null, P(3), null, null, false, dnsFailed: true).Ok);   // internet check off
+        Assert.StartsWith("The router answers but the internet doesn't", InternetVerdict.Verdict(true, null, null, P(3), P(0, 0), null, true, dnsFailed: true).Text);
+        var typo = InternetVerdict.Verdict(true, null, null, P(3), null, 20, true, unknownHost: "exmaple.test");
+        Assert.Null(typo.Ok); Assert.StartsWith("exmaple.test can't be found", typo.Text);
         // Wi-Fi jitter below 40 ms is normal, on a cable above 20 it is not
         Assert.True(V(router: P(3, 10, 10, 30)).Ok == true);
         Assert.False(V(wired: true, router: P(3, 10, 10, 30)).Ok);
+    }
+
+    [Fact]
+    public void LivePingsThatContradictTheTestAskForANewOne()
+    {
+        Assert.False(InternetVerdict.Outdated(4, P(3)));
+        Assert.True(InternetVerdict.Outdated(5, P(3)));          // went down
+        Assert.False(InternetVerdict.Outdated(9, P(0, 0)));      // still down
+        Assert.True(InternetVerdict.Outdated(0, P(0, 0)));       // back
+        Assert.False(InternetVerdict.Outdated(0, P(3))); Assert.False(InternetVerdict.Outdated(9, null));
+    }
+
+    [Fact]
+    public void OnlyTheDeviceItselfCountsAsAnswered()
+    {
+        var s = new ScanState();
+        s.Found[1] = new FoundHost(); s.Found[2] = new FoundHost { Ms = 3 }; s.Found[3] = new FoundHost(); s.Found[4] = new FoundHost();
+        s.Names[1] = new() { ["DNS"] = "phone" }; s.Names[3] = new() { ["mDNS"] = "phone" }; s.Bonjour[4] = new BonjourHost();
+        Assert.False(s.Answered(1)); Assert.True(s.Answered(2)); Assert.True(s.Answered(3)); Assert.True(s.Answered(4)); Assert.False(s.Answered(5));
     }
 
     [Fact]
@@ -162,10 +188,12 @@ public class InternetVerdictTests
     {
         var r = new RttRing(3);
         r.Push(null); r.Push(5); r.Push(null); r.Push(7); r.Push(8);
-        Assert.Equal(new[] { 5.0, 5, 7 }.Concat([8]).Skip(1), r.Values);   // 60-point cap, here 3
+        Assert.Equal(new[] { 5.0, 7, 8 }, r.Values);   // 60-point cap, here 3
         Assert.Equal(3, r.Values.Count);
         var first = new RttRing(); first.Push(null);
-        Assert.Equal(new[] { 0.0 }, first.Values);
+        Assert.Empty(first.Values);                                        // never answered = no line at 0 ms
+        first.Push(0); first.Push(null);
+        Assert.Equal(new[] { 0.0, 0 }, first.Values);                      // a real reply under 1 ms counts
         Assert.Equal(6.0, RttRing.Top([1, 2], []), 6);                     // at least 5 ms, × 1.2
         Assert.Equal(60.0, RttRing.Top([10, 50], [20]), 6);
     }
@@ -295,6 +323,43 @@ public class DeviceStoreTests
             Assert.True(text.IndexOf("\"custom\"") < text.IndexOf("\"first\"") && text.IndexOf("\"first\"") < text.IndexOf("\"last\""));   // sorted keys
         }
         finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ALockedFileIsNeverOverwritten()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "fusebox-nd-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            new DeviceStore(path, T0).Rename("AA:BB:CC:DD:EE:01", "Kitchen", T0);
+            var before = File.ReadAllText(path);
+            DeviceStore s;
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) s = DeviceStore.Load(path);
+            Assert.True(s.LoadFailed); Assert.Empty(s.Devices);
+            s.Remember([Online("AA:BB:CC:DD:EE:02")], "net", T0);
+            Assert.Equal(before, File.ReadAllText(path));
+            var again = DeviceStore.Load(path);
+            Assert.False(again.LoadFailed); Assert.Equal("Kitchen", again.Get("AA:BB:CC:DD:EE:01")!.Custom);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ADamagedFileIsKeptAsBak()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "fusebox-nd-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, "{\"devices\":{ half");
+            var s = DeviceStore.Load(path);
+            Assert.False(s.LoadFailed);
+            s.Rename("AA:BB:CC:DD:EE:02", "Desk", T0);
+            Assert.Equal("{\"devices\":{ half", File.ReadAllText(path + ".bak"));
+            Assert.Equal("Desk", DeviceStore.Load(path).Get("AA:BB:CC:DD:EE:02")!.Custom);
+        }
+        finally { File.Delete(path); File.Delete(path + ".bak"); }
+        // one wrong field doesn't cost the devices
+        Assert.Single(DeviceStore.FromJson("""{"created":5,"devices":{"AA:BB:CC:DD:EE:01":{"first":"2026-01-01T00:00:00Z"},"AA:BB:CC:DD:EE:02":{"first":7}}}""").Devices);
     }
 
     [Fact]

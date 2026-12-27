@@ -9,7 +9,8 @@ public static class InternetVerdict
     static string Pct(double v) => (int)Math.Round(v * 100, MidpointRounding.AwayFromZero) + "%";
 
     /// <summary>ok: true good, false problem, null take care. Router/internet null = not measured; Got 0 = no answer.</summary>
-    public static (string Text, bool? Ok) Verdict(bool wired, int? rssi, int? snr, PingStats? router, PingStats? internet, double? dnsMs, bool internetCheck)
+    public static (string Text, bool? Ok) Verdict(bool wired, int? rssi, int? snr, PingStats? router, PingStats? internet, double? dnsMs, bool internetCheck,
+        bool dnsFailed = false, string? unknownHost = null)
     {
         bool weak = !wired && (rssi is < -70 || snr is < 20);
         bool rDead = router is { Got: 0 }, iDead = internetCheck && internet is { Got: 0 };
@@ -34,6 +35,9 @@ public static class InternetVerdict
             parts.Add(L("Your own network is fine, but the internet has %@ → most likely your provider", what));
         }
         else if (weak) parts.Add(L("Wi-Fi signal is weak (%@) but the connection works for now; moving closer helps", rssi is { } x ? $"{x} dBm" : L("low")));
+        bool noDns = internetCheck && dnsFailed;
+        if (noDns) parts.Add(L("Name lookups (DNS) fail: try 1.1.1.1 as DNS server in Network settings"));
+        else if (internetCheck && unknownHost != null) parts.Add(L("%@ can't be found, so the internet isn't checked → correct the address in Settings", unknownHost));
         if (internetCheck && dnsMs is > 150) parts.Add(L("Name lookups are slow (%@) → try another DNS server", Ms(dnsMs)));
         if (parts.Count == 0)
         {
@@ -41,8 +45,11 @@ public static class InternetVerdict
             if (i != null) good += L(", internet %@", Ms(i.Avg)); else if (!internetCheck) good += L(" (internet check is off in Settings)");
             return (good + L(", no packet loss"), true);
         }
-        return (string.Join(". ", parts), rBad || iBad ? false : null);
+        return (string.Join(". ", parts), rBad || iBad || noDns ? false : null);
     }
+
+    /// <summary>Do the live pings contradict the last test? Five misses in a row after a test with replies, or a reply after a test without any. Then it is time for a new test.</summary>
+    public static bool Outdated(int misses, PingStats? last) => last != null && (last.Got > 0 ? misses >= 5 : misses == 0);
 
     /// <summary>"3 ms (2–5) · jitter 1 · 0% lost"; "no answer" with 0 replies; "…" while testing; "–" when never measured.</summary>
     public static string StatsText(PingStats? s, bool testing)
@@ -56,14 +63,15 @@ public static class InternetVerdict
     }
 }
 
-/// <summary>Last N reply times for the live graph; a missed ping repeats the previous value (loss shows in the numbers), the very first miss = 0.</summary>
+/// <summary>Last N reply times for the live graph; a missed ping repeats the previous value (loss shows in the numbers). Nothing is kept until the first reply: a host that never answers has no line.</summary>
 public sealed class RttRing(int capacity = 60)
 {
     readonly List<double> v = [];
     public IReadOnlyList<double> Values => v;
     public void Push(double? ms)
     {
-        v.Add(ms ?? (v.Count > 0 ? v[^1] : 0));
+        if (ms == null && v.Count == 0) return;
+        v.Add(ms ?? v[^1]);
         if (v.Count > capacity) v.RemoveRange(0, v.Count - capacity);
     }
     public void Clear() => v.Clear();

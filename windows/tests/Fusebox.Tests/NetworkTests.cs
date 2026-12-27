@@ -246,11 +246,18 @@ public class QualityTests
     }
 
     [Fact]
-    public void ParsesCloudflareMeta()
+    public void ParsesPublicIpAndProvider()
     {
-        var m = PublicIpParser.Parse("""{"clientIp":"203.0.113.7","city":"Utrecht","country":"NL","colo":"AMS","asOrganization":"Example ISP"}""")!;
-        Assert.Equal(("203.0.113.7", "Example ISP", "Utrecht, NL (Cloudflare AMS)"), (m.Ip, m.Isp, m.Place));
-        Assert.Null(PublicIpParser.Parse("nope"));
-        Assert.Null(PublicIpParser.Parse("{}"));
+        var m = PublicIpParser.Trace("fl=1\nh=speed.cloudflare.com\nip=203.0.113.7\nts=1\ncolo=AMS\nloc=NL\n")!;
+        Assert.Equal("203.0.113.7", m.Ip);
+        Assert.Equal(new System.Globalization.RegionInfo("NL").DisplayName, m.Place);
+        Assert.Null(PublicIpParser.Trace("ip=2001:db8::7")!.Place);
+        Assert.Null(PublicIpParser.Trace("<html>nope</html>"));
+        Assert.Null(PublicIpParser.Trace("ip=not an address&x=1"));
+        static string Ripe(string holder) => """{"data":{"asns":[{"asn":3257,"holder":"X"}]}}""".Replace("X", holder);
+        Assert.Equal("GTT Communications Inc.", PublicIpParser.Holder(Ripe("GTT-BACKBONE GTT Communications Inc.")));
+        Assert.Equal("Example Net", PublicIpParser.Holder(Ripe("Example Net")));
+        Assert.Equal("KPN", PublicIpParser.Holder(Ripe("KPN")));
+        Assert.Null(PublicIpParser.Holder("nope")); Assert.Null(PublicIpParser.Holder("{}")); Assert.Null(PublicIpParser.Holder("""{"data":{"asns":[]}}"""));
     }
 }

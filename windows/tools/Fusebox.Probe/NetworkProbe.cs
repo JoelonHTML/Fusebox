@@ -25,6 +25,7 @@ public static class NetworkProbe
             n["gatewayVendor"] = mac == null ? null : Devices.Vendor(mac);
         }
         n["dnsMs"] = NetProbe.FreshDns().GetAwaiter().GetResult();
+        n["dnsQueryMs"] = DnsLookup.Ms("apple.com").GetAwaiter().GetResult();   // DnsQuery_W without the cache
         n["ouiEntries"] = Devices.Table.Count;
         if (Devices.Table.Count < 30_000) failures.Add("network: oui table");
         var w = Wifi.Read();
@@ -40,6 +41,8 @@ public static class NetworkProbe
         if (best != 0 && conns.Any(c => c.IfIndex == best) && net.IfIndex != best) failures.Add("network: routed adapter not first");
         n["ifIndex"] = net.IfIndex; n["id"] = net.Id; n["ipv6"] = string.Join(",", net.Ipv6Global); n["ipv6Router"] = net.Ipv6Router;
         n["arpEntries"] = arp.Count;
+        n["arpUnsure"] = arp.Count(e => e.Unsure);
+        if (arp.FirstOrDefault(e => e.Ip == net.Gateway) is { Mac: not null } gwEntry) n["arpConfirmGateway"] = ArpTable.Confirm(gwEntry);
         n["arpHasGateway"] = net.Gateway is { } g2 && arp.Any(e => e.Ip == g2);
         // Windows extras (profile, VPN, DoH, metered)
         var x = WinNet.Read(net);

@@ -17,14 +17,16 @@ public sealed partial class NetworkPage
     NetGraph graph = null!;
     TextBlock graphCaption = null!;
     WifiInfo? wifi;
-    double? linkMbit;
+    double? LinkMbit => net is { IsWifi: false, Speed: > 0 } n ? n.Speed / 1e6 : null;
     WinNetExtras? extras;
     PingStats? router, internet;
-    bool viaTcp, testing, findBusy;
+    bool viaTcp, testing, findBusy, dnsFailed, sharing;
+    string? unknownHost;
+    long lastTest;   // Environment.TickCount64: automatic retests at most every 30 s
     double? dnsMs;
     IPAddress? target;
     Finding? finding;
-    string connSig = "";
+    string connSig = "", linkSig = "";
     readonly RttRing liveRouter = new(), liveInternet = new();
     CancellationTokenSource? qualityCts, liveCts, findCts;
 
@@ -43,32 +45,43 @@ public sealed partial class NetworkPage
         findBusy = false; testing = false;
     }
 
-    static double? CableMbit(string id)
-    {
-        try { foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()) if (nic.Id == id) return nic.Speed > 0 ? nic.Speed / 1e6 : null; }
-        catch { }
-        return null;
-    }
+    static bool Moved(LocalNet? a, LocalNet? b) => a?.Ip != b?.Ip || a?.Gateway != b?.Gateway || a?.Name != b?.Name;
 
-    /// <summary>Reads connection + Wi-Fi (cheap, on a worker). A different address or router restarts the quality test.</summary>
-    async Task RefreshConnection(bool first = false)
+    /// <summary>Reads connection + Wi-Fi (cheap, on a worker). A different address or router restarts the quality test. The full Wi-Fi read counts as using
+    /// your location in Windows, so the 5 s refresh only reads signal and link speed. Only the card that changed is drawn again.</summary>
+    async Task RefreshConnection(bool first = false, bool readWifi = false)
     {
         try
         {
-            var (n, w, mbit) = await Task.Run(() => { var c = NetProbe.Current(); return (c, c?.IsWifi == true ? Wifi.Read() : null, c is { IsWifi: false } ? CableMbit(c.Id) : null); });
+            var old = net; var known = wifi;
+            var (n, w) = await Task.Run(() =>
+            {
+                var c = NetProbe.Current();
+                if (c is not { IsWifi: true }) return (c, (WifiInfo?)null);
+                return (c, first || readWifi || Moved(old, c) || known is not { Connected: true } ? Wifi.Read() : Wifi.Refresh(known, c.IfIndex));
+            });
             if (!visible) return;
-            bool moved = first || net?.Ip != n?.Ip || net?.Gateway != n?.Gateway || net?.Name != n?.Name;
-            net = n; wifi = w; linkMbit = mbit;
-            var sig = $"{n?.Ip}|{n?.Gateway}|{w?.Rssi}|{w?.Channel}|{w?.RxMbps}|{w?.TxMbps}|{mbit}";
+            bool moved = first || Moved(net, n), back = !first && net == null && n != null;
+            // 1 dB up and down is noise, not news
+            if (!moved && w?.Rssi is { } now && wifi?.Rssi is { } shown && Math.Abs(now - shown) <= 1) w = w with { Rssi = shown };
+            net = n; wifi = w;
+            var link = $"{w?.Connected}|{w?.Rssi}|{w?.Channel}|{w?.RxMbps}|{w?.TxMbps}|{LinkMbit}";
+            var conn = $"{string.Join(',', n?.Dns ?? [])}|{string.Join(',', n?.Ipv6Global ?? [])}|{n?.Ipv6Router}|{w?.Rssi < -70}";
             if (moved)
             {
                 finding = null; router = internet = null; liveRouter.Clear(); liveInternet.Clear(); extras = null;
-                RenderCards();
-                StartQuality();
+                RenderLink();
+                StartQuality();   // draws the Connection card
                 if (Prefs.Bool("netConnDetails")) LoadExtras();
+                // opened without a network, so nothing was scanned yet
+                if (back && !scanning && scan.Info == null && Prefs.Bool("netAutoScan")) StartScan();
             }
-            else if (sig != connSig) RenderCards();
-            connSig = sig;
+            else
+            {
+                if (link != linkSig) RenderLink();
+                if (conn != connSig) RenderConnection();
+            }
+            linkSig = link; connSig = conn;
         }
         catch { }
     }
@@ -79,7 +92,9 @@ public sealed partial class NetworkPage
         qualityCts?.Cancel();
         var cts = qualityCts = new CancellationTokenSource();
         var n = net;
-        if (n == null) { testing = false; RenderConnection(); return; }
+        lastTest = Environment.TickCount64;
+        dnsFailed = false; unknownHost = null;
+        if (n == null) { testing = false; RenderConnection(); RestartLive(); return; }   // the loop notices when there is a network again
         testing = true; router = internet = null;
         RenderConnection();
         try
@@ -88,6 +103,10 @@ public sealed partial class NetworkPage
             var q = await Task.Run(() => InternetPing.QualityAsync(n, host, cts.Token), cts.Token);
             if (cts.IsCancellationRequested || !visible) return;
             router = q.Router; internet = q.Internet; viaTcp = q.ViaTcp; dnsMs = q.DnsMs; target = q.Target;
+            dnsFailed = q.DnsFailed; unknownHost = q.HostUnknown ? host : null;
+            // no answer: no line either, instead of the last reply time drawn on
+            if (router is { Got: 0 }) liveRouter.Clear();
+            if (internet is null or { Got: 0 }) liveInternet.Clear();
         }
         catch (OperationCanceledException) { return; }
         catch { }
@@ -100,15 +119,17 @@ public sealed partial class NetworkPage
     void RestartLive()
     {
         liveCts?.Cancel();
-        if (!visible || net == null || testing) return;
+        if (!visible || testing) return;
         var cts = liveCts = new CancellationTokenSource();
         _ = LiveLoop(cts.Token);
     }
 
-    /// <summary>One sample per second for the graph (only while the window is on screen); the connection is re-read every 5 s. Stops with the page.</summary>
+    /// <summary>One sample per second for the graph (only while the window is on screen); the connection is re-read every 5 s.
+    /// When the pings contradict the last test (outage, or back again) the test runs once more. Stops with the page.</summary>
     async Task LiveLoop(CancellationToken ct)
     {
-        int n = 0;
+        int n = 0, routerMiss = 0, inetMiss = 0;
+        long? hiddenAt = null;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -118,15 +139,39 @@ public sealed partial class NetworkPage
                 bool graphOn = shown && net != null;
                 await Task.Delay(graphOn ? 1000 : 5000, ct);
                 if (!visible) return;
-                if (!shown) continue;
+                if (!shown) { hiddenAt ??= Environment.TickCount64; continue; }
+                if (hiddenAt is { } h)
+                {
+                    hiddenAt = null; routerMiss = inetMiss = 0;
+                    if (Environment.TickCount64 - h > 5 * 60_000)   // the old verdict says nothing any more
+                    {
+                        await RefreshConnection(readWifi: true);
+                        if (ct.IsCancellationRequested || !visible) return;
+                        if (!testing) StartQuality();
+                        continue;
+                    }
+                }
                 if (graphOn && net is { } cur)
                 {
-                    var tgt = target; bool tcp = viaTcp;
-                    var (r, i) = await Task.Run(() => InternetPing.Tick(cur, tgt, tcp, ct), ct);
+                    var tgt = target; bool tcp = viaTcp, down = internet is { Got: 0 };
+                    var (r, i) = await Task.Run(() => InternetPing.Tick(cur, tgt, tcp, down, ct), ct);
                     if (ct.IsCancellationRequested || !visible) return;
                     if (cur.Gateway != null) liveRouter.Push(r);
                     if (tgt != null) liveInternet.Push(i);
                     UpdateGraph();
+                    routerMiss = r == null ? routerMiss + 1 : 0; inetMiss = i == null ? inetMiss + 1 : 0;
+                    if (!testing && Environment.TickCount64 - lastTest >= 30_000)
+                    {
+                        bool again = cur.Gateway != null && InternetVerdict.Outdated(routerMiss, router) || tgt != null && InternetVerdict.Outdated(inetMiss, internet);
+                        if (!again && (dnsFailed || unknownHost != null))
+                        {
+                            lastTest = Environment.TickCount64;
+                            var host = Prefs.Str("pingHost");
+                            again = await Task.Run(() => InternetPing.NamesWork(host, ct), ct);
+                            if (ct.IsCancellationRequested || !visible) return;
+                        }
+                        if (again && !testing) StartQuality();
+                    }
                 }
                 if (++n % (graphOn ? 5 : 1) == 0) await RefreshConnection();
             }
@@ -164,7 +209,7 @@ public sealed partial class NetworkPage
 
     UIElement PingStat(NetTerm t, PingStats? s)
     {
-        var sp = Stat(t, Big(s == null ? "…" : s.Got == 0 ? "–" : NetView.MsText(s.Avg), "ms"));
+        var sp = Stat(t, Big(s == null ? (testing ? "…" : "–") : s.Got == 0 ? "–" : NetView.MsText(s.Avg), "ms"));
         if (s != null && s.Loss > 0)
         {
             var lost = Lbl(L("%lld%% lost", (int)Math.Round(s.Loss * 100)), 10, "FuseboxWarn", wrap: false);
@@ -198,7 +243,7 @@ public sealed partial class NetworkPage
         else if (finding == null && !findBusy && (router != null || internet != null))
         {
             // the thorough check below replaces the quick verdict: never two contradicting lines
-            var v = InternetVerdict.Verdict(!n.IsWifi, rssi, null, router, internet, dnsMs, inetOn);
+            var v = InternetVerdict.Verdict(!n.IsWifi, rssi, null, router, internet, dnsMs, inetOn, dnsFailed, unknownHost);
             var line = Line(OkGlyph(v.Ok), v.Ok == true ? L("All good") : v.Text, OkBrush(v.Ok));
             ToolTipService.SetToolTip(line, v.Text);
             c.Face.Children.Add(line);
@@ -270,7 +315,7 @@ public sealed partial class NetworkPage
         else if (publicIpState != null) d.Children.Add(Line("", publicIpState));
         else
         {
-            var b = Pill("", L("Show public IP"), L("Asks speed.cloudflare.com which address and provider you appear as"), (_, _) => LoadPublicIp());
+            var b = Pill("", L("Show public IP"), L("Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to"), (_, _) => LoadPublicIp());
             b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 4, 0, 0);
             d.Children.Add(b);
         }
@@ -329,7 +374,7 @@ public sealed partial class NetworkPage
             var row = new Grid { ColumnSpacing = 18 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            if (linkMbit is { } mb)
+            if (LinkMbit is { } mb)
             {
                 var text = LinkSpeedText(mb); var i = text.IndexOf(' ');
                 row.Children.Add(Stat(NetTerm.LinkSpeed, Big(text[..i], text[(i + 1)..])));
@@ -372,6 +417,15 @@ public sealed partial class NetworkPage
 
     /// <summary>"Save report…": builds the text from what is already measured (nothing new runs), scrubs it, shows the share sheet (Copy, Save as PDF…).</summary>
     async void ShareReport()
+    {
+        if (sharing) return;   // a second click while the names are looked up: only one dialog can be open
+        sharing = true;
+        try { await ShareReportAsync(); }
+        catch (Exception e) { Program.CrashLog(e); }
+        finally { sharing = false; }
+    }
+
+    async Task ShareReportAsync()
     {
         var n = net; var w = wifi is { Connected: true, Rssi: not null } ? wifi : null; var x = extras;
         var inet = Prefs.Str("pingHost").Length > 0 ? internet : null;

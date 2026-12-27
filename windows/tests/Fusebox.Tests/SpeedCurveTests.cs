@@ -6,6 +6,15 @@ namespace Fusebox.Tests;
 /// <summary>Same made-up lines as the Mac's SpeedCurve.selfTest().</summary>
 public class SpeedCurveTests
 {
+    [Fact]
+    public void SlowUpload_HalfAMegabit_IsStillAResult()
+    {
+        // 4 connections, 64 KB per write: the app's count jumps, the adapter's doesn't
+        var s = new List<SpeedSample> { new(0, 0, 0) };
+        for (int i = 1; i <= 80; i++) { long sent = i * 6250; s.Add(new(i / 10.0, 262_144 + sent / 65_536 * 65_536, (long)(sent / 0.95))); }
+        Assert.InRange(SpeedCurve.Result(s, true, 0.95, 0, [])!.Mbit, 0.35, 0.7);
+    }
+
     static List<SpeedSample> Line(double secs, Func<double, double> app, Func<double, double> nic)
     {
         double a = 0, n = 0;

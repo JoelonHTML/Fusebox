@@ -20,9 +20,14 @@ public static class NetPdf
         live is { Count: >= 5 } ? Summary.Of(live) :
         test is { Avg: { } avg } ? new Summary(test.Got, test.Min ?? avg, avg, avg, test.Max ?? avg, test.Max ?? avg) : null;
 
+    /// <summary>The live minute, or null when the host never answered (a real reply under 1 ms is also 0, so zeros alone say nothing).</summary>
+    static IReadOnlyList<double>? Live(IReadOnlyList<double>? live, PingStats? test) =>
+        test is { Got: 0 } && live != null && live.All(v => v <= 0) ? null : live;
+
     public static byte[] Build(NetReportInput i, ScrubIdentity id, bool compress = true)
     {
         string Scrub(string s) => Scrubber.Scrub(s, id);
+        i = i with { LiveRouter = Live(i.LiveRouter, i.Router), LiveInternet = Live(i.LiveInternet, i.Internet) };
         var date = i.Now.ToString("D", Culture) + ", " + i.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
         var doc = new ReportPdf(L("Network report"), string.Join(" · ", new[] { date, i.Kind ?? L("not connected"), i.Pc }.Where(s => s.Length > 0)), Scrub, compress);
 
@@ -103,7 +108,7 @@ public static class NetPdf
         var rows = new List<string[]>();
         foreach (var (name, s, test) in new[] { (L("Router"), router, i.Router), (L("Internet"), inet, i.Internet) })
         {
-            if (s == null) { if (test != null) rows.Add([name, "–", "–", "–", "–", "–", "–", L("no answer")]); continue; }
+            if (s == null) { if (test != null) rows.Add([$"{name}: {L("no answer")}", "–", "–", "–", "–", "–", "100%"]); continue; }
             rows.Add([name, F(s.Min), F(s.Avg), F(s.P95), F(s.Max), test?.Jitter is { } jt ? F(jt) : "–",
                 test is { Sent: > 0 } ? $"{(int)Math.Round(test.Loss * 100)}%" : "–"]);
         }

@@ -256,11 +256,11 @@ public sealed partial class NetworkPage
         RenderConnection();
         try
         {
-            var ip = await Task.Run(() => SpeedTest.MetaAsync(cts.Token), cts.Token);
+            var ip = await Task.Run(() => SpeedTest.PublicIpAsync(cts.Token), cts.Token);
             if (cts.IsCancellationRequested || !visible) return;
             if (ip == null) publicIpState = L("Couldn't reach Cloudflare"); else { publicIp = ip; publicIpState = null; }
         }
-        catch (OperationCanceledException) { return; }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { return; }   // a timeout is also this exception: that one gets the text below
         catch { publicIpState = L("Couldn't reach Cloudflare"); }
         finally { if (ipCts == cts) { ipCts = null; if (visible) RenderConnection(); } }
     }

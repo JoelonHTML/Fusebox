@@ -30,7 +30,6 @@ public sealed partial class NetworkPage
         scanning = true;
         var n = await Task.Run(NetProbe.Current);
         if (!visible || cts.IsCancellationRequested) { if (scanCts == cts) { scanCts = null; scanning = false; } return; }
-        if (net == null) net = n;
         var info = LanScanner.Prepare(state, n, customHosts, out var hosts);
         int remote = info == null ? 0 : hosts.Count(h => !info.IsLocal(h));
         scanStart = DateTime.UtcNow; expected = NetView.ExpectedSeconds(customHosts != null, hosts.Count, remote);
@@ -42,6 +41,8 @@ public sealed partial class NetworkPage
             if (info != null && n != null)
             {
                 await Task.Run(() => LanScanner.ScanAsync(state, n, hosts, () => UI(ScheduleRender), ph => UI(() => { if (scanCts == cts) phaseText.Text = ph; }), cts.Token), cts.Token);
+                // The remembered devices could not be read when the page opened (locked file, OneDrive): once more, before anything is updated
+                if (store.LoadFailed && await Task.Run(() => DeviceStore.Load()) is { LoadFailed: false } again) store = again;
                 if (!cts.IsCancellationRequested && visible) Remember(info);
             }
         }
@@ -68,7 +69,7 @@ public sealed partial class NetworkPage
         var now = DateTime.UtcNow;
         var online = BuildDevices().Where(d => d.Online).ToList();
         var fresh = store.Remember(online, info.NetworkKey, now);
-        if (Prefs.Bool("notifyNewDevice") && store.Created < now.AddSeconds(-60))
+        if (Prefs.Bool("notifyNewDevice") && !store.LoadFailed && store.Created < now.AddSeconds(-60))
             foreach (var d in fresh.Take(3))
                 Notify.Send(L("New device on your network"), $"{d.Name} · {d.IpText}" + (d.HasVendor ? " · " + d.Vendor : ""));
     }
@@ -141,7 +142,8 @@ public sealed partial class NetworkPage
             Title = L("Rename device"), Content = panel, PrimaryButtonText = L("Save"), CloseButtonText = L("Cancel"),
             DefaultButton = ContentDialogButton.Primary, XamlRoot = XamlRoot,
         };
-        if (await dlg.ShowAsync() != ContentDialogResult.Primary || !visible) return;
+        try { if (await dlg.ShowAsync() != ContentDialogResult.Primary || !visible) return; }
+        catch (Exception e) { Program.CrashLog(e); return; }   // another dialog is already open
         store.Rename(d.MacText, box.Text, DateTime.UtcNow);
         RenderList();
     }

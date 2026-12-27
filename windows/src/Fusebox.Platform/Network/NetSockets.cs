@@ -13,10 +13,11 @@ public static unsafe partial class ArpTable
     [LibraryImport("iphlpapi.dll")] private static partial void FreeMibTable(nint table);
 
     // MIB_IPNET_TABLE2: ULONG NumEntries (+4 padding), then 88-byte MIB_IPNET_ROW2:
-    // SOCKADDR_INET Address @0 (family @0, IPv4 @4), InterfaceIndex @28, PhysicalAddress[32] @40, PhysicalAddressLength @72, State @80.
+    // SOCKADDR_INET Address @0 (family @0, IPv4 @4), InterfaceIndex @28, PhysicalAddress[32] @40, PhysicalAddressLength @72, State @76, Flags @80 (1 byte), ReachabilityTime @84.
     const int Row = 88;
 
-    public readonly record struct Entry(uint Ip, byte[] Mac, int IfIndex);
+    /// <summary>Unsure = Windows still remembers the address but has not heard from it lately (probe, delay, stale).</summary>
+    public readonly record struct Entry(uint Ip, byte[] Mac, int IfIndex, bool Unsure);
 
     /// <summary>IPv4 neighbours with a usable MAC (reachable, stale, delay, probe, permanent); no broadcast or multicast addresses. ifIndex 0 = all adapters.</summary>
     public static List<Entry> Read(int ifIndex = 0)
@@ -32,17 +33,39 @@ public static unsafe partial class ArpTable
             {
                 var r = p + 8 + i * Row;
                 if (*(ushort*)r != 2) continue;
-                int state = *(int*)(r + 80), len = *(int*)(r + 72), idx = *(int*)(r + 28);
+                int state = *(int*)(r + 76), len = *(int*)(r + 72), idx = *(int*)(r + 28);
                 if (state < 2 || len != 6 || (ifIndex != 0 && idx != ifIndex)) continue;   // 0 unreachable, 1 incomplete
                 var mac = new ReadOnlySpan<byte>(r + 40, 6).ToArray();
                 if ((mac[0] & 1) != 0 || mac.All(b => b == 0)) continue;                    // multicast / broadcast / empty
                 uint ip = (uint)r[4] << 24 | (uint)r[5] << 16 | (uint)r[6] << 8 | r[7];
-                res.Add(new(ip, mac, idx));
+                res.Add(new(ip, mac, idx, state <= 4));
             }
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
         finally { if (t != 0) FreeMibTable(t); }
         return res;
+    }
+
+    [LibraryImport("iphlpapi.dll")] private static partial uint ResolveIpNetEntry2(byte* row, nint sourceAddress);
+
+    /// <summary>Forgets what Windows remembers and asks the device itself (ARP; blocks up to about 3 s when nobody answers). null = can't be asked here.</summary>
+    public static bool? Confirm(Entry e)
+    {
+        var row = stackalloc byte[Row];
+        new Span<byte>(row, Row).Clear();
+        *(ushort*)row = 2;
+        row[4] = (byte)(e.Ip >> 24); row[5] = (byte)(e.Ip >> 16); row[6] = (byte)(e.Ip >> 8); row[7] = (byte)e.Ip;
+        *(int*)(row + 28) = e.IfIndex;
+        try
+        {
+            return ResolveIpNetEntry2(row, 0) switch
+            {
+                0 => true,
+                5 or 50 or 87 or 1168 => null,   // access denied, not supported, invalid parameter, adapter not found: says nothing about the device
+                _ => false,
+            };
+        }
+        catch (Exception x) when (x is DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 }
 

@@ -2,7 +2,7 @@ using Fusebox.Core.Network;
 
 namespace Fusebox.Platform.Network;
 
-/// <summary>"Find the problem": measures router, DNS, internet and HTTPS (~5 s, only after a click) and feeds the Core decision logic.</summary>
+/// <summary>"Find the problem": measures router, DNS, internet and HTTPS (about 6 s, at most 8 when nothing answers; only after a click) and feeds the Core decision logic.</summary>
 public static class Troubleshooter
 {
     static readonly System.Net.IPAddress Cloudflare = System.Net.IPAddress.Parse("1.1.1.1");
@@ -23,9 +23,8 @@ public static class Troubleshooter
         var inet = await inetT;
         if (inet.Got == 0)   // ICMP blocked: TCP 443 instead (like the Mac)
         {
-            var tcp = new List<double>();
-            for (int i = 0; i < 5; i++) if (await NetProbe.TcpConnect(Cloudflare, 443, 1000, ct) is { } ms) tcp.Add(ms);
-            if (tcp.Count > 0) inet = PingStats.From(tcp, 5);
+            var tcp = await NetProbe.Series(5, 200, () => NetProbe.TcpConnect(Cloudflare, 443, 1000, ct), ct);
+            if (tcp.Got > 0) inet = tcp;
         }
         var d = new DiagInput(true, NetAddress.IpString(net.Ip), net.Gateway != null, await router, inet, await dns, null, net.Wired,
             wifi?.Rssi, null, wifi?.Band, wifi?.Channel);

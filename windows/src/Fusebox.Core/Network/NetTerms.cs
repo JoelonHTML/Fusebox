@@ -43,7 +43,7 @@ public static class NetTerms
         NetTerm.Gateway => L("The address of your router, the box between your network and the internet. Open it in a browser to reach the router's settings."),
         NetTerm.DnsServers => L("The servers that turn names like apple.com into addresses. Usually your router or provider; you can change them in Settings › Network & internet."),
         NetTerm.Ipv6Internet => L("Whether you can reach the internet over IPv6. Nice to have; without it everything still works over IPv4."),
-        NetTerm.PublicIp => L("The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare when you click."),
+        NetTerm.PublicIp => L("The address the internet sees for your whole home or office, given by your provider. Fusebox only asks Cloudflare and the IP registry (RIPE) when you click."),
         NetTerm.Profile => L("How Windows treats this network. Private: other devices can find this PC. Public: it hides, which is safer in cafés and hotels."),
         NetTerm.EncryptedDns => L("Whether name lookups are sent encrypted, so others on the network can't see which sites you look up. Windows 11 can turn this on by itself."),
         NetTerm.Signal => L("Wi-Fi signal strength in dBm; closer to 0 is stronger. −50 is excellent, −60 good, below −70 weak."),

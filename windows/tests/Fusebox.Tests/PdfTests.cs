@@ -202,6 +202,18 @@ public class PdfTests
     }
 
     [Fact]
+    public void Network_pdf_says_no_answer_instead_of_zero_ms()
+    {
+        string Build(PingStats router, double[] live) => Encoding.Latin1.GetString(NetPdf.Build(new NetReportInput(Now, "Ethernet", Router: router, LiveRouter: live), Id, compress: false));
+        var dead = Build(PingStats.From([], 10), [0, 0, 0, 0, 0, 0]);
+        Assert.Contains("Router: no answer", dead); Assert.Contains("(100%)", dead);
+        Assert.DoesNotContain("Router ping", dead); Assert.DoesNotContain("Reply times, last", dead);
+        // a wired router under 1 ms gives real zeros; one that answered after the test counts too
+        Assert.DoesNotContain("no answer", Build(PingStats.From([0, 0, 0], 3), [0, 0, 0, 0, 0, 0]));
+        Assert.DoesNotContain("no answer", Build(PingStats.From([], 10), [2, 2, 3, 2, 2, 2]));
+    }
+
+    [Fact]
     public void Network_pdf_has_its_sections_and_scrubs_everything()
     {
         var s = Encoding.Latin1.GetString(NetPdf.Build(NetSample(), Id, compress: false));
