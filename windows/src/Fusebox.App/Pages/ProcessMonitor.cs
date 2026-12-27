@@ -58,7 +58,10 @@ public static class ProcessMonitor
         busy = true;
         try
         {
-            bool cold = lastRun == 0 || Stopwatch.GetElapsedTime(lastRun).TotalSeconds > 15;
+            var since = Stopwatch.GetElapsedTime(lastRun);
+            bool cold = lastRun == 0 || since.TotalSeconds > 15;
+            // CPU time counts in steps of about 16 ms: right after the previous sample (Stop, Efficiency mode) the percentages would be nonsense.
+            if (!cold && since.TotalMilliseconds < 500) await Task.Delay(TimeSpan.FromMilliseconds(500) - since);
             lastRun = Stopwatch.GetTimestamp();
             var snap = await Task.Run(Sampler.Sample);
             if (cold)

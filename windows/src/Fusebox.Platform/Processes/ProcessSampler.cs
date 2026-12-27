@@ -67,9 +67,11 @@ public static unsafe class WindowScanner
         if (cloaked is not (0 or 2) || GetWindowTextLength(hwnd) == 0) return 1;
         char* buf = stackalloc char[128];
         var cls = new string(buf, 0, GetClassName(hwnd, buf, 128));
+        bool frame = cls == "ApplicationFrameWindow";
+        if (frame) frames!.Add(hwnd);   // before the check below: one on another desktop still exists, so its app stays known
         if (!AppGrouper.CountsAsWindow(cloaked, cls)) return 1;
         int pid;
-        if (cls == "ApplicationFrameWindow") { if ((pid = FrameApp(hwnd)) == 0) return 1; }
+        if (frame) { if ((pid = FrameApp(hwnd)) == 0) return 1; }
         else GetWindowThreadProcessId(hwnd, out pid);
         found!.Add((hwnd, pid, cloaked != 0));
         return 1;
@@ -78,7 +80,6 @@ public static unsafe class WindowScanner
     /// <summary>The process of the Store app inside a frame window; 0 = unknown.</summary>
     static int FrameApp(IntPtr frame)
     {
-        frames!.Add(frame);
         var core = FindWindowEx(frame, 0, "Windows.UI.Core.CoreWindow", null);
         if (core != 0 && GetWindowThreadProcessId(core, out int pid) != 0)
         {
@@ -90,7 +91,6 @@ public static unsafe class WindowScanner
     }
 
     /// <summary>All app windows, front to back; the ones on another virtual desktop last.</summary>
-
     public static List<(IntPtr Hwnd, int Pid)> Windows()
     {
         found = [];
@@ -139,14 +139,14 @@ public static class ProcessControl
         return ended;
     }
 
-    /// <summary>The processes whose end we can see, for waiting on a polite close: an elevated helper that stays must not keep us waiting.
-    /// All of them when we may open none.</summary>
+    /// <summary>The processes to wait for after a polite close: the ones we could also stop. An elevated helper or service that stays must not keep us
+    /// waiting (Windows may let us watch it, but never stop it). All of them when we may stop none.</summary>
     public static List<int> Watchable(IReadOnlyCollection<int> pids)
     {
         var l = new List<int>();
         foreach (var pid in pids)
         {
-            var h = OpenProcess(SYNCHRONIZE, false, pid);
+            var h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, false, pid);
             if (h == 0) continue;
             CloseHandle(h);
             l.Add(pid);

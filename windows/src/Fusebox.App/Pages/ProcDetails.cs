@@ -143,7 +143,14 @@ sealed partial class ProcDetails
         bool want = eco.IsOn;
         int ticket = ++ecoTicket;
         var pids = AppGrouper.LivePids(g, (await ProcessMonitor.FreshAsync())?.Groups ?? []);
-        if (pids.Count == 0) return;   // closed meanwhile
+        if (pids.Count == 0)   // closed meanwhile, or nothing could be measured: nothing changed, so the switch goes back
+        {
+            if (ticket != ecoTicket) return;
+            suppress = true;
+            eco.IsOn = !want;
+            suppress = false;
+            return;
+        }
         int ok = await Task.Run(() => ProcessControl.SetEfficiency(pids, want));
         bool now = await Task.Run(() => ProcessControl.IsEfficient(pids));
         if (ticket != ecoTicket) return;
