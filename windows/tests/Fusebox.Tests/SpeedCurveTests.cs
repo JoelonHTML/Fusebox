@@ -37,6 +37,14 @@ public class SpeedCurveTests
     }
 
     [Fact]
+    public void OneHiccup_KeepsMeasuring_AndDoesNotDecideTheResult()
+    {
+        var s = Line(6, t => t is >= 3 and <= 3.5 ? 10 : 100, _ => 0);
+        Assert.False(SpeedCurve.IsFlat(s, 0.03));
+        Assert.Equal(100, SpeedCurve.Result(s, false, 0.95, 0, [])!.Mbit, 0.5);
+    }
+
+    [Fact]
     public void Stalled_OrEmpty_IsNoResult()
     {
         Assert.Null(SpeedCurve.Result(Line(6, t => t < 2 ? 50 : 0, t => t < 2 ? 50 : 0), true, 0.95, 0, []));

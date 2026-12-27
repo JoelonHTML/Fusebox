@@ -50,5 +50,23 @@ public static class NetworkProbe
         var sent = NetSockets.Exchange([(0x7F000001u, 9, new byte[] { 1 })], 100, 0, 0, 1, false, null, CancellationToken.None).GetAwaiter().GetResult();
         n["udpSent"] = sent;
         if (sent == 0) failures.Add("network: udp send");
+        Speed(n, failures);
+    }
+
+    /// <summary>A real Quick speed test. The adapter counters must work; servers that refuse a busy CI address are only printed.</summary>
+    static void Speed(JsonObject n, List<string> failures)
+    {
+        if (NicCounter.Read(NetProbe.BestInterface()) is null) failures.Add("network: adapter counters");
+        var s = new JsonObject(); n["speed"] = s;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        string phase = "";
+        try
+        {
+            var r = SpeedTest.RunAsync(SpeedKind.Quick, (p, _, _) => phase = p, CancellationToken.None).GetAwaiter().GetResult();
+            JsonObject Dir(SpeedDirection d) => new() { ["mbit"] = Math.Round(d.Mbit), ["peak"] = Math.Round(d.Peak), ["variation"] = d.Variation, ["other"] = Math.Round(d.Other), ["busyMs"] = d.Busy };
+            s["down"] = Dir(r.Down); s["up"] = Dir(r.Up); s["pingMs"] = r.Ping; s["jitterMs"] = r.Jitter;
+        }
+        catch (Exception e) { s["error"] = e.GetType().Name + ": " + e.Message; }
+        s["lastPhase"] = phase; s["seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 1);
     }
 }

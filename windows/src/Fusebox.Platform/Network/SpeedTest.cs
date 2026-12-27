@@ -147,7 +147,7 @@ public static class SpeedTest
                 catch (Exception e)
                 {
                     if (stop.IsCancellationRequested) return;
-                    error = e;
+                    if (error is not HttpRequestException { StatusCode: not null }) error = e;   // a refusal says more than the failure after it
                 }
                 if (moved) return;   // both servers failed: this connection stops
                 moved = true; server = 1 - server;
@@ -195,7 +195,7 @@ public static class SpeedTest
                         SpeedCurve.Rate(samples, Math.Max(0, t - 1), t, upload && nic != null), (upload ? 0.5 : 0) + 0.5 * Math.Min(1, t / maxSecs));
                 }
                 if (bytes >= cap || t >= maxSecs || tasks.All(x => x.IsCompleted)
-                    || (t >= SpeedMath.MinSeconds(kind) && t - lastAdd >= 2 && SpeedCurve.IsFlat(samples, 0.03))) break;
+                    || (t >= SpeedMath.MinSeconds(kind) && t - lastAdd >= 2 && SpeedCurve.IsFlat(samples, 0.03, upload && nic != null))) break;
             }
         }
         finally

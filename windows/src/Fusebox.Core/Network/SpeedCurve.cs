@@ -46,12 +46,19 @@ public static class SpeedCurve
         return i < 0 ? 0 : Math.Min(Math.Max(i, 1), r.Count / 2) * Step;
     }
 
-    /// <summary>Flat: the last two seconds differ less than <paramref name="within"/>.</summary>
-    public static bool IsFlat(IReadOnlyList<SpeedSample> s, double within)
+    /// <summary>Mean of the middle half: one hiccup or peak doesn't decide the result.</summary>
+    static double? Typical(List<double> v)
+    {
+        int cut = v.Count / 4;
+        return SpeedMath.Mean(v.OrderBy(x => x).Skip(cut).Take(v.Count - 2 * cut).ToList());
+    }
+
+    /// <summary>Flat: the last two seconds differ less than <paramref name="within"/>, without a hiccup since the ramp-up.</summary>
+    public static bool IsFlat(IReadOnlyList<SpeedSample> s, double within, bool nic = false)
     {
         if (s.Count == 0 || s[^1].T is var end && end < 2) return false;
-        if (Rate(s, end - 2, end - 1) is not { } a || Rate(s, end - 1, end) is not { } b || Math.Max(a, b) <= 0) return false;
-        return Math.Abs(a - b) / Math.Max(a, b) < within;
+        if (Rate(s, end - 2, end - 1, nic) is not { } a || Rate(s, end - 1, end, nic) is not { } b || Math.Max(a, b) <= 0) return false;
+        return Math.Abs(a - b) / Math.Max(a, b) < within && (SpeedMath.Variation(Rates(s, RampEnd(s, nic), nic)) ?? 0) < 0.1;
     }
 
     /// <summary>Useful share of what the adapter counts (minus headers), measured during the download, where the app's count is exact.</summary>
@@ -72,10 +79,10 @@ public static class SpeedCurve
         bool useNic = upload && Rate(s, RampEnd(s), end, true) is { } n && n * payload / first is >= 0.75 and <= 1.2;
         double from = RampEnd(s, useNic), scale = useNic ? payload : 1;
         if (Rate(s, from, end, useNic) is not { } raw) return null;
-        double mbit = raw * scale;
+        var steps = Rates(s, from, useNic).Select(x => x * scale).ToList();
+        double mbit = Typical(steps) ?? raw * scale;
         // Stalled: the last two seconds carried less than a twentieth of what it was
         if (mbit <= 0.05 || Rate(s, Math.Max(from, end - 2), end) is not { } tail || tail <= first / 20) return null;
-        var steps = Rates(s, from, useNic).Select(x => x * scale).ToList();
         var seconds = steps.Zip(steps.Skip(1), (a, b) => (a + b) / 2).ToList();
         double during = Rate(s, from, end, true) is { } all ? Math.Max(0, all * payload - first) : 0;
         // During an upload that difference is partly buffer: then only what was already running counts
