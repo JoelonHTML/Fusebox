@@ -259,6 +259,20 @@ enum Diag {
         return (.none, time)
     }
 
+    /// Redenen in een JetsamEvent die niets zeggen over een vol geheugen: één proces ging over zijn eigen grens,
+    /// of macOS ruimde iets op dat niets deed.
+    static let harmlessKills: Set<String> = ["per-process-limit", "idle-exit", "long-idle-exit", "disk-space-shortage", "vnode-limit"]
+
+    /// Raakte het geheugen echt op? Kijkt naar elke `"reason" : "…"` in het rapport. Geen reden gevonden = ja (liever melden dan verzwijgen).
+    static func memoryRanOut(_ report: String) -> Bool {
+        let reasons = report.components(separatedBy: "\"reason\"").dropFirst().compactMap { rest -> String? in
+            let parts = rest.prefix(200).split(separator: "\"", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3, parts[0].trimmingCharacters(in: .whitespaces) == ":" else { return nil }
+            return String(parts[1])
+        }
+        return reasons.isEmpty || !reasons.allSatisfy(harmlessKills.contains)
+    }
+
     /// Rapport van een programma dat uit een tijdelijke map draaide (/tmp, /private/var/folders): een test- of
     /// proefbouw, geen app die de gebruiker gebruikt. procPath staat in de JSON-kop met \/ als scheidingsteken.
     static func testBuild(_ head: String) -> Bool {
@@ -279,7 +293,7 @@ enum Diag {
         }
     }
 
-    /// Telt rapporten tussen `from` en `to`. Alleen de eerste 4 KB per bestand, hoogstens de nieuwste 300; Retired/ telt niet.
+    /// Telt rapporten tussen `from` en `to`. Alleen de eerste 4 KB per bestand (JetsamEvent: hoogstens 2 MB, de reden staat verderop), hoogstens de nieuwste 300; Retired/ telt niet.
     static func crashes(from: Date, to: Date) -> Crashes {
         let fm = FileManager.default, keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
         let dirs = [fm.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/")].map { $0.appendingPathComponent("Library/Logs/DiagnosticReports") }
@@ -310,7 +324,11 @@ enum Diag {
             case .crash(let a): out.crashes[a, default: 0] += 1; out.times[a, default: []].append(t); out.stamps.append(t)
             case .hang(let a): out.hangs[a, default: 0] += 1; out.stamps.append(t)
             case .panic: out.panics += 1; out.stamps.append(t)
-            case .jetsam: out.jetsam += 1
+            case .jetsam:
+                let h = try? FileHandle(forReadingFrom: f.url)
+                let body = (try? h?.read(upToCount: 2 << 20)) ?? data
+                try? h?.close()
+                if memoryRanOut(String(decoding: body, as: UTF8.self)) { out.jetsam += 1 }
             case .resource(let a): out.resource[a, default: 0] += 1
             case .none: break
             }
@@ -444,6 +462,8 @@ enum Diag {
         precondition(c.entry == .crash("OneDrive") && c.time == stamp("2026-11-13 03:01:41 +0100") && c.time != nil, "ips \(c)")
         precondition(parseHeader(#"{"is_simulated":1,"app_name":"x","bug_type":"309"}"#, fileName: "ExcUserFault_x.ips").entry == .none, "nagebootst")
         precondition(parseHeader(#"{"bug_type":"298","timestamp":"2026-11-09 21:43:34.00 +0100"}"#, fileName: "JetsamEvent-2026-11-09-214334.ips").entry == .jetsam, "jetsam")
+        precondition(!memoryRanOut(#"{"pid":1,"reason" : "per-process-limit"},{"reason":"idle-exit"}"#) && memoryRanOut(#""reason" : "per-process-limit", "reason" : "vm-pageshortage""#)
+                     && memoryRanOut("geen reden") && memoryRanOut(#""reason" : 3"#) && memoryRanOut(""), "jetsam-reden")
         let diag = "Date/Time:        2026-11-16 09:34:48.362 +0100\nCommand:          Brave Browser\nPath:             /Applications/Brave Browser.app\nEvent:            disk writes\n"
         let dg = parseHeader(diag, fileName: "Brave Browser_2026-11-16-095042_x.diag")
         precondition(dg.entry == .resource("Brave Browser (disk writes)") && dg.time != nil, "diag \(dg)")

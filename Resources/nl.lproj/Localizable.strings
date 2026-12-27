@@ -1976,3 +1976,4 @@
 "Fusebox couldn't hold the charge on this Mac." = "Fusebox kon het laden op deze Mac niet tegenhouden.";
 "The helper couldn't set the fans. macOS controls them now." = "De helper kon de ventilatoren niet instellen. macOS regelt ze nu.";
 "Not needed on this Mac" = "Niet nodig op deze Mac";
+"Couldn't be measured (no response from macOS): %@." = "Kon niet gemeten worden (geen antwoord van macOS): %@.";

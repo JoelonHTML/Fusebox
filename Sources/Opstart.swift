@@ -70,11 +70,12 @@ enum Startup {
     /// Wat launchd onthouden heeft wint van `Disabled` in de plist; niets onthouden → de plist telt.
     static func enabled(override: Bool?, plistDisabled: Bool) -> Bool { !(override ?? plistDisabled) }
 
-    /// Uit: `disable` (werkt vanaf de volgende keer inloggen) en, als het nu draait, `bootout` (stopt het nu).
+    /// Uit: `disable` (werkt vanaf de volgende keer inloggen) en `bootout` (stopt het nu; niet geladen = onschuldige fout).
+    /// Altijd allebei: of iets draait is niet zeker te zien (een script draait als bash of python).
     /// Aan: alleen `enable`; het start weer bij de volgende keer inloggen.
-    static func toggleCommands(label: String, uid: uid_t, on: Bool, running: Bool) -> [[String]] {
+    static func toggleCommands(label: String, uid: uid_t, on: Bool) -> [[String]] {
         let target = "gui/\(uid)/\(label)"
-        return on ? [["enable", target]] : [["disable", target]] + (running ? [["bootout", target]] : [])
+        return on ? [["enable", target]] : [["disable", target], ["bootout", target]]
     }
 
     static func disabledLabels() -> [String: Bool] {
@@ -85,7 +86,7 @@ enum Startup {
     /// (fouten van `bootout` bij een item dat niet geladen is tellen dus niet). Synchroon: buiten de hoofdthread aanroepen.
     static func set(_ item: StartupItem, on: Bool) -> Bool {
         guard item.user else { return false }
-        for c in toggleCommands(label: item.label, uid: getuid(), on: on, running: item.running) { _ = Diag.run("/bin/launchctl", c, timeout: 5) }
+        for c in toggleCommands(label: item.label, uid: getuid(), on: on) { _ = Diag.run("/bin/launchctl", c, timeout: 5) }
         return disabledLabels()[item.label] == !on
     }
 
@@ -119,10 +120,12 @@ enum Startup {
             }
     }
 
-    /// Absoluut pad dat niet (meer) bestaat; fileExists volgt symlinks, dus een kapotte link telt ook als weg.
+    /// Absoluut pad dat niet (meer) bestaat; stat volgt symlinks, dus een kapotte link telt ook als weg.
+    /// Een map die we niet mogen lezen (beheer- of beveiligingssoftware van root) is niet weg.
     /// Geen pad (alleen een naam, of BundleProgram) of een schijf die nu niet is aangesloten (/Volumes): niet beoordelen.
     static func missing(_ path: String) -> Bool {
-        path.hasPrefix("/") && !path.hasPrefix("/Volumes/") && !FileManager.default.fileExists(atPath: path)
+        var s = stat()
+        return path.hasPrefix("/") && !path.hasPrefix("/Volumes/") && stat(path, &s) != 0 && (errno == ENOENT || errno == ENOTDIR)
     }
 
     /// Naam van de app waar het bij hoort (buitenste .app in het pad), anders iets leesbaars uit het label.
@@ -140,6 +143,7 @@ enum Startup {
     static func read() -> [StartupItem] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let running = runningPIDs()
+        let jobs = parseJobs(Diag.run("/bin/launchctl", ["list"], timeout: 5))
         let off = disabledLabels()   // één keer; geldt voor agents (gui-domein), niet voor daemons (systeemdomein)
         var out: [StartupItem] = []
         for (dir, user, agent) in [(home + "/Library/LaunchAgents", true, true), ("/Library/LaunchAgents", false, true), ("/Library/LaunchDaemons", false, false)] {
@@ -147,7 +151,7 @@ enum Startup {
                 let url = URL(fileURLWithPath: dir).appendingPathComponent(f)
                 guard let d = NSDictionary(contentsOf: url) as? [String: Any], var it = item(d, plist: url, user: user, agent: agent) else { continue }
                 if agent { it.enabled = enabled(override: off[it.label], plistDisabled: !it.enabled) }
-                let pids = it.program.map { running[$0] ?? running[URL(fileURLWithPath: $0).resolvingSymlinksInPath().path] ?? [] } ?? []
+                let pids = pids(program: it.program, job: agent ? jobs[it.label] : nil, running: running)
                 it.running = !pids.isEmpty
                 // Eigen processen: proc_pid_rusage (met energie). Die van root (systeemhelpers) mag dat niet: dan `ps`.
                 let own = pids.compactMap(usage)
@@ -157,6 +161,31 @@ enum Startup {
             }
         }
         return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Uitvoer van `launchctl list` ("pid\tstatus\tlabel", "-" = draait niet) → label → pid. Alleen agents van deze gebruiker.
+    static func parseJobs(_ s: String) -> [String: pid_t] {
+        var out: [String: pid_t] = [:]
+        for line in s.split(separator: "\n") {
+            let p = line.split(separator: "\t")
+            if p.count == 3, let pid = pid_t(p[0]), pid > 0 { out[String(p[2])] = pid }
+        }
+        return out
+    }
+
+    /// Shell, scripttaal of starter: het pad zegt niet van wie het proces is (elke terminal draait /bin/zsh). Een eigen exemplaar in een .app wel.
+    static func launcher(_ program: String) -> Bool {
+        if program.contains(".app/") { return false }
+        let n = (program as NSString).lastPathComponent.lowercased()
+        return ["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "node", "osascript", "env", "open"].contains(n)
+            || ["python", "ruby", "perl"].contains { n.hasPrefix($0) }
+    }
+
+    /// Processen van een item: wat launchd zelf startte (`job`); weet die niets, dan op programmapad (sommige apps starten hun agent zelf).
+    static func pids(program: String?, job: pid_t?, running: [String: [pid_t]]) -> [pid_t] {
+        if let job { return [job] }
+        guard let program, !launcher(program) else { return [] }
+        return running[program] ?? running[URL(fileURLWithPath: program).resolvingSymlinksInPath().path] ?? []
     }
 
     /// Pad → pids van alle draaiende programma's (proc_pidpath werkt ook voor root-processen).
@@ -259,42 +288,58 @@ enum DiskScan {
 
     static func rel(_ url: URL, _ home: URL) -> String { String(url.path.dropFirst(home.path.count + 1)) }
 
-    /// Grootte op schijf; mappen in `skip` (eigen regel of beschermd) worden niet doorlopen. Stopt bij annuleren.
-    /// async zonder actor: loopt buiten de hoofdthread.
-    /// Zelfde, maar hoogstens `within` seconden: macOS kan het openen van een beschermde map laten wachten op een
-    /// toestemmingsvraag. Dan nil ("niet bekeken") en door met de volgende; die ene draad blijft wachten tot macOS antwoordt.
-    static func measure(_ url: URL, skip: Set<String>, within: Double) async -> (total: Int64, children: [DiskItem.Child])? {
-        let once = OSAllocatedUnfairLock(initialState: false)
-        return await withCheckedContinuation { (c: CheckedContinuation<(total: Int64, children: [DiskItem.Child])?, Never>) in
-            func finish(_ v: (total: Int64, children: [DiskItem.Child])?) { if once.withLock({ let first = !$0; $0 = true; return first }) { c.resume(returning: v) } }
-            Task.detached(priority: .utility) { finish(await measure(url, skip: skip)) }
-            Task.detached { try? await Task.sleep(for: .seconds(within)); finish(nil) }
-        }
+    typealias Size = (total: Int64, children: [DiskItem.Child])
+
+    /// Grootte op schijf, met de grootste mappen erin; mappen in `skip` (eigen regel of beschermd) worden niet doorlopen.
+    /// nil = `within` seconden lang geen enkele voortgang ("niet gemeten"): macOS kan het openen van een beschermde map laten
+    /// wachten op een toestemmingsvraag. Zolang er bestanden langskomen mag een grote map zo lang duren als nodig.
+    static func measure(_ url: URL, skip: Set<String>, within: Double) async -> Size? {
+        await watched(within: within) { tick in walk(url.path, skip: skip, tick: tick) }
     }
 
-    static func size(_ url: URL, skip: Set<String>) async -> Int64 { await measure(url, skip: skip).total }
+    /// Draait `work` buiten de hoofdthread en geeft op als `tick` langer dan `within` seconden niet geroepen is.
+    /// Opgeven of annuleren (pagina verlaten) stopt ook het werk zelf; alleen een draad die op macOS wacht blijft hangen.
+    static func watched<T: Sendable>(within: Double, _ work: @escaping @Sendable (_ tick: () -> Void) -> T) async -> T? {
+        let (stream, out) = AsyncStream.makeStream(of: T?.self, bufferingPolicy: .bufferingOldest(1))
+        let last = OSAllocatedUnfairLock(initialState: SuspendingClock.now)   // telt slaapstand van de Mac niet mee
+        let job = Task.detached(priority: .utility) {
+            out.yield(work { last.withLock { $0 = .now } })
+            out.finish()
+        }
+        let watch = Task.detached(priority: .utility) {
+            while (try? await Task.sleep(for: .seconds(min(1, within / 4)))) != nil {
+                if last.withLock({ $0 }).duration(to: .now) > .seconds(within) { out.yield(nil); out.finish(); return }
+            }
+        }
+        defer { job.cancel(); watch.cancel() }
+        var results = stream.makeAsyncIterator()
+        return await results.next() ?? nil   // next() geeft ook nil als de aanroeper geannuleerd is
+    }
 
-    /// Totaal plus per map direct erin (in dezelfde ronde, dus niets extra's te lezen).
-    static func measure(_ url: URL, skip: Set<String>) async -> (total: Int64, children: [DiskItem.Child]) {
-        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        func one(_ u: URL) -> Int64 {
-            let v = try? u.resourceValues(forKeys: Set(keys))
-            return Int64(v?.totalFileAllocatedSize ?? v?.fileAllocatedSize ?? 0)
-        }
-        var total = one(url), per: [String: Int64] = [:]
-        let base = url.standardizedFileURL.pathComponents.count
-        guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }) else { return (total, []) }
-        var n = 0
-        while let u = e.nextObject() as? URL {
-            if skip.contains(u.path) { e.skipDescendants(); continue }
-            let b = one(u)
-            total += b
-            let c = u.standardizedFileURL.pathComponents
-            if c.count > base { per[c[base], default: 0] += b }
+    /// Totaal plus per map direct erin, in één ronde met fts: per bestand geen URL's of tekst, dus snel en met weinig geheugen.
+    /// Volgt geen symlinks en blijft op dezelfde schijf (geen aangekoppelde schijfkopieën). Stopt bij annuleren.
+    static func walk(_ path: String, skip: Set<String>, minChild: Int64 = 100_000_000, tick: () -> Void = {}) -> Size {
+        guard let root = strdup(path) else { return (0, []) }
+        defer { free(root) }
+        guard let fts = fts_open([root, nil], FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else { return (0, []) }
+        defer { fts_close(fts) }
+        var total: Int64 = 0, per: [String: Int64] = [:], child = "", n = 0
+        while let e = fts_read(fts) {
             n += 1
-            if n % 2000 == 0, Task.isCancelled { break }
+            if n % 200 == 0 { tick(); if Task.isCancelled { break } }
+            let info = Int32(e.pointee.fts_info), level = e.pointee.fts_level
+            // FTS_DP en FTS_DNR zijn het tweede bezoek aan dezelfde map: niet dubbel tellen
+            guard [FTS_D, FTS_F, FTS_SL, FTS_SLNONE, FTS_DEFAULT].contains(info) else { continue }
+            if info == FTS_D || level == 1 {
+                let p = String(cString: e.pointee.fts_path)
+                if skip.contains(p) { fts_set(fts, e, FTS_SKIP); continue }
+                if level == 1 { child = (p as NSString).lastPathComponent }
+            }
+            let b = Int64(e.pointee.fts_statp.pointee.st_blocks) * 512
+            total += b
+            if level > 0 { per[child, default: 0] += b }
         }
-        let kids = per.sorted { $0.value > $1.value }.prefix(3).filter { $0.value > 100_000_000 }.map { DiskItem.Child(name: $0.key, bytes: $0.value) }
+        let kids = per.sorted { $0.value > $1.value }.prefix(3).filter { $0.value > minChild }.map { DiskItem.Child(name: $0.key, bytes: $0.value) }
         return (total, Array(kids))
     }
 
@@ -369,10 +414,18 @@ enum DiskScan {
         precondition(pd == ["com.vendor.thing-helper_2": true, "com.a.b": false, "old.one": true, "old-two": false] && Startup.parseDisabled("").isEmpty, "print-disabled \(pd)")
         precondition(Startup.enabled(override: nil, plistDisabled: false) && !Startup.enabled(override: nil, plistDisabled: true)
                      && Startup.enabled(override: false, plistDisabled: true) && !Startup.enabled(override: true, plistDisabled: false), "launchd wint van de plist")
-        precondition(Startup.toggleCommands(label: "a.b", uid: 501, on: false, running: true) == [["disable", "gui/501/a.b"], ["bootout", "gui/501/a.b"]]
-                     && Startup.toggleCommands(label: "a.b", uid: 501, on: false, running: false) == [["disable", "gui/501/a.b"]]
-                     && Startup.toggleCommands(label: "a.b", uid: 501, on: true, running: true) == [["enable", "gui/501/a.b"]]
-                     && Startup.toggleCommands(label: "a.b", uid: 501, on: true, running: false) == [["enable", "gui/501/a.b"]], "aan/uit-opdrachten")
+        precondition(Startup.toggleCommands(label: "a.b", uid: 501, on: false) == [["disable", "gui/501/a.b"], ["bootout", "gui/501/a.b"]]
+                     && Startup.toggleCommands(label: "a.b", uid: 501, on: true) == [["enable", "gui/501/a.b"]], "aan/uit-opdrachten")
+        // Draaiende processen: launchd weet het het best, anders op pad; een shell of python op pad zou elke terminal meetellen
+        let jobs = Startup.parseJobs("PID\tStatus\tLabel\n-\t0\tcom.a.idle\n812\t-9\tcom.a.script\nrommel\n")
+        precondition(jobs == ["com.a.script": 812], "launchctl list \(jobs)")
+        let procs: [String: [pid_t]] = ["/bin/zsh": [1, 2], "/Applications/A.app/Contents/MacOS/A": [3], "/Applications/A.app/Contents/Resources/node": [4]]
+        precondition(Startup.pids(program: "/bin/zsh", job: 812, running: procs) == [812] && Startup.pids(program: "/bin/zsh", job: nil, running: procs).isEmpty
+                     && Startup.pids(program: "/Applications/A.app/Contents/MacOS/A", job: nil, running: procs) == [3]
+                     && Startup.pids(program: "/Applications/A.app/Contents/Resources/node", job: nil, running: procs) == [4]
+                     && Startup.pids(program: nil, job: nil, running: procs).isEmpty, "processen van een item")
+        precondition(Startup.launcher("/usr/bin/python3") && Startup.launcher("/opt/homebrew/bin/python3.12") && Startup.launcher("/usr/bin/env")
+                     && !Startup.launcher("/usr/local/bin/openvpn") && !Startup.launcher("/usr/local/bin/shd"), "tussenprogramma's")
         // Teller en rapport: alleen wat aan staat, zelfde app één keer; systeemitems zijn nooit te schakelen
         func it(_ name: String, user: Bool = true, on: Bool = true, running: Bool = false, watt: Double? = nil, orphan: Bool = false) -> StartupItem {
             StartupItem(label: "l." + name, name: name, program: nil, plist: URL(fileURLWithPath: "/\(user ? "u" : "s")/\(name).plist"), user: user, atLogin: true,
@@ -391,6 +444,7 @@ enum DiskScan {
                      && Startup.item(["Label": "x.y", "ProgramArguments": ["node"]], plist: p, user: true, agent: true)?.orphan == false
                      && Startup.item(["Label": "x.y"], plist: p, user: true, agent: true)?.orphan == false
                      && !Startup.missing("/Volumes/Extern/x"), "achtergelaten")
+        precondition(getuid() == 0 || !Startup.missing("/private/var/root/Library"), "geen leesrecht is niet weg")
         precondition(Startup.friendlyName(program: "/usr/local/bin/x", label: "com.teamviewer.teamviewer_service") == "Teamviewer Service"
                      && Startup.friendlyName(program: nil, label: "com.google.keystone.agent") == "Google Keystone Agent"
                      && Startup.friendlyName(program: nil, label: "solo") == "solo", "vriendelijke naam")
@@ -403,16 +457,62 @@ enum DiskScan {
         let home = URL(fileURLWithPath: "/Users/x")
         precondition(rel(home.appendingPathComponent("Library/Caches"), home) == "Library/Caches" && title("Library/Caches") == "Library › Caches"
                      && title(".Trash") == "Trash", "schijf-namen")
+        walkTest()
+    }
+}
+
+extension DiskScan {
+    /// Echte mapjes in de tijdelijke map: tellen, overslaan, geen symlinks volgen; en opgeven bij geen voortgang.
+    private static func walkTest() {
+        let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("fusebox-walk-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        for (rel, kb) in [("a/x/big", 400), ("b/small", 100), ("skip/huge", 2000), ("a/skip/huge", 2000), ("los", 50)] {
+            let f = dir.appendingPathComponent(rel)
+            try! fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! Data((0..<kb * 1000).map { UInt8(truncatingIfNeeded: $0 &* 31) }).write(to: f)
+        }
+        try! fm.createSymbolicLink(at: dir.appendingPathComponent("b/link"), withDestinationURL: dir.appendingPathComponent("skip"))
+        let skip: Set = [dir.appendingPathComponent("skip").path, dir.appendingPathComponent("a/skip").path]
+        let s = walk(dir.path, skip: skip, minChild: 0)
+        precondition(s.total >= 550_000 && s.total < 700_000 && s.children.map(\.name) == ["a", "b", "los"] && s.children[0].bytes >= 400_000, "mapgrootte \(s)")
+        precondition(walk(dir.path, skip: []).total > 4_500_000 && walk(dir.path + "/weg", skip: []).total == 0, "zonder overslaan")
+
+        func wait<T: Sendable>(_ f: @escaping @Sendable () async -> T) -> T {
+            let done = DispatchSemaphore(value: 0), box = OSAllocatedUnfairLock<T?>(initialState: nil)
+            Task.detached { let v = await f(); box.withLock { $0 = v }; done.signal() }
+            done.wait()
+            return box.withLock { $0 }!
+        }
+        let stopped = OSAllocatedUnfairLock(initialState: 0)
+        /// Loopt door tot hij geannuleerd wordt (hoogstens 20 s).
+        @Sendable func loop(_ tick: () -> Void) -> Int {
+            for _ in 0..<2000 { if Task.isCancelled { stopped.withLock { $0 += 1 }; return 0 }; usleep(10_000); tick() }
+            return 1
+        }
+        // Lang maar met voortgang: afgemaakt. Geen voortgang: nil, en het werk stopt. Aanroeper geannuleerd: meteen terug en het werk stopt.
+        precondition(wait { await watched(within: 1) { tick in for _ in 0..<15 { usleep(100_000); tick() }; return 7 } } == 7, "langzaam maar bezig")
+        precondition(wait { await watched(within: 0.2) { _ in loop {} } } == nil, "geen voortgang")
+        let t0 = Date()
+        precondition(wait { () -> Int? in
+            let t = Task { await watched(within: 15) { loop($0) } }
+            try? await Task.sleep(for: .seconds(0.1)); t.cancel()
+            return await t.value
+        } == nil && Date().timeIntervalSince(t0) < 5, "geannuleerd")
+        for _ in 0..<300 where stopped.withLock({ $0 }) < 2 { usleep(10_000) }
+        precondition(stopped.withLock { $0 } == 2, "werk gestopt")
     }
 }
 
 // MARK: - Weergave (Checkup-pagina)
 
-/// Opstart- en achtergronditems: pas gelezen als Checkup open gaat, daarna uit de cache.
+/// Opstart- en achtergronditems: meteen uit de cache, en bij elk openen en bij verversen opnieuw gelezen.
 struct StartupSection: View {
     @Environment(\.theme) private var theme
     let index: Int
+    let reload: Int   // verversknop van de pagina
     @MainActor static var cache: [StartupItem]?
+    /// Schakelen dat nu loopt en dat al klaar is: een lijst die intussen gelezen werd, kan de oude stand hebben
+    @MainActor private static var toggling = 0, toggled = 0
     @State private var items: [StartupItem]? = MainActor.assumeIsolated { StartupSection.cache }
     /// Plist-paden die nu geschakeld worden (schakelaar even vast) en regels waar het niet lukte
     @State private var busy: Set<String> = []
@@ -445,9 +545,10 @@ struct StartupSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: Bool.self) { $0.size.width >= 520 } action: { roomy = $0 }
         .themedRow(theme, index: index)
-        .task {
-            guard items == nil else { return }
+        .task(id: reload) {
+            let before = Self.toggled
             let r = await Task.detached(priority: .utility) { Startup.read() }.value
+            guard Self.toggling == 0, Self.toggled == before else { return }
             Self.cache = r
             items = r
         }
@@ -459,6 +560,7 @@ struct StartupSection: View {
         let on = members.contains(where: \.enabled)
         return Toggle("", isOn: Binding(get: { on }, set: { v in
             busy.formUnion(members.map(\.id)); failed.remove(id)
+            Self.toggling += 1
             Task {
                 let done = await Task.detached(priority: .utility) { Set(members.filter { Startup.set($0, on: v) }.map(\.id)) }.value
                 // Uitgezet = ook gestopt (bootout); aangezet start pas bij de volgende keer inloggen
@@ -469,6 +571,7 @@ struct StartupSection: View {
                     return i
                 }
                 items = r; Self.cache = r
+                Self.toggling -= 1; Self.toggled += 1
                 busy.subtract(members.map(\.id))
                 if done.count < members.count { failed.insert(id) }
             }
@@ -547,17 +650,24 @@ struct StartupSection: View {
 struct DiskSection: View {
     @Environment(\.theme) private var theme
     let index: Int
-    @MainActor private static var last: (top: [DiskItem], skipped: [DiskItem])?
+    /// `skipped` = beschermd en niet bekeken; `slow` = macOS gaf geen antwoord
+    @MainActor private static var last: (top: [DiskItem], skipped: [DiskItem], slow: [DiskItem])?
+    @MainActor private static var lastSpace: (free: Double, total: Double)?
     @State private var result = MainActor.assumeIsolated { DiskSection.last }
     @State private var run = 0
     @State private var askFDA = false
     @State private var progress: (done: Int, total: Int, now: String)?
-    /// Vrij en totaal (GB), één keer bij openen gelezen
-    @State private var space: (free: Double, total: Double)? = {
-        let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
-        guard let f = v?.volumeAvailableCapacityForImportantUsage, let t = v?.volumeTotalCapacity, t > 0 else { return nil }
-        return (Double(f) / 1e9, Double(t) / 1e9)
-    }()
+    /// Vrij en totaal (GB): bij openen en na een scan gelezen, buiten de hoofdthread (de vraag duurt ~5–30 ms)
+    @State private var space = MainActor.assumeIsolated { DiskSection.lastSpace }
+
+    private func readSpace() async {
+        let s = await Task.detached(priority: .userInitiated) { () -> (free: Double, total: Double)? in
+            let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
+            guard let f = v?.volumeAvailableCapacityForImportantUsage, let t = v?.volumeTotalCapacity, t > 0 else { return nil }
+            return (Double(f) / 1e9, Double(t) / 1e9)
+        }.value
+        if let s { Self.lastSpace = s; space = s }
+    }
 
     private var low: Bool { space.map { $0.free < $0.total * 0.1 } ?? false }
 
@@ -572,6 +682,7 @@ struct DiskSection: View {
                     .buttonStyle(Pill(color: theme.onRow())).disabled(progress != nil)
             }
             if let space { Headline(big: L("\(Int(space.free)) GB free"), small: L("of \(Int(space.total)) GB"), tone: low ? 1 : 0) }
+            else { Headline(big: " ", small: " ").hidden() }   // plek vrijhouden: het getal komt een tel later
             if let p = progress {
                 ProgressView(value: Double(p.done), total: Double(max(p.total, 1))).controlSize(.small).tint(theme.rowStyle == .blocks ? .white : theme.accent)
                 Text("Checking \(p.now)…").font(theme.label(11)).foregroundStyle(theme.onRow(true)).lineLimit(1).truncationMode(.middle)
@@ -604,6 +715,10 @@ struct DiskSection: View {
                     Text(L("Not counted (macOS protects these): \(r.skipped.map(\.title).joined(separator: ", ")). Sizes are too small without Full Disk Access."))
                         .font(theme.label(11)).foregroundStyle(theme.onRow(true)).fixedSize(horizontal: false, vertical: true)
                 }
+                if !r.slow.isEmpty {
+                    Text(L("Couldn't be measured (no response from macOS): \(r.slow.map(\.title).joined(separator: ", "))."))
+                        .font(theme.label(11)).foregroundStyle(theme.onRow(true)).fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("Finds the biggest folders in your home folder. Nothing is deleted.").font(theme.label(11)).foregroundStyle(theme.onRow(true))
             }
@@ -618,6 +733,7 @@ struct DiskSection: View {
             Text("Without it, macOS hides your Photos library, Mail, app containers and parts of the caches, so the sizes come out too small. In Privacy & Security › Full Disk Access, turn on Fusebox (or add it with +), then press Find large folders again. Fusebox only measures sizes; it never reads or deletes your files.")
         }
         .task(id: run) {
+            await readSpace()
             guard run > 0 else { return }
             let home = FileManager.default.homeDirectoryForCurrentUser
             let (todo, skipped) = await Task.detached(priority: .utility) { DiskScan.targets(home: home, fda: DiskScan.fullDiskAccess) }.value
@@ -630,16 +746,17 @@ struct DiskSection: View {
                 progress = (n, todo.count, item.title)
                 var i = item
                 let url = i.url, s = skip.subtracting([i.url.path])
-                // Echt van de hoofdthread af: een async-functie zonder eigen actor draait anders op de hoofdthread mee (venster bevroor)
+                // 15 s zonder voortgang = macOS wacht op een antwoord; een grote map mag langer duren
                 let m = await DiskScan.measure(url, skip: s, within: 15)
                 i.bytes = m?.total; i.inside = m?.children ?? []
                 if Task.isCancelled { progress = nil; return }   // pagina verlaten: half resultaat niet tonen
                 if i.bytes == nil { slow.append(i) } else { done.append(i) }
             }
-            let r = (DiskScan.top(done), skipped + slow)
+            let r = (top: DiskScan.top(done), skipped: skipped, slow: slow)
             Self.last = r
             result = r
             progress = nil
+            await readSpace()
         }
     }
 }

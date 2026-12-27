@@ -105,11 +105,17 @@ final class Meter: ObservableObject {
         Logs.queue.async { [weak self] in
             guard let self else { return }
             SSDHealth.refresh()   // alvast lezen: anders is "More details" bij SSD de eerste minuut leeg
-            Logs.tidy(dir: self.logDir)
             Self.migrate(f)
             Self.migrate(self.file(for: Date(), prefix: "apps"), header: AppUsage.csvHeader)   // apps-log van vandaag: nieuwe kolommen
             let loaded = self.loadToday()
-            DispatchQueue.main.async { self.objectWillChange.send(); self.today = loaded + self.today }
+            DispatchQueue.main.async {
+                self.objectWillChange.send()
+                // Wat deze sessie zelf al heeft weggeschreven staat ook in de log: niet dubbel
+                let live = self.today.first?.time ?? self.minute.first?.time ?? .distantFuture
+                self.today = loaded.filter { $0.time < live } + self.today
+            }
+            // Als laatste: kan na dagen zonder herstart lang duren, en de grafiek van vandaag wacht daar niet op
+            Logs.tidy(dir: self.logDir)
         }
         // Eenmalig: op een Mac met ventilatoren de FAN-meting achteraan de Live-pagina zetten
         let d = UserDefaults.standard
