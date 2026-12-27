@@ -16,7 +16,7 @@ public static unsafe partial class WinEvents
         {
             try { Read(channel, query, list); } catch { }
         }
-        return list.OrderBy(e => e.Time).ToList();
+        return LogCsv.OneRestart(list.OrderBy(e => e.Time));
     }
 
     static void Read(string channel, string query, List<LogEvent> into)
@@ -51,6 +51,19 @@ public static unsafe partial class WinEvents
             if (!EvtRender(0, ev, 1, (uint)(buf.Length * 2), b, out used, out _)) return null;
         return new string(buf, 0, (int)Math.Max(0, used / 2 - 1));
     }
+
+    /// <summary>Windows' own idea of the connection (NL_NETWORK_CONNECTIVITY_LEVEL_HINT, read by <see cref="ConnectionLevel"/>); null when it doesn't answer. No traffic.</summary>
+    public static int? Connectivity()
+    {
+        try { return GetNetworkConnectivityHint(out var h) == 0 ? h.Level : null; } catch { return null; }
+    }
+
+    /// <summary>NL_NETWORK_CONNECTIVITY_HINT (nldef.h): two enums and three BOOLEANs, 12 bytes.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct ConnectivityHint { public int Level, Cost; public byte ApproachingDataLimit, OverDataLimit, Roaming; }
+
+    [LibraryImport("iphlpapi.dll")]
+    private static partial uint GetNetworkConnectivityHint(out ConnectivityHint hint);
 
     [LibraryImport("wevtapi.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint EvtQuery(nint session, string path, string query, uint flags);

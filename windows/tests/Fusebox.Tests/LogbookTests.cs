@@ -111,7 +111,112 @@ public class LogbookTests
         Assert.Null(WinEventMap.FromXml("<Event><System><Provider Name='Other'/><EventID>1000</EventID><TimeCreated SystemTime='2026-12-20T09:00:00Z'/></System></Event>"));
         Assert.Equal("app.exe", WinEventMap.FileName("\"C:\\Program Files\\x\\app.exe\""));
         Assert.Equal("wininit.exe", WinEventMap.FileName("C:\\Windows\\system32\\wininit.exe (MINI-PC)"));
+        Assert.Equal("setup.exe", WinEventMap.FileName("C:\\Program Files (x86)\\Tool\\setup.exe (MINI-PC)"));
+        Assert.Equal("setup (1).exe", WinEventMap.FileName("setup (1).exe"));
         Assert.Equal(2, WinEventMap.Queries(DateTime.UtcNow).Count);
+    }
+
+    [Fact]
+    public void An_empty_first_measurement_is_no_starting_point()
+    {
+        var w = new LogWatch();
+        Assert.Empty(w.Minute(Min(0), []));
+        Assert.Empty(w.Minute(Min(1), [App("Edge"), App("PowerPoint")]));
+        Assert.Empty(w.Minute(Min(2), []));   // not measured: nothing closed
+        Assert.Equal((LogKinds.ProgramStop, "Edge"), (w.Minute(Min(3), [App("PowerPoint")]) is [var e] ? (e.Kind, e.Program) : default));
+    }
+
+    [Fact]
+    public void Sleep_and_a_changed_clock_are_not_trouble_time()
+    {
+        var w = new LogWatch();
+        for (int i = 0; i <= 10; i++) w.Minute(Min(i, online: false), []);
+        Assert.Equal("15 min", w.Minute(Min(540), []).Single().Detail);   // 10 measured + at most 5 for the night
+        for (int i = 541; i <= 544; i++) w.Minute(Min(i, online: false), []);
+        Assert.Equal("3 min", w.Minute(Min(485), []).Single().Detail);    // the clock went back an hour
+    }
+
+    [Fact]
+    public void Connection_comes_from_the_windows_level()
+    {
+        var c = new ConnectionLevel();
+        bool Up() => true;
+        Assert.True(c.Online(2, Up));    // a show network that never had internet
+        Assert.False(c.Online(1, Up));   // no network, although a virtual adapter is up
+        Assert.True(c.Online(3, Up));
+        Assert.False(c.Online(2, Up));   // internet was there: the router lost it
+        Assert.True(c.Online(4, Up));
+        Assert.True(c.Online(null, Up));
+        Assert.False(c.Online(0, () => false));
+    }
+
+    [Fact]
+    public void One_power_loss_is_one_restart()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "fusebox-logbook-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var lines = new List<LogEvent> { new(T0, 2, LogKinds.Unexpected, "", "Kernel-Power 41"), new(T0.AddSeconds(20), 2, LogKinds.Unexpected, "", "EventLog 6008"),
+                new(T0.AddSeconds(21), 0, LogKinds.PcStart), new(T0.AddHours(1), 2, LogKinds.Unexpected, "", "EventLog 6008") };
+            CsvLog.Put(CsvLog.FileFor(T0, LogCsv.Prefix, dir), LogCsv.Header, LogCsv.Lines(lines), slow: false);
+            var got = LogCsv.Read(T0, T0.AddHours(2), dir);
+            Assert.Equal(3, got.Count);
+            Assert.Equal("2", LogAdvice.Tiles(Input(got))[2].Value);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Log_lines_wait_while_the_file_is_locked()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "fusebox-logbook-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // A folder in the place of the file: can't be written, on any system
+            var f = CsvLog.FileFor(T0, LogCsv.Prefix, dir);
+            Directory.CreateDirectory(f);
+            CsvLog.Put(f, LogCsv.Header, LogCsv.Line(new(T0, 2, LogKinds.Crash, "a.exe")), slow: false);
+            Assert.Empty(LogCsv.Read(T0, T0.AddHours(1), dir));
+            Directory.Delete(f);
+            Assert.Equal("a.exe", LogCsv.Read(T0, T0.AddHours(1), dir).Single().Program);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Export_opens_in_excel_of_the_region()
+    {
+        Assert.Equal((';', ","), LogCsv.Excel(new System.Globalization.CultureInfo("nl-NL")));
+        Assert.Equal((',', "."), LogCsv.Excel(new System.Globalization.CultureInfo("en-US")));
+        var csv = LogCsv.Export([new(T0, 1, LogKinds.Grows, "a;b", "+1.0 GB → 2.0 GB")], ';');
+        Assert.StartsWith("tijd;niveau;soort;wat;programma;detail\n", csv);
+        Assert.Contains(";a b;+1.0 GB → 2.0 GB", csv);
+        var minutes = LogAdvice.MinutesCsv(Input([]).Minutes.Take(1), ';', ",");
+        Assert.Contains("10:00:00;20,0;4,00;50,0;12;0", minutes);
+        Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF, (byte)'x' }, LogCsv.ExcelBytes("x"));
+    }
+
+    [Fact]
+    public void Trouble_without_an_end_counts_the_measured_minutes()
+    {
+        // Input: measured from T0 for 120 minutes
+        int Off(params LogEvent[] e) => LogAdvice.TotalMinutes(Input([.. e]), LogKinds.Offline, LogKinds.Online);
+        Assert.Equal(5, Off(new(T0, 1, LogKinds.Offline), new(T0.AddMinutes(5), 0, LogKinds.Online, "", "5 min")));
+        Assert.Equal(19, Off(new LogEvent(T0.AddMinutes(100), 1, LogKinds.Offline)));   // still out: until the last measured minute
+        Assert.Equal(10 + 9, Off(new(T0, 1, LogKinds.Offline), new(T0.AddMinutes(10), 0, LogKinds.FuseboxStart), new(T0.AddMinutes(110), 1, LogKinds.Offline)));
+    }
+
+    [Fact]
+    public void Day_file_names_do_not_follow_the_region()
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("th-TH");   // Buddhist year
+            Assert.Equal(T0.Date, CsvLog.DayOf(Path.GetFileName(CsvLog.FileFor(T0, LogCsv.Prefix, "x"))));
+            Assert.Equal("20261220", Fusebox.Core.Install.AppsList.Values("e", "d", "1", 1, T0)["InstallDate"]);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
     }
 
     static LogbookInput Input(List<LogEvent> events)

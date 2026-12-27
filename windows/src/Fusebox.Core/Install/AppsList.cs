@@ -25,7 +25,7 @@ public static class AppsList
         ["Publisher"] = "ClaudIA Software & Development",
         ["DisplayIcon"] = icon ?? exe,
         ["InstallLocation"] = dir,
-        ["InstallDate"] = today.ToString("yyyyMMdd"),
+        ["InstallDate"] = today.ToString("yyyyMMdd", CsvLog.Culture),
         ["EstimatedSize"] = (int)Math.Min(int.MaxValue, (sizeBytes + 1023) / 1024),
         ["URLInfoAbout"] = Url,
         ["HelpLink"] = Url,

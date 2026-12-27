@@ -35,6 +35,27 @@ public static class LogAdvice
         return p.Length == 2 && p[1] == "min" && int.TryParse(p[0], NumberStyles.Integer, C, out int v) ? v : 0;
     }
 
+    /// <summary>
+    /// Total minutes of a kind of trouble: the end lines say how long it lasted. A period without one (still going on, or cut off because Fusebox
+    /// or the PC stopped) counts the minutes that were measured until then, so not the time the PC was off or asleep.
+    /// </summary>
+    public static int TotalMinutes(LogbookInput x, string startKind, string endKind)
+    {
+        int sum = 0;
+        DateTime? open = null;
+        void Cut(DateTime until)
+        {
+            if (open is { } from) sum += x.Minutes.Count(m => m.Time > from && m.Time <= until);
+            open = null;
+        }
+        foreach (var e in x.Events.OrderBy(e => e.Time))
+            if (e.Kind == endKind) { sum += MinutesOf(e.Detail); open = null; }
+            else if (e.Kind == startKind) { Cut(e.Time); open = e.Time; }
+            else if (e.Kind is LogKinds.FuseboxStart or LogKinds.FuseboxStop) Cut(e.Time);
+        Cut(x.To);
+        return sum;
+    }
+
     /// <summary>Average share of the whole PC per program over the measured minutes, highest first (Windows itself left out).</summary>
     public static List<(string Name, double Cpu)> TopCpu(LogbookInput x, int n = 6)
     {
@@ -46,8 +67,8 @@ public static class LogAdvice
     public static List<Tile> Tiles(LogbookInput x)
     {
         int crashes = Count(x, LogKinds.Crash), hangs = Count(x, LogKinds.Hang), unexpected = Count(x, LogKinds.Unexpected);
-        int busy = x.Events.Where(e => e.Kind == LogKinds.BusyEnd).Sum(e => MinutesOf(e.Detail));
-        int offline = x.Events.Where(e => e.Kind == LogKinds.Online).Sum(e => MinutesOf(e.Detail));
+        int busy = TotalMinutes(x, LogKinds.Busy, LogKinds.BusyEnd);
+        int offline = TotalMinutes(x, LogKinds.Offline, LogKinds.Online);
         var disk = x.Minutes.OrderBy(m => m.Time).LastOrDefault(m => double.IsFinite(m.DiskFreeGb))?.DiskFreeGb ?? double.NaN;
         return
         [
@@ -93,7 +114,7 @@ public static class LogAdvice
         int offline = Count(x, LogKinds.Offline);
         if (offline > 0)
         {
-            int min = x.Events.Where(e => e.Kind == LogKinds.Online).Sum(e => MinutesOf(e.Detail));
+            int min = TotalMinutes(x, LogKinds.Offline, LogKinds.Online);
             m.Add(new(offline >= 3 ? 2 : 1, L("The network connection was lost %lld×.", offline),
                 min > 0 ? L("%@ in total. Check the cable or the Wi-Fi, and the router.", Fmt.Duration(min)) : L("Check the cable or the Wi-Fi, and the router.")));
         }
@@ -105,13 +126,13 @@ public static class LogAdvice
     /// <summary>The minute log as CSV: one row per minute (export next to the log lines).</summary>
     public const string MinutesHeader = "tijd,cpu_pct,geheugen_gb,schijf_vrij_gb,ping_ms,offline\n";
 
-    public static string MinutesCsv(IEnumerable<CsvLog.Minute> minutes)
+    public static string MinutesCsv(IEnumerable<CsvLog.Minute> minutes, char sep = ',', string dec = ".")
     {
-        static string N(double v, string f) => double.IsFinite(v) ? v.ToString(f, C) : "";
-        var sb = new StringBuilder(MinutesHeader);
+        string N(double v, string f) => double.IsFinite(v) ? v.ToString(f, C).Replace(".", dec) : "";
+        var sb = new StringBuilder(MinutesHeader.Replace(',', sep));
         foreach (var m in minutes.OrderBy(m => m.Time))
-            sb.Append(CsvLog.Stamp(m.Time)).Append(',').Append(N(m.Cpu, "0.0")).Append(',').Append(N(m.RamGb, "0.00")).Append(',')
-              .Append(N(m.DiskFreeGb, "0.0")).Append(',').Append(N(m.Ping, "0")).Append(',').Append(m.Offline ? '1' : '0').Append('\n');
+            sb.Append(CsvLog.Stamp(m.Time)).Append(sep).Append(N(m.Cpu, "0.0")).Append(sep).Append(N(m.RamGb, "0.00")).Append(sep)
+              .Append(N(m.DiskFreeGb, "0.0")).Append(sep).Append(N(m.Ping, "0")).Append(sep).Append(m.Offline ? '1' : '0').Append('\n');
         return sb.ToString();
     }
 }
@@ -143,7 +164,7 @@ public static class LogbookPdf
         {
             double x1 = (x.To - x.From).TotalMinutes;
             var ticks = ReportPdf.TimeTicks(x.From, x.To);
-            List<(double, double)> Pts(Func<CsvLog.Minute, double> f) => mins.Select(m => ((m.Time - x.From).TotalMinutes, f(m))).ToList();
+            List<(double, double)> Pts(Func<CsvLog.Minute, double> f) => ReportPdf.Gaps(mins.Select(m => ((m.Time - x.From).TotalMinutes, f(m))));
             doc.Section(L("Graphs"));
             doc.Chart(L("Processor (CPU)"), 0, x1, ticks, Fmt.Pct, [new(L("CPU"), th.Accent, Pts(m => m.Cpu), MarkMax: true)], yMax: 100);
             if (mins.Any(m => double.IsFinite(m.RamGb)))

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using Fusebox.App.Pages;
 using Fusebox.Core;
 using Fusebox.Core.Checkup;
@@ -92,8 +91,8 @@ public sealed partial class ProgramLogSettingsPage : Page
         }
     }
 
-    /// <summary>The period's log lines, minutes and apps, read on the worker the save runs on.</summary>
-    static LogbookInput Load(int days, string pc)
+    /// <summary>The period's log lines, minutes and apps, read on the worker the save runs on. Up to 30 days: nothing of it stays in memory.</summary>
+    static LogbookInput Load(int days, string pc, bool minutesOnly = false)
     {
         var now = DateTime.Now;
         var (from, to) = LogPeriods.Range(days, now);
@@ -101,7 +100,7 @@ public sealed partial class ProgramLogSettingsPage : Page
         var apps = new List<Fusebox.Core.Processes.AppsLog.Row>();
         for (var d = from.Date; d <= to.Date; d = d.AddDays(1))
         {
-            var day = DayLoader.Load(d);
+            var day = DayLoader.Load(d, keep: false, minutesOnly: minutesOnly);
             minutes.AddRange(day.Minutes.Where(m => m.Time >= from && m.Time <= to));
             apps.AddRange(day.Apps.Where(a => a.Time >= from && a.Time <= to));
         }
@@ -127,8 +126,10 @@ public sealed partial class ProgramLogSettingsPage : Page
         int d = days;
         var (_, error) = await CheckupShare.SaveAsync($"Fusebox-{(minutes ? "minuten" : "logboek")}-{d}d-{Stamp}", ".csv", "CSV", () =>
         {
-            var x = Load(d, "");
-            return new UTF8Encoding(false).GetBytes(minutes ? LogAdvice.MinutesCsv(x.Minutes) : LogCsv.Export(x.Events));
+            var (sep, dec) = LogCsv.Excel(CultureInfo.CurrentCulture);   // the Windows region, not the language of the app
+            if (minutes) return LogCsv.ExcelBytes(LogAdvice.MinutesCsv(Load(d, "", minutesOnly: true).Minutes, sep, dec));
+            var (from, to) = LogPeriods.Range(d, DateTime.Now);
+            return LogCsv.ExcelBytes(LogCsv.Export(LogCsv.Read(from, to), sep));
         });
         if (error != null) await new ContentDialog { XamlRoot = XamlRoot, Title = L("Saving failed: %@", error), CloseButtonText = L("OK") }.ShowAsync();
     }

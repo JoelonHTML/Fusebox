@@ -105,7 +105,7 @@ public static class CheckupPdf
         {
             double x1 = (to - from).TotalMinutes;
             var ticks = ReportPdf.TimeTicks(from, to);
-            List<(double, double)> Pts(Func<CsvLog.Minute, double> f) => mins.Select(m => ((m.Time - from).TotalMinutes, f(m))).ToList();
+            List<(double, double)> Pts(Func<CsvLog.Minute, double> f) => ReportPdf.Gaps(mins.Select(m => ((m.Time - from).TotalMinutes, f(m))));
             doc.Section(L("Graphs"));
             doc.Chart(L("Processor (CPU)"), 0, x1, ticks, Fmt.Pct, [new(L("CPU"), ReportPdf.Accent, Pts(m => m.Cpu), MarkMax: true)], yMax: 100);
             if (ram != null)

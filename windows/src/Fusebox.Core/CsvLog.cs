@@ -22,7 +22,7 @@ public static class CsvLog
     public static string Stamp(DateTime t) => t.ToString("yyyy-MM-dd HH:mm:ss", Culture);
 
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Fusebox");
-    public static string FileFor(DateTime day, string prefix = "meterkast", string? dir = null) => Path.Combine(dir ?? Dir, $"{prefix}-{day:yyyy-MM-dd}.csv");
+    public static string FileFor(DateTime day, string prefix = "meterkast", string? dir = null) => Path.Combine(dir ?? Dir, $"{prefix}-{day.ToString("yyyy-MM-dd", Culture)}.csv");
 
     // Required columns: non-finite → 0. Optional columns (temperatures, ping, battery, fan, Wi-Fi): empty when unknown.
     static string F1(double v) => (double.IsFinite(v) ? v : 0).ToString("0.0", Culture);
@@ -52,6 +52,51 @@ public static class CsvLog
             return true;
         }
         catch { return false; }
+    }
+
+    // ---- lines waiting to be written ----
+
+    /// <summary>OneDrive uploads a changed file again: with the logs in a synced folder, write only this often.</summary>
+    const long CloudEveryMs = 600_000;
+    static readonly Dictionary<string, (string Header, StringBuilder Text)> pending = new(StringComparer.OrdinalIgnoreCase);
+    static long lastCloudWrite = -CloudEveryMs;
+    static readonly Lazy<bool> cloud = new(() => InFolder(Dir, new[] { "OneDrive", "OneDriveConsumer", "OneDriveCommercial" }.Select(Environment.GetEnvironmentVariable)));
+
+    /// <summary>
+    /// Adds lines to a day file: now, or in a OneDrive folder every 10 minutes. What can't be written (disk full, open in Excel) waits for the
+    /// next call. Readers call <see cref="WritePending"/> first, so they never miss lines. Any thread.
+    /// </summary>
+    public static void Put(string file, string header, string text, bool? slow = null)
+    {
+        if (text.Length == 0) return;
+        lock (appendGate)
+        {
+            if (!pending.TryGetValue(file, out var p)) pending[file] = p = (header, new());
+            p.Text.Append(text);
+            Cap(p.Text);
+            long now = Environment.TickCount64;
+            if (slow ?? cloud.Value)
+            {
+                if (now - lastCloudWrite < CloudEveryMs && File.Exists(file)) return;
+                lastCloudWrite = now;
+            }
+            WritePending();
+        }
+    }
+
+    /// <summary>Writes the lines that still wait (of one file, or all).</summary>
+    public static void WritePending(string? file = null)
+    {
+        lock (appendGate)
+            foreach (var (f, p) in pending)
+                if ((file == null || f.Equals(file, StringComparison.OrdinalIgnoreCase)) && Append(f, p.Header, p.Text.ToString())) pending.Remove(f);
+    }
+
+    /// <summary>Is a folder one of these, or inside one of them?</summary>
+    public static bool InFolder(string dir, IEnumerable<string?> roots)
+    {
+        static string Slash(string p) => p.TrimEnd('\\', '/') + "/";
+        return roots.Any(r => !string.IsNullOrEmpty(r) && Slash(dir).Replace('\\', '/').StartsWith(Slash(r).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Buffer cap after failed flushes: above 2 MB keep the last 1 MB (whole lines).</summary>
@@ -123,6 +168,7 @@ public static class CsvLog
     /// <summary>"Delete all logs": every Fusebox day file (as the Mac: other files in the folder and battery-health.csv stay).</summary>
     public static void DeleteAll(string? dir = null)
     {
+        lock (appendGate) foreach (var f in pending.Keys) if (Path.GetDirectoryName(f) == (dir ?? Dir)) pending.Remove(f);
         try { foreach (var f in Directory.EnumerateFiles(dir ?? Dir, "*.csv")) if (DayOf(Path.GetFileName(f)) != null) File.Delete(f); } catch { }
     }
 

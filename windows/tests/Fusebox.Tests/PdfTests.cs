@@ -99,6 +99,11 @@ public class PdfTests
         Assert.Equal(1, b[10].Y);
         Assert.True(double.IsNaN(b[80].Y));   // nothing measured there = a gap
         Assert.Equal(["00:00", "03:00", "06:00"], ReportPdf.TimeTicks(new DateTime(2026, 1, 1), new DateTime(2026, 1, 1, 7, 0, 0)).Select(t => t.Label));
+        Assert.InRange(ReportPdf.TimeTicks(new DateTime(2026, 1, 1, 15, 0, 0), new DateTime(2026, 1, 31, 15, 0, 0)).Count, 9, 11);   // labels must not overlap
+        Assert.Equal(7, ReportPdf.TimeTicks(new DateTime(2026, 1, 1, 15, 0, 0), new DateTime(2026, 1, 8, 15, 0, 0)).Count);
+        var gaps = ReportPdf.Gaps([(0, 1), (1, 1), (600, 2), (604, 2)]);   // PC off from minute 1 to 600
+        Assert.Equal(5, gaps.Count);
+        Assert.True(double.IsNaN(gaps[2].Y));
     }
 
     // ---- sample reports (written next to the test binary so they can be opened) ----

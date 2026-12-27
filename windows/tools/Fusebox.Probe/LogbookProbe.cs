@@ -10,13 +10,16 @@ public static class LogbookProbe
         try
         {
             var found = WinEvents.Since(DateTime.UtcNow.AddDays(-7));
+            var level = WinEvents.Connectivity();   // 3 = internet
             o["logbook"] = new JsonObject
             {
+                ["connectivity"] = level,
                 ["events"] = found.Count,
                 ["kinds"] = string.Join(", ", found.GroupBy(e => e.Kind).Select(g => $"{g.Key}={g.Count()}")),
                 ["latest"] = string.Join(" | ", found.TakeLast(5).Select(e => $"{e.Time:MM-dd HH:mm} {e.Kind} {e.Program} {e.Detail}".Trim())),
             };
             if (found.Count == 0) failures.Add("logbook: no Event Log entries read");
+            if (level is null) failures.Add("logbook: GetNetworkConnectivityHint failed");
         }
         catch (Exception e) { failures.Add("logbook: " + e.Message); }
     }
