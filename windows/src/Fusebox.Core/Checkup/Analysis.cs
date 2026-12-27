@@ -22,6 +22,7 @@ public static class DayLoader
             var path = CsvLog.FileFor(day, prefix, dir);
             try
             {
+                CsvLog.WritePending(path);
                 var fi = new FileInfo(path);
                 if (!fi.Exists) return [];
                 files.Add(new(fi.Name, fi.Length));
@@ -42,6 +43,7 @@ public static class DayLoader
     /// <summary>The writer may still hold the file open (append): share it.</summary>
     public static string ReadShared(string path)
     {
+        CsvLog.WritePending(path);
         using var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var r = new StreamReader(s);
         return r.ReadToEnd();

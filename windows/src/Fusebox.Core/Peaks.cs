@@ -38,6 +38,13 @@ public sealed class PeakTracker(PeakKind kind, int minLength = 2, int gap = 1)
     public (bool Started, Peak? Closed) Feed(DateTime t, double v, double level, double stepSeconds = 2)
     {
         var step = TimeSpan.FromSeconds(stepSeconds);
+        // The PC slept or the clock was set back: the peak ended back then, it did not last until now.
+        if (open is { } old && (t < old.Start || (t - old.End).TotalSeconds > 10 + 3 * stepSeconds))
+        {
+            var ended = count >= minLength ? old : null;
+            open = null; count = 0; below = 0;
+            return (Feed(t, v, level, stepSeconds).Started, ended);
+        }
         if (v >= level)
         {
             below = 0;
@@ -110,7 +117,7 @@ public sealed class PeakWatch
         if (double.IsNaN(v)) return;
         var (started, closed) = trackers[k].Feed(t, v, level, step);
         if (started) Started?.Invoke(k);
-        if (closed != null) { Today.Add(closed); Closed?.Invoke(closed); }
+        if (closed != null) { if (closed.End.Date == day) Today.Add(closed); Closed?.Invoke(closed); }
     }
 
     public Peak? Running(PeakKind k) => trackers[k].Current;

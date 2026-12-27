@@ -36,24 +36,30 @@ public sealed unsafe partial class PdhQuery : IDisposable
     public List<(string Instance, double Value)> Values(int index)
     {
         var result = new List<(string, double)>();
-        if (index < 0) return result;
+        Each(index, (name, v) => result.Add((name.ToString(), v)));
+        return result;
+    }
+
+    /// <summary>The same without a string per instance; the name is only valid during the call.</summary>
+    public void Each(int index, Action<ReadOnlySpan<char>, double> found)
+    {
+        if (index < 0) return;
         var c = counters[index].counter;
         uint size = 0, count = 0;
         int r = PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, ref size, out count, null);
-        if (r != PDH_MORE_DATA || size == 0) return result;
+        if (r != PDH_MORE_DATA || size == 0) return;
         // \GPU Engine(*) has an instance per process and engine: easily over 85 KB. Reused, so the 2 s tick doesn't put a new
         // large-object-heap array on the GC every time.
         if (arrayBuf.Length < size) arrayBuf = new byte[size + size / 4];
         size = (uint)arrayBuf.Length;
         fixed (byte* p = arrayBuf)
         {
-            if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, ref size, out count, p) != 0) return result;
+            if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, ref size, out count, p) != 0) return;
             var items = (PDH_FMT_COUNTERVALUE_ITEM_W*)p;
             for (int i = 0; i < count; i++)
                 if (items[i].FmtValue.CStatus <= 1)
-                    result.Add((new string(items[i].szName), items[i].FmtValue.doubleValue));
+                    found(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(items[i].szName), items[i].FmtValue.doubleValue);
         }
-        return result;
     }
 
     public void Dispose() { if (query != 0) { PdhCloseQuery(query); query = 0; } }

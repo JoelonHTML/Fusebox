@@ -118,8 +118,10 @@ public sealed class SampleHistory
     {
         if (recent.Count == 0) return [];
         var from = recent[^1].Time.AddSeconds(-(seconds + stepSeconds / 2));
-        int i = recent.FindIndex(s => s.Time >= from);
-        return i < 0 ? [] : recent.GetRange(i, recent.Count - i);
+        // Back from the newest, up to a sample that is too old or later than the next one (the clock was set back).
+        int i = recent.Count - 1;
+        while (i > 0 && recent[i - 1].Time >= from && recent[i - 1].Time <= recent[i].Time) i--;
+        return recent.GetRange(i, recent.Count - i);
     }
 
     /// <summary>Today's minute averages plus the running minute's average.</summary>
@@ -160,7 +162,7 @@ public sealed class SampleHistory
             BatteryDesign = last.BatteryDesign, BatteryFull = last.BatteryFull, BatteryCycles = last.BatteryCycles,
             Cores = last.Cores, GpuEngines = last.GpuEngines, GpuMemDedicated = last.GpuMemDedicated, GpuMemShared = last.GpuMemShared,
             Pressure = l.Max(s => s.Pressure),
-            TempC = Mean(l.Select(s => s.TempC)), GpuTempC = Mean(l.Select(s => s.GpuTempC)), PingMs = Mean(l.Select(s => s.PingMs)),
+            TempC = Mean(l.Select(s => s.TempC)), GpuTempC = Mean(l.Select(s => s.GpuTempC)), PingMs = Mean(l.Select(s => s.PingMs)), PingPending = l.All(s => s.PingPending),
             SwapBytes = last.SwapBytes, WifiDbm = last.WifiDbm,
         };
     }

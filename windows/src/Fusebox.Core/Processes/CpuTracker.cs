@@ -44,14 +44,18 @@ public static class GpuInstance
         return true;
     }
 
-    /// <summary>Per pid: sum the engines of one type, then take the busiest type (what Task Manager shows). Clamped to 100.</summary>
+    /// <summary>Per pid: sum the engines of one type on one graphics chip, then take the busiest type (what Task Manager shows). Clamped to 100.</summary>
     public static Dictionary<int, double> PerPid(IEnumerable<(string Instance, double Value)> values)
     {
-        var sums = new Dictionary<(int, string), double>();
+        var sums = new Dictionary<(int, string, string), double>();
         foreach (var (name, v) in values)
-            if (TryParse(name, out var pid, out var type) && v > 0) sums[(pid, type)] = sums.GetValueOrDefault((pid, type)) + v;
+            if (v > 0 && TryParse(name, out var pid, out var type))
+            {
+                var key = (pid, Live.GpuTotals.Adapter(name).ToString(), type);
+                sums[key] = sums.GetValueOrDefault(key) + v;
+            }
         var result = new Dictionary<int, double>();
-        foreach (var ((pid, _), v) in sums) result[pid] = Math.Min(100, Math.Max(result.GetValueOrDefault(pid), v));
+        foreach (var ((pid, _, _), v) in sums) result[pid] = Math.Min(100, Math.Max(result.GetValueOrDefault(pid), v));
         return result;
     }
 }

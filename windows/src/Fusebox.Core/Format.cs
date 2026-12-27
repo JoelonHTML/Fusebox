@@ -19,15 +19,15 @@ public static class Fmt
     /// <summary>Exactly one decimal, en_US ("12.4", "1,234.5").</summary>
     public static string One(double v) => v.ToString("#,0.0", En);
 
-    /// <summary>"640 KB" (integer, truncated) below 1 MB, then "12.3 MB", "1.2 GB".</summary>
-    public static string Bytes(double b) => b < 1e6 ? $"{(long)(b / 1e3)} KB" : b < 1e9 ? $"{One(b / 1e6)} MB" : $"{One(b / 1e9)} GB";
+    /// <summary>"640 KB" (integer, truncated) below 1 MB, then "12.3 MB", "1.2 GB". NaN = "–".</summary>
+    public static string Bytes(double b) => !double.IsFinite(b) ? "–" : b < 1e6 ? $"{(long)(b / 1e3)} KB" : b < 1e9 ? $"{One(b / 1e6)} MB" : $"{One(b / 1e9)} GB";
 
-    public static string Rate(double bytesPerSec) => Bytes(bytesPerSec) + "/s";
+    public static string Rate(double bytesPerSec) => double.IsFinite(bytesPerSec) ? Bytes(bytesPerSec) + "/s" : "–";
 
     /// <summary>Rate in bytes, or with <paramref name="bits"/> (pref netBits) "640 kbit/s" / "5.1 Mbit/s".</summary>
     public static string Short(double bps, bool bits = false)
     {
-        if (!bits) return Rate(bps);
+        if (!bits || !double.IsFinite(bps)) return Rate(bps);
         double b = bps * 8;
         return b < 1_000_000 ? $"{(long)(b / 1000)} kbit/s" : $"{One(b / 1_000_000)} Mbit/s";
     }

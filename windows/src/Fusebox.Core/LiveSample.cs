@@ -32,7 +32,8 @@ public sealed class LiveSample
     public int Pressure { get; set; } = 1;
     public double TempC { get; set; } = double.NaN;          // hottest CPU °C (Windows: usually unknown)
     public double GpuTempC { get; set; } = double.NaN;
-    public double PingMs { get; set; } = double.NaN;         // NaN = no ping (off, pending or no answer)
+    public double PingMs { get; set; } = double.NaN;         // internet response time; NaN = no answer, or see PingPending
+    public bool PingPending { get; set; }                    // not measured: check off or no first answer yet (show nothing, not "no answer")
     public double SwapBytes { get; set; } = double.NaN;
     public double WifiDbm { get; set; } = double.NaN;        // 0 = Wi-Fi dropped, NaN = no Wi-Fi
 

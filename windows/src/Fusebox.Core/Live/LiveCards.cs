@@ -52,8 +52,9 @@ public static class LiveCards
             case Metric.Net:
             {
                 var (d, u, unit) = Fmt.RatePair(s.NetIn, s.NetOut, o.NetBits);
-                string side = o.NetPing && o.HasPingHost && double.IsFinite(s.PingMs) ? $"{Math.Round(s.PingMs):0} ms" : "";
-                return new(double.IsNaN(s.NetIn) ? "" : $"↓{d} ↑{u}", unit, "↓888 ↑888", side, Fmt.Level(s.PingMs, o.WarnPing, o.WarnPing + 10),
+                bool ping = double.IsFinite(s.PingMs);
+                string side = !o.NetPing || !o.HasPingHost || s.PingPending ? "" : ping ? $"{Math.Round(s.PingMs):0} ms" : "– ms";
+                return new(double.IsNaN(s.NetIn) ? "" : $"↓{d} ↑{u}", unit, "↓888 ↑888", side, side.Length == 0 ? 0 : Fmt.Level(ping ? s.PingMs : 9999, o.WarnPing, o.WarnPing + 10),
                     double.IsNaN(s.WifiDbm) ? "" : "", 0, big);
             }
             case Metric.Ssd:
@@ -72,7 +73,7 @@ public static class LiveCards
             default:
             {
                 if (double.IsNaN(s.Battery)) return new("–", "", "100%", "", 0, "", 0, big);
-                int lvl = s.Charging ? 0 : s.Battery <= 10 ? 2 : s.Battery <= 20 ? 1 : 0;
+                int lvl = s.Charging || s.OnAc ? 0 : s.Battery <= 10 ? 2 : s.Battery <= 20 ? 1 : 0;
                 string time = o.BatteryTime ? Fmt.BatteryTime(s.BatteryMinutes) : "";
                 return new(Fmt.Pct(s.Battery), "", "100%", time, 0, BatteryGlyph(s.Battery, s.Charging), lvl, big);
             }
@@ -191,7 +192,7 @@ public static class LiveCards
             case Metric.Net:
                 f.Add(new(L("Download now"), Fmt.Short(s.NetIn, o.NetBits)));
                 f.Add(new(L("Upload now"), Fmt.Short(s.NetOut, o.NetBits)));
-                if (o.HasPingHost) f.Add(new(L("Response time"), double.IsFinite(s.PingMs) ? $"{Math.Round(s.PingMs):0} ms" : L("no answer")));
+                if (o.HasPingHost && !s.PingPending) f.Add(new(L("Response time"), double.IsFinite(s.PingMs) ? $"{Math.Round(s.PingMs):0} ms" : L("no answer")));
                 if (double.IsFinite(s.WifiDbm) && s.WifiDbm < 0) f.Add(new(L("Wi-Fi signal"), WifiSignal(s.WifiDbm)));
                 f.Add(new(L("Low · avg · high"), LowAvgHigh(m, shortValues, o)));
                 break;

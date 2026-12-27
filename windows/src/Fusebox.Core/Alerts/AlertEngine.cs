@@ -83,13 +83,14 @@ public static class AlertKinds
             case "net":
                 {
                     if (!pingOn) return null;
+                    if (last.All(x => x.PingPending)) return null;   // nothing measured yet (just started or woken up): not "no internet"
                     var pings = last.Select(x => x.PingMs).Where(double.IsFinite).ToList();
                     if (pings.Count == 0) return L("No internet for %lld min", minutes);
                     double p = pings.Average();
                     return p >= limit ? L("Internet has been slow for %lld min (%lld ms)", minutes, (long)p) : null;
                 }
             case "battery":
-                return double.IsFinite(s.Battery) && !s.Charging && s.Battery <= limit ? L("Battery at %lld%% — plug in the charger", (long)s.Battery) : null;
+                return double.IsFinite(s.Battery) && !s.Charging && !s.OnAc && s.Battery <= limit ? L("Battery at %lld%% — plug in the charger", (long)s.Battery) : null;
             default:
                 return topCpu is { } a && a.Cpu >= limit ? L("%@ has been using %lld%% processor for %lld min", a.Name, (long)a.Cpu, minutes) : null;
         }
@@ -119,12 +120,15 @@ public sealed class AlertEngine
     readonly Dictionary<string, int> streak = [];
     readonly Dictionary<string, DateTime> lastAlert = [];
 
+    /// <summary>Seconds the samples span. By their times, not their number: the step changes with Low impact.</summary>
+    static double Covered(AlertInput i) => i.Last.Count == 0 ? 0 : (i.Last[^1].Time - i.Last[0].Time).TotalSeconds + i.StepSeconds;
+
     public int Streak(string id) => streak.GetValueOrDefault(id);
 
     public List<AlertFire> Evaluate(AlertInput i, IReadOnlyList<AlertSetting> settings)
     {
         var fires = new List<AlertFire>();
-        if (!i.NotifyOn || i.Last.Count * i.StepSeconds < 40) { streak.Clear(); return fires; }
+        if (!i.NotifyOn || Covered(i) < 40) { streak.Clear(); return fires; }
         foreach (var a in settings)
         {
             int need = Math.Max(1, a.Minutes);
