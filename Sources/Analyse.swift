@@ -266,7 +266,10 @@ enum Analysis {
         if let c = cache.days[key], c.stamp == stamp { cache.lock.unlock(); return c.day }
         cache.lock.unlock()
         var d = Day()
-        if withMain, let t = Logs.read(main) { d.minutes = parseMain(t) }
+        // Alleen minuten van deze dag: oudere versies schreven de laatste regels van de avond ervoor ook in dit bestand
+        if withMain, let t = Logs.read(main), let span = Calendar.current.dateInterval(of: .day, for: date) {
+            d.minutes = parseMain(t).filter { $0.time >= span.start && $0.time < span.end }
+        }
         if let t = Logs.read(apps) {
             parseApps(t, busy: Set(d.minutes.filter { $0.cpu >= busyCPU }.map(\.time)), into: &d)
         }

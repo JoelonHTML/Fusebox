@@ -156,7 +156,11 @@ extension Theme {
                       bg: dark ? Color(white: 0.11) : .white,
                       text: dark ? Color(white: 0.95) : Color(white: 0.08),
                       secondary: dark ? Color(white: 0.62) : Color(white: 0.45),
-                      accent: accent, warn: warn, danger: danger, good: good,
+                      accent: accent,
+                      // Waarschuwingskleuren van de andere variant zijn hier onleesbaar (oranje op wit): vaste kleuren, minstens 4,5 : 1
+                      warn: dark ? Color(red: 1.0, green: 0.60, blue: 0.25) : Color(red: 0.69, green: 0.33, blue: 0.0),
+                      danger: dark ? Color(red: 1.0, green: 0.38, blue: 0.35) : Color(red: 0.77, green: 0.12, blue: 0.12),
+                      good: dark ? Color(red: 0.35, green: 0.85, blue: 0.6) : Color(red: 0.05, green: 0.45, blue: 0.24),
                       line: dark ? Color(white: 0.22) : Color(white: 0.9),
                       card: dark ? Color(white: 0.16) : Color(white: 0.96),
                       rowStyle: rowStyle, design: design, weight: weight, blocks: blocks, scheme: s)
@@ -244,7 +248,7 @@ struct Spark: Shape {
 
     func path(in r: CGRect) -> Path {
         let w = r.width * fill
-        let v = Self.thinned(values.count, width: w) ? downsample(values, to: max(Int(w), 2)) : values
+        let v = Self.thinned(values.count, width: w) ? downsampleMax(values, to: max(Int(w), 2)) : values
         return Self.path(Self.points(v, in: CGRect(x: r.maxX - w, y: r.minY, width: w, height: r.height), top: top, bottom: bottom), closed: closed, floor: r.maxY)
     }
 
@@ -318,6 +322,24 @@ struct Spark: Shape {
         // Laatste keer groeien → eerste keer schuiven
         let full = Array(v0.prefix(41)), next = Array(full.dropFirst()) + [3]
         precondition(same(pts(full), pts(next, lead: [full[0]], s: 1).dropLast()), "groeien → schuiven")
+        // Uitdunnen: een korte piek houdt zijn hoogte, waar hij ook in het venster staat
+        for at in [3, 700, 1799] {
+            var v = Array(repeating: 5.0, count: 1800); v[at] = 100
+            let d = downsampleMax(v, to: 270)
+            precondition(d.count == 270 && d.max() == 100 && d.min() == 5, "piek op \(at)")
+        }
+        precondition(downsampleMax([1, 2], to: 5) == [1, 2], "kort: ongewijzigd")
+        // Waarschuwingskleuren leesbaar als een stijl in zijn andere variant staat
+        for t in Theme.all {
+            for s in [ColorScheme.light, .dark] where t.scheme != nil && t.scheme != s {
+                let a = t.adapted(to: s)
+                func lum(_ c: Color) -> CGFloat { NSColor(c).usingColorSpace(.sRGB).map { Theme.luminance($0) } ?? 0 }
+                for c in [a.warn, a.danger, a.good] {
+                    let x = lum(c), y = lum(a.bg ?? .white)
+                    precondition((max(x, y) + 0.05) / (min(x, y) + 0.05) >= 4.5, "contrast \(t.id)")
+                }
+            }
+        }
         print("grafiek: ok")
     }
 }

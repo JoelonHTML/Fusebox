@@ -210,7 +210,6 @@
 "AirDrop, Handoff and sharing" = "AirDrop, Handoff und Freigaben";
 "AirPlay audio" = "AirPlay-Audio";
 "All" = "Alle";
-"All CSV files in the log folder will be removed. This can't be undone." = "Alle CSV-Dateien im Protokollordner werden entfernt. Das kann nicht widerrufen werden.";
 "All IOKit values" = "Alle IOKit-Werte";
 "All calm" = "Alles ruhig";
 "All good: " = "Alles gut: ";
@@ -1361,7 +1360,6 @@
 "preventing all sleep" = "verhindert jeden Ruhezustand";
 "preventing sleep" = "verhindert Ruhezustand";
 "printer" = "Drucker";
-"reading and writing to the SSD" = "liest und schreibt auf der SSD";
 "real values" = "echte Werte";
 "response time check is off" = "Antwortzeitprüfung ist aus";
 "router" = "Router";
@@ -1949,3 +1947,8 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "Der Download blieb mittendrin stehen, daher gibt es kein ehrliches Ergebnis. Nichts wurde gespeichert; versuche es erneut.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld Verbindungen";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Schnell dauert etwa 10 Sekunden und ist für die meisten Leitungen genau. Vollständig dauert 20 bis 30 Sekunden, nutzt mehr Verbindungen und passt besser zu schnellen oder unruhigen Leitungen.";
+"All daily logs will be removed. The battery health history (one line per day) is kept. This can't be undone." = "Alle Tagesprotokolle werden entfernt. Der Verlauf des Batteriezustands (eine Zeile pro Tag) bleibt erhalten. Das kann nicht widerrufen werden.";
+"Logs older than the period you choose are removed once a day, never right away." = "Protokolle, die älter als der gewählte Zeitraum sind, werden einmal am Tag entfernt, nie sofort.";
+"full" = "max";
+"curve" = "Kurve";
+"reading and writing on all disks" = "liest und schreibt auf allen Laufwerken";

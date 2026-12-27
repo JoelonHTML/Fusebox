@@ -53,7 +53,7 @@ extension Metric {
     func menuValue(_ s: Sample, bits: Bool) -> String {
         switch self {
         case .net: "↓\(short(s.down, bits: bits))"
-        case .io: short(s.diskRead + s.diskWrite, bits: bits)
+        case .io: short(s.diskRead + s.diskWrite)
         default:
             // Echte waarden krijgen hun eenheid erbij ("RAM 12.0 GB"), anders is het getal onduidelijk
             row(s, [], abs: prefersAbsolute).value + (!prefersAbsolute ? "" : self == .cpu ? L(" cores") : self == .ram || self == .ssd ? " GB" : "")

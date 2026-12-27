@@ -210,7 +210,6 @@
 "AirDrop, Handoff and sharing" = "AirDrop, Handoff en delen";
 "AirPlay audio" = "AirPlay-audio";
 "All" = "Alle";
-"All CSV files in the log folder will be removed. This can't be undone." = "Alle CSV-bestanden in de logmap worden verwijderd. Dit kan niet ongedaan worden gemaakt.";
 "All IOKit values" = "Alle IOKit-waarden";
 "All calm" = "Alles rustig";
 "All good: " = "Alles goed: ";
@@ -1361,7 +1360,6 @@
 "preventing all sleep" = "verhindert alle sluimerstand";
 "preventing sleep" = "verhindert sluimerstand";
 "printer" = "printer";
-"reading and writing to the SSD" = "lezen en schrijven op de SSD";
 "real values" = "echte waarden";
 "response time check is off" = "reactietijdcontrole staat uit";
 "router" = "router";
@@ -1949,3 +1947,8 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "De download viel halverwege stil, dus er is geen eerlijke uitslag. Er is niets bewaard; probeer het opnieuw.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld verbindingen";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Snel duurt ongeveer 10 seconden en klopt voor de meeste lijnen. Volledig duurt 20 tot 30 seconden, gebruikt meer verbindingen en past beter bij snelle of onrustige lijnen.";
+"All daily logs will be removed. The battery health history (one line per day) is kept. This can't be undone." = "Alle daglogs worden verwijderd. De geschiedenis van de batterijgezondheid (één regel per dag) blijft bewaard. Dit kan niet ongedaan worden gemaakt.";
+"Logs older than the period you choose are removed once a day, never right away." = "Logs die ouder zijn dan de gekozen periode worden één keer per dag verwijderd, nooit meteen.";
+"full" = "max";
+"curve" = "curve";
+"reading and writing on all disks" = "lezen en schrijven op alle schijven";

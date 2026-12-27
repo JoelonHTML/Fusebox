@@ -88,8 +88,8 @@ struct MetricDetail: View {
         let (main, unit, other) = values(s, r)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(main).font(theme.number(r.valueSize <= 16 ? 26 : 44)).foregroundStyle(theme.onRow())
-                    .contentTransition(.numericText()).animation(.snappy, value: main)
+                ChangingText(text: main, ready: !meter.recent.isEmpty, alignment: .leading)
+                    .font(theme.number(r.valueSize <= 16 ? 26 : 44)).foregroundStyle(theme.onRow())
                     .lineLimit(1).minimumScaleFactor(0.5)
                 if !unit.isEmpty { Text(unit).font(theme.number(18)).foregroundStyle(theme.onRow(true)) }
                 Spacer(minLength: 0)
@@ -179,7 +179,9 @@ struct MetricDetail: View {
     // MARK: Per meting
 
     @ViewBuilder private func extras(_ s: Sample, _ h: [Sample]) -> some View {
-        let period = range.title.lowercased()
+        // "Downloaded (today)"; uren en minuten zoals vertaald (Duits: "1 Stunde", met hoofdletter)
+        let period = range == .today ? range.title.lowercased() : range.title
+        let span = range == .today ? meter.runningSpan : nil   // de lopende minuut telt voor de tijd die gemeten is
         switch metric {
         case .cpu:
             if !s.cores.isEmpty {
@@ -215,12 +217,12 @@ struct MetricDetail: View {
                    (L("Swap (memory on the SSD)"), "\(one(s.swapGB)) GB")])
             topApps(L("Biggest apps (last minute)"), sort: { $0.memGB > $1.memGB }) { "\(one($0.memGB)) GB" }
         case .net:
-            facts([(L("Download now"), rate(s.down)), (L("Upload now"), rate(s.up)),
+            facts([(L("Download now"), netRate(s.down)), (L("Upload now"), netRate(s.up)),
                    (L("Response time"), s.pingMs.map { "\(Int($0.rounded())) ms" } ?? "–"),
-                   (L("Downloaded (\(period))"), bytes(total(h, \.down))),
-                   (L("Uploaded (\(period))"), bytes(total(h, \.up))),
-                   (L("Fastest download"), rate(h.map(\.down).max() ?? 0)),
-                   (L("Fastest upload"), rate(h.map(\.up).max() ?? 0))] + (LinkRate.fact.map { [$0] } ?? []))
+                   (L("Downloaded (\(period))"), bytes(total(h, \.down, lastSpan: span))),
+                   (L("Uploaded (\(period))"), bytes(total(h, \.up, lastSpan: span))),
+                   (L("Fastest download"), netRate(h.map(\.down).max() ?? 0)),
+                   (L("Fastest upload"), netRate(h.map(\.up).max() ?? 0))] + (LinkRate.fact.map { [$0] } ?? []))
         case .ssd:
             let used = max(s.diskTotalGB - s.diskFreeGB, 0), frac = s.diskTotalGB > 0 ? used / s.diskTotalGB : 0
             card {
@@ -236,14 +238,17 @@ struct MetricDetail: View {
                    (L("Swap"), "\(one(s.swapGB)) GB")])
         case .io:
             facts([(L("Reading now"), rate(s.diskRead)), (L("Writing now"), rate(s.diskWrite)),
-                   (L("Read (\(period))"), bytes(total(h, \.diskRead))),
-                   (L("Written (\(period))"), bytes(total(h, \.diskWrite))),
+                   (L("Read (\(period))"), bytes(total(h, \.diskRead, lastSpan: span))),
+                   (L("Written (\(period))"), bytes(total(h, \.diskWrite, lastSpan: span))),
                    (L("Fastest read"), rate(h.map(\.diskRead).max() ?? 0)),
                    (L("Fastest write"), rate(h.map(\.diskWrite).max() ?? 0))])
             topApps(L("Busiest on the SSD (last minute)"), sort: { $0.diskRead + $0.diskWrite > $1.diskRead + $1.diskWrite }) { rate($0.diskRead + $0.diskWrite) }
         case .battery:
-            facts([(L("Charge"), s.battery.map(pct) ?? "–"), (L("Power"), s.charging ? L("Charging") : L("On battery")),
-                   (s.charging ? L("Full in") : L("Time left"), s.batteryMinutes.map { duration($0) + (s.batteryLearned ? L(" (learned from your use)") : "") } ?? "–"),
+            let power = s.battery == nil ? "–" : s.charging ? L("Charging") : s.onAC ? L("Power adapter") : L("On battery")
+            // Aan de lader zonder te laden (vol, oplaadlimiet) of geen accu: er is geen tijd tot vol of leeg
+            let time = s.battery == nil || (s.onAC && !s.charging) ? [] :
+                [(s.charging ? L("Full in") : L("Time left"), s.batteryMinutes.map { duration($0) + (s.batteryLearned ? L(" (learned from your use)") : "") } ?? "–")]
+            facts([(L("Charge"), s.battery.map(pct) ?? "–"), (L("Power"), power)] + time + [
                    (L("Health"), battery?.condition ?? battery?.health ?? "–"),
                    (L("Charge cycles"), battery?.cycles.map { L("\($0) of ~\(battery?.designCycles ?? 1000)") } ?? "–"),
                    (L("Capacity"), battery?.capacity.map { L("\($0)% of new") } ?? "–"),
