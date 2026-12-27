@@ -35,7 +35,7 @@ struct NetworkScreen: View {
         // Alleen stoppen op de achtergrond: een iOS-vraag (zoals "Lokaal netwerk toestaan?") of het bedieningspaneel maakt de app
         // even inactief, en dan moet de scan gewoon doorlopen
         .onChange(of: phase) { if visible { if phase == .active { start() } else if phase == .background { stop() } } }
-        .onChange(of: pingHost) { if visible { stats.start() } }
+        .onChange(of: pingHost) { if visible { stats.restartSoon() } }
         // Wifi ↔ mobiel, of het netwerk valt weg: opnieuw meten op de nieuwe verbinding
         .onReceive(NotificationCenter.default.publisher(for: NetPath.changed).debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in
             guard visible, phase == .active, started else { return }
@@ -148,7 +148,8 @@ private struct InternetCard: View {
     /// Snel oordeel uit de eerste tien pings. Op mobiele data is er geen router om te meten: dan alleen het internet.
     private func quick(_ c: NetConnection) -> (text: String, ok: Bool?) {
         let v = InternetStats.verdict(wired: c.kind != "Wi-Fi", rssi: nil, snr: nil, router: stats.router, internet: stats.internet,
-                                      dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty)
+                                      dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty,
+                                      dnsFailed: stats.dnsFailed, unknownHost: stats.unknownHost)
         guard c.kind == NetConnection.mobile else { return v }
         guard !pingHost.isEmpty else { return (L("The internet check is off in Settings"), nil) }
         return InternetStats.mobileVerdict(stats.internet) ?? v
@@ -168,7 +169,7 @@ private struct InternetCard: View {
             if !mobile { KV(.router, c.router == nil ? "–" : statsText(stats.router)) }
             if !pingHost.isEmpty {
                 KV(.internet, statsText(stats.internet) + (stats.internetViaTCP ? " (TCP)" : ""))
-                KV(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? "–")
+                KV(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? (stats.dnsFailed ? L("no answer") : "–"))
             }
             HStack(spacing: 8) {
                 Button { stats.start() } label: { NetPill(title: stats.testing ? L("Testing…") : L("Test again"), icon: "arrow.clockwise") }
@@ -247,6 +248,7 @@ private struct SpeedCard: View {
             let v = SpeedMath.loadVerdict(idle: idle, loaded: busy)
             StatusLine(text: v.text, ok: v.ok)
         }
+        if let limit = SpeedMath.portLimit(last) { StatusLine(text: limit, ok: nil) }
         Text(verbatim: ([last.date.formatted(date: .abbreviated, time: .shortened), kindName(last.kind)] + [netName(last.net)].compactMap { $0 }).joined(separator: " · "))
             .font(theme.label(11)).foregroundStyle(theme.onRow(true))
         if let c = compare { Text(verbatim: c).font(theme.label(12)).foregroundStyle(theme.onRow()).fixedSize(horizontal: false, vertical: true) }
@@ -287,7 +289,7 @@ private struct SpeedCard: View {
                 Button { stats.requestSpeedTest(.full) } label: { NetPill(title: L("Full"), icon: "gauge.with.dots.needle.67percent") }.buttonStyle(.plain)
                 InfoTap(.kinds, title: L("What's the difference?")).font(theme.label(11)).foregroundStyle(theme.onRow(true))
             }
-            Text("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare)").font(theme.label(11)).foregroundStyle(theme.onRow(true))
+            Text("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare and Apple)").font(theme.label(11)).foregroundStyle(theme.onRow(true))
                 .fixedSize(horizontal: false, vertical: true)
         }
         if let e = stats.speedError { Text(verbatim: e).font(theme.label(11)).foregroundStyle(theme.tone(false)).fixedSize(horizontal: false, vertical: true) }

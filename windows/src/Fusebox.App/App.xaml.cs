@@ -233,6 +233,7 @@ public partial class App : Application
         if (Quitting) return;
         if (!stopLogged) { stopLogged = true; Logbook.Stop(); }
         Live.Save();
+        Prefs.Store.Flush();   // settings are written up to 0.3 s late
     }
 
     /// <summary>Really quit: flush the logs, remove the tray icon, close everything.</summary>

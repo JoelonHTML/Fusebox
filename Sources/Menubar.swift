@@ -53,7 +53,7 @@ extension Metric {
     func menuValue(_ s: Sample, bits: Bool) -> String {
         switch self {
         case .net: "↓\(short(s.down, bits: bits))"
-        case .io: short(s.diskRead + s.diskWrite, bits: bits)
+        case .io: short(s.diskRead + s.diskWrite)
         default:
             // Echte waarden krijgen hun eenheid erbij ("RAM 12.0 GB"), anders is het getal onduidelijk
             row(s, [], abs: prefersAbsolute).value + (!prefersAbsolute ? "" : self == .cpu ? L(" cores") : self == .ram || self == .ssd ? " GB" : "")
@@ -94,6 +94,11 @@ struct LiveMenuLabel: View {
         let s = meter.latest
         let all = Array(Metric.enabled(raw).prefix(4))
         let ms = split ? Array(all.dropFirst(index).prefix(1)) : all
+        // Geen enkele meting aan: het icoon, anders staat er een onzichtbaar plekje
+        if ms.isEmpty && style != .icon { Image(systemName: "gauge.with.needle") } else { label(ms, s) }
+    }
+
+    @ViewBuilder private func label(_ ms: [Metric], _ s: Sample) -> some View {
         switch style {
         case .text:
             Text(ms.map { "\($0.abbr) \($0.menuValue(s, bits: bits))" }.joined(separator: "  ")).monospacedDigit()
@@ -106,9 +111,10 @@ struct LiveMenuLabel: View {
                         Text(m.menuValue(s, bits: bits)).font(.system(size: 12, weight: .medium).monospacedDigit())
                     }
                 }
-            })
+            }, key: ms.map { "\($0.rawValue) \($0.menuValue(s, bits: bits))" }.joined(separator: "|"))
         case .bars:
-            render(HStack(spacing: 2) { ForEach(ms) { m in Bar(f: m.fraction(s)) } })
+            render(HStack(spacing: 2) { ForEach(ms) { m in Bar(f: m.fraction(s)) } },
+                   key: "bars " + ms.map { "\(Int((14 * $0.fraction(s) * Self.scale).rounded()))" }.joined(separator: "|"))
         case .graph:
             let h = meter.recent.suffix(30)
             render(HStack(spacing: 3) { ForEach(ms) { m in Line(values: h.map(m.fraction)).stroke(lineWidth: 1.2).frame(width: 22) } })
@@ -118,14 +124,21 @@ struct LiveMenuLabel: View {
     }
 
     /// Menubalk toont alleen Text/Image: tekenen naar een klein sjabloon-plaatje.
-    /// ponytail: één ImageRenderer per 2 s (±16×60 pt); bij compact, staafjes en grafiekjes. Cache per waarde als dit ooit telt.
-    @MainActor private func render(_ v: some View) -> Image {
+    /// `key` = precies wat er te zien is: gelijk aan de vorige keer, dan hetzelfde plaatje. Grafiekjes veranderen elke meting (geen key).
+    @MainActor private func render(_ v: some View, key: String? = nil) -> Image {
+        let scale = Self.scale, full = key.map { "\($0) @\(scale)" }
+        if let full, let old = Self.last[index], old.key == full { return old.image }
         let r = ImageRenderer(content: v.frame(height: 14).foregroundStyle(.black))
-        r.scale = NSScreen.main?.backingScaleFactor ?? 2
+        r.scale = scale
         guard let img = r.nsImage else { return Image(systemName: "gauge.with.needle") }
         img.isTemplate = true
-        return Image(nsImage: img)
+        let image = Image(nsImage: img)
+        Self.last[index] = full.map { ($0, image) }
+        return image
     }
+    @MainActor private static var last: [Int: (key: String, image: Image)] = [:]   // per plekje
+    /// Eén plaatje voor de menubalk van alle schermen: teken voor het scherpste.
+    @MainActor private static var scale: CGFloat { NSScreen.screens.map(\.backingScaleFactor).max() ?? 2 }
 
     private struct Bar: View {
         let f: Double
@@ -192,7 +205,7 @@ struct MenuContent: View {
         if p.contains("top"), !meter.minuteApps.apps.isEmpty {
             Divider()
             Text("Heaviest (last minute)")
-            ForEach(meter.minuteApps.apps.prefix(3)) { a in Text("\(a.name)   \(pct(a.cpu))") }
+            ForEach(meter.minuteApps.apps.prefix(3)) { a in Text("\(a.title)   \(pct(a.cpu))") }
         }
         Divider()
         MenuButtons()
@@ -357,7 +370,7 @@ struct ClassicPanel: View {
             if p.contains("top"), !meter.minuteApps.apps.isEmpty {
                 Divider()
                 ForEach(meter.minuteApps.apps.prefix(3)) { a in
-                    HStack { Text(a.name).lineLimit(1); Spacer(); Text(pct(a.cpu)).monospacedDigit() }
+                    HStack { Text(a.title).lineLimit(1); Spacer(); Text(pct(a.cpu)).monospacedDigit() }
                 }
             }
             Divider()

@@ -19,11 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         guard content.categoryIdentifier == Notify.whatsNew else { return }
-        await MainActor.run {
-            UserDefaults.standard.set("about", forKey: "settingsTab")
-            NSApp.activate()
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        }
+        await MainActor.run { Hotkey.openSettings(.about) }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -38,8 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        // Scherm losgekoppeld (MacBook van de externe schermen): venster dat daar stond terug in beeld.
+        // Even wachten: macOS zet de nieuwe schermindeling in stappen neer.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { BringBack.rescue() } }
+        }
         Notify.registerCategories()
         Hotkey.apply()   // sneltoets om Fusebox te tonen/verbergen
+        DockIconRefresh.afterLaunch()   // nieuw icoon na een update: de Dock bewaart anders het oude
         // Meldingen aan maar nog nooit toestemming gevraagd? Dan laat macOS ze stil vallen. Vraagt alleen de eerste keer echt.
         if UserDefaults.standard.bool(forKey: "notify") { Notify.ask() }
         // Eén keer (nieuwe installatie of deze update): actief om meldingen vragen, even na het openen van het venster
@@ -51,17 +53,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { BluetoothNudge.ask() } }
         MainActor.assumeIsolated { Updater.shared.start() }   // automatisch bijwerken via GitHub Releases
         MainActor.assumeIsolated { BrightnessMenu.shared.start() }   // zonnetje in de menubalk (instelling "brightnessMenu")
+        MainActor.assumeIsolated { RefreshMax.start() }   // hoogste verversing bij aansluiten (instelling "refreshMax", standaard uit)
         let d = UserDefaults.standard
         guard !d.bool(forKey: "loginRefreshedFusebox") else { return }
         d.set(true, forKey: "loginRefreshedFusebox")
         if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister(); try? SMAppService.mainApp.register() }
     }
-    /// Klik op het Dock-icoon: hoofdvenster terug. De dim-lagen van Helderheid zijn ook "zichtbare vensters",
-    /// waardoor macOS anders denkt dat er al iets openstaat en niets doet.
+    /// Klik op het Dock-icoon: hoofdvenster terug, waar het laatst stond. De dim-lagen van Helderheid zijn ook
+    /// "zichtbare vensters", waardoor macOS anders denkt dat er al iets openstaat en niets doet. Ligt die plek op een
+    /// scherm dat niet meer aangesloten is, dan haalt `BringBack` het terug in beeld.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         MainActor.assumeIsolated {
-            guard !sender.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return true }
-            Hotkey.openMain?()
+            if !BringBack.show() {
+                Hotkey.openMain?()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { BringBack.rescue() } }
+            }
             sender.activate()
             return false
         }
@@ -90,8 +96,9 @@ struct MeterkastApp: App {
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .windowBackgroundDragBehavior(.enabled)
         .defaultSize(width: 300, height: 340)
-        // Altijd openen bij de start (ook als het venster de vorige keer dicht was); grootte/plek regelt RootView zelf
-        .defaultLaunchBehavior(.presented)
+        // Altijd openen bij de start (ook als het venster de vorige keer dicht was); grootte/plek regelt RootView zelf.
+        // Behalve na een automatische update terwijl het venster dicht was: dan blijft het dicht.
+        .defaultLaunchBehavior(Updater.quietStart == "closed" ? .suppressed : .presented)
         .restorationBehavior(.disabled)
 
         Settings { SettingsView().environmentObject(meter) }
@@ -138,9 +145,10 @@ struct MeterkastApp: App {
         LaunchOnce.launched = Date()
         if CommandLine.arguments.contains("--check-docked") { PortReader.check(); return }   // scripts/check-docked.sh: alleen lezen, geen venster
         guard CommandLine.arguments.contains("--selftest") else {
+            Updater.takeQuietStart()
             Updater.rollBackIfNeverConfirmed()   // update die nooit goed startte: vorige versie terug, vóór er iets van UI is
             NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { Prefs.applyDock() }
+                MainActor.assumeIsolated { Prefs.applyDock(activate: Updater.quietStart == nil) }
             }
             MeterkastApp.main()
             return
@@ -152,10 +160,15 @@ struct MeterkastApp: App {
         WhatsNew.selfTest()
         Logs.selfTest()
         DDC.selfTest()
+        BrightnessMenu.Levels.selfTest()
+        RefreshMax.selfTest()
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
+        BringBack.selfTest()
+        DockIconRefresh.selfTest()
         LiveLayout.selfTest()
         ReportPDF.selfTest()
+        LogRowTest.selfTest()
         Analysis.selfTest()
         DiskScan.selfTest()
         Diag.selfTest()
@@ -172,6 +185,8 @@ struct MeterkastApp: App {
         Installer.selfTest()
         Updater.selfTest()
         Hotkey.selfTest()
+        precondition(Meter.watched(statusBar: false, clickThrough: false, label: false) && !Meter.watched(statusBar: false, clickThrough: true, label: true)
+                     && !Meter.watched(statusBar: true, clickThrough: false, label: false) && Meter.watched(statusBar: true, clickThrough: false, label: true), "wie kijkt er")
         // Uitgeworpen schijf / herstarte netwerkteller: geen crash, geen absurde waarde in de log
         precondition(Sampler.plausible(1_000_000, 2) && !Sampler.plausible(UInt64(UInt32.max), 2), "herstarte teller")
         var weird = Sample(); weird.diskRead = 9.2e18; weird.down = .infinity
@@ -186,7 +201,9 @@ struct MeterkastApp: App {
         Peaks.selfTest()
         PeakAlert.selfTest()
         Installed.selfTest()
+        AppAbout.selfTest()
         Efficiency.selfTest()
+        AppMonitor.selfTest()
         NetConnection.selfTest()
         EtherMedia.selfTest()
         MoreInfo.selfTest()
@@ -224,5 +241,82 @@ struct MeterkastApp: App {
         let top = apps.prefix(5).map { "\($0.name) \(String(format: "%.1f", $0.cpu))% \(String(format: "%.2f", $0.memGB)) GB" }
         print("apps: \(apps.count) groepen in \(ms) ms; top: \(top.joined(separator: " | "))")
         print("ok:", x.csv, terminator: "")
+    }
+}
+
+/// Na een update met een nieuw icoon bleef de Dock het oude tonen: hij bewaart iconen in een eigen cache
+/// (`com.apple.dock.iconcache` in de gebruikerscache) en ververst die niet als een app zichzelf vervangt.
+/// Eén keer per icoonbestand (`CFBundleIconFile` krijgt per ontwerp een eigen naam, zie build.sh): de Dock-tegel van
+/// de draaiende app meteen goed zetten, macOS het nieuwe icoon laten registreren, de Dock-cache weggooien en de Dock
+/// en het Berichtencentrum herstarten (die komen binnen een seconde vanzelf terug; vensters en meldingen blijven). Nooit bij een verse installatie
+/// (dan staat er nog geen oud icoon). Ook zonder Dock-icoon: meldingen, Launchpad en Finder tonen het icoon toch. Sinds ·4 ook de
+/// icoonbuffer per gebruiker (`com.apple.iconservices`). Sinds ·5 pas nadat de updater de kopie van de vorige versie heeft gewist (die heeft
+/// dezelfde bundle-id en het oude icoon), andere kopieën met het oude icoon worden bij macOS afgemeld, en het merkteken komt pas als het werk
+/// gedaan is. Finder ververst zichzelf (getest met een open venster) en wordt niet herstart: dat kan een lopende kopie afbreken.
+@MainActor enum DockIconRefresh {
+    static let key = "dockIconRefreshed"
+    /// Ophogen als de verversing zelf iets nieuws doet: dan draait hij ook bij wie hem al eens had.
+    static func mark(_ icon: String?) -> String? { icon.map { $0 + "·5" } }   // ·2: Berichtencentrum; ·3: ook zonder Dock-icoon; ·4: icoonbuffer; ·5: na het wissen van de vorige versie
+
+    static func needed(done: String?, icon: String?, setupDone: Bool) -> Bool {
+        guard let icon, !icon.isEmpty, done != mark(icon) else { return false }
+        return setupDone || done != nil   // een eerdere versie draaide hier al: er kan een oud icoon in een cache staan
+    }
+
+    static func afterLaunch() {
+        let d = UserDefaults.standard, icon = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String
+        let bundle = Bundle.main.bundleURL
+        guard Installer.isInApplications(bundle.resolvingSymlinksInPath()) else { return }   // geen testbuild elders
+        let go = needed(done: d.string(forKey: key), icon: icon, setupDone: d.bool(forKey: "setupDone"))
+        guard go else { d.set(mark(icon), forKey: key); return }
+        if let img = NSImage(contentsOf: bundle.appendingPathComponent("Contents/Resources/\(icon ?? "").icns")) { NSApp.applicationIconImage = img }
+        LSRegisterURL(bundle as CFURL, true)
+        NSWorkspace.shared.noteFileSystemChanged(bundle.path)
+        // Wachten: Updater.confirm wist na 3 s de kopie van de vorige versie, en de Dock moet de app eerst zien draaien
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            unregisterOldCopies(except: bundle)
+            var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+            if confstr(_CS_DARWIN_USER_CACHE_DIR, &buf, buf.count) > 0 {
+                let cache = String(cString: buf)
+                // Dock-tegels, en de icoonbuffer van Finder, Spotlight en Launchpad (beide per gebruiker; macOS bouwt ze vanzelf opnieuw op)
+                for name in ["com.apple.dock.iconcache", "com.apple.iconservices"] { try? FileManager.default.removeItem(atPath: cache + name) }
+            }
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: bundle.path)   // Finder kijkt opnieuw naar de app
+            // Dock, Berichtencentrum en de icoondienst houden het oude icoon in hun geheugen; macOS start ze meteen opnieuw
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            p.arguments = ["Dock", "NotificationCenter", "iconservicesagent"]
+            do { try p.run(); d.set(mark(icon), forKey: key) } catch {}   // mislukt of eerder gestopt: volgende start opnieuw
+        }
+    }
+
+    /// Een oude kopie elders (Downloads, Prullenmand) met dezelfde bundle-id: macOS kan daar het icoon van meldingen vandaan halen.
+    /// Alleen afmelden bij LaunchServices; het bestand zelf blijft staan.
+    static func unregisterOldCopies(except bundle: URL) {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let own = bundle.resolvingSymlinksInPath().path
+        let old = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id).filter {
+            $0.resolvingSymlinksInPath().path != own && isOldIcon(NSDictionary(contentsOf: $0.appendingPathComponent("Contents/Info.plist"))?["CFBundleIconFile"] as? String)
+        }
+        for u in old {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
+            p.arguments = ["-u", u.path]
+            do { try p.run(); p.waitUntilExit() } catch {}
+        }
+    }
+    static func isOldIcon(_ name: String?) -> Bool { name?.hasPrefix("AppIcon") ?? false }
+
+    static func selfTest() {
+        precondition(isOldIcon("AppIcon") && isOldIcon("AppIcon.icns") && !isOldIcon("FuseboxBars") && !isOldIcon(nil), "oud icoon herkennen")
+        precondition(needed(done: "AppIcon", icon: "FuseboxBars", setupDone: true), "nieuw icoon: verversen")
+        precondition(!needed(done: "FuseboxBars·5", icon: "FuseboxBars", setupDone: true), "al gedaan")
+        precondition(needed(done: "FuseboxBars·3", icon: "FuseboxBars", setupDone: true), "0.16.9 liet Finder en Spotlight staan")
+        precondition(needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: true), "0.16.8 sloeg hem over zonder Dock-icoon")
+        precondition(needed(done: "FuseboxBars", icon: "FuseboxBars", setupDone: true), "0.16.7 deed alleen de Dock")
+        precondition(needed(done: nil, icon: "FuseboxBars", setupDone: true), "oudere versie zonder vlag")
+        precondition(!needed(done: nil, icon: "FuseboxBars", setupDone: false), "verse installatie: niets")
+        precondition(needed(done: "FuseboxBars·2", icon: "FuseboxBars", setupDone: false), "draaide eerder, setup nooit afgerond")
+        print("dock-icoon verversen: ok")
     }
 }

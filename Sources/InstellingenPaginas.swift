@@ -160,6 +160,7 @@ struct CheckupSettings: View {
 struct NetworkSettings: View {
     @AppStorage("netAutoScan") private var autoScan = true
     @AppStorage("notifyNewDevice") private var notifyNew = false
+    @AppStorage("notify") private var notify = true
     @AppStorage("netHide") private var hide = ""
     @AppStorage("speedMB") private var speedMB = false
     @AppStorage("pingHost") private var pingHost = "1.1.1.1"
@@ -178,6 +179,7 @@ struct NetworkSettings: View {
                 Text("While Network scans. Same as the bell on the page.")
             }
             .onChange(of: notifyNew) { _, on in if on { Notify.ask() } }
+            if notifyNew && !notify { caption("Notifications are off in Settings › Notifications.") }
         }
         Section {
             Chips(items: Self.columns.map { ($0.1, shown($hide, $0.0)) })
@@ -202,7 +204,7 @@ struct NetworkSettings: View {
                 Button("Change in Privacy") { tab = .data }
             } label: {
                 Text("Ping")
-                Text(pingHost.isEmpty ? "Off: Fusebox makes no internet connections" : "On, to \(pingHost)")
+                Text(pingHost.isEmpty ? "Off: no response time check" : "On, to \(pingHost)")
             }
         }
     }
@@ -216,6 +218,7 @@ struct DockedSettings: View {
     @AppStorage("dockedBytes") private var bytes = false
     @AppStorage("dockedDisplays") private var displays = true
     @AppStorage("dockedWireless") private var wireless = true
+    @AppStorage("refreshMax") private var refreshMax = false
 
     var body: some View {
         Section("Ports") {
@@ -230,6 +233,12 @@ struct DockedSettings: View {
             Toggle(isOn: $displays) {
                 Text("Show displays")
                 Text("External monitors under the port or DisplayLink dock that drives them, with resolution and refresh rate.")
+            }
+        }
+        Section("Displays") {
+            Toggle(isOn: $refreshMax) {
+                Text("Always the highest refresh rate")
+                Text("When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on.")
             }
         }
         Section("Wireless") {

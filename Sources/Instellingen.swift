@@ -49,6 +49,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 }
 
 struct SettingsView: View {
+    @State private var window: NSWindow?
     @AppStorage("settingsTab") private var tab: SettingsTab = .profile
     @AppStorage("appearanceMode") private var mode: AppearanceMode = .system
 
@@ -65,8 +66,10 @@ struct SettingsView: View {
                 .navigationTitle(tab.title)
         }
         .frame(width: 740, height: 560)
-        // Elke keer dat Settings opent: naast het Fusebox-venster, niet waar macOS hem toevallig neerzet
-        .background(WindowGrabber { SettingsPlacement.place($0) })
+        // Settings naast het Fusebox-venster, niet waar macOS hem toevallig neerzet. De grabber werkt alleen de eerste keer;
+        // bij opnieuw openen alleen verplaatsen als hij eroverheen of op een ander scherm staat.
+        .background(WindowGrabber { window = $0; SettingsPlacement.place($0) })
+        .onAppear { if let window { SettingsPlacement.place(window, again: true) } }
         .preferredColorScheme(mode.scheme)   // Settings volgt Licht/Donker van Fusebox, niet alleen van macOS
     }
 
@@ -103,9 +106,10 @@ func member(_ raw: Binding<String>, _ id: String) -> Binding<Bool> {
         })
 }
 
-/// Na profiel, import of terugzetten: wat niet vanzelf meeloopt (Dock) bijwerken.
+/// Na profiel, import of terugzetten: wat niet vanzelf meeloopt (Dock, sneltoets) bijwerken.
 @MainActor func prefsChanged(_ meter: Meter, open: OpenWindowAction, dismiss: DismissWindowAction) {
     Prefs.applyDock()
+    Hotkey.apply()
 }
 
 /// Aan/uit en volgorde van metingen, opgeslagen als komma-lijst onder `key` (uitgeschakelde volgorde onder `key`+"Hidden").
@@ -181,11 +185,29 @@ struct DockToggle: View {
     }
 }
 
-struct PingToggle: View {
+/// Pingmeting aan/uit en de server. Pas bewaren na Return of het verlaten van het veld: anders pingt Fusebox half getypte namen
+/// en zet een leeggemaakt veld de meting uit.
+struct PingSettings: View {
     @AppStorage("pingHost") private var host = "1.1.1.1"
+    @State private var draft = ""
+    @FocusState private var editing: Bool
     var body: some View {
-        Toggle("Measure internet latency (ping)", isOn: Binding(get: { !host.isEmpty }, set: { host = $0 ? "1.1.1.1" : "" }))
+        Toggle("Measure internet latency (ping)", isOn: Binding(get: { !host.isEmpty }, set: { save(); Prefs.setPing($0) }))
+        if !host.isEmpty {
+            TextField("Measure to", text: $draft)
+                .focused($editing)
+                .onAppear { draft = host }
+                .onSubmit(save)
+                .onChange(of: editing) { if !editing { save() } }
+                .onChange(of: host) { draft = host }
+                .onDisappear { save() }
+            Text("One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text("Off: no response time check. Fusebox still checks GitHub for updates.").font(.caption).foregroundStyle(.secondary)
+        }
     }
+    private func save() { draft = Prefs.savePing(draft) }
 }
 
 struct KeepDaysPicker: View {
@@ -261,11 +283,11 @@ struct ProfileSettings: View {
             Button("Reset everything…", role: .destructive) { confirmReset = true }
                 .confirmationDialog("Reset all settings to default?", isPresented: $confirmReset) {
                     Button("Reset", role: .destructive) {
-                        Prefs.reset(Prefs.defaults.keys.filter { $0 != "setupDone" })
+                        Prefs.reset(Prefs.defaults.keys.filter { !["setupDone", "lastSeenBuild"].contains($0) })
                         done(L("Everything is back to default"))
 
                     }
-                } message: { Text("Your logs are kept.") }
+                } message: { Text("Your logs and language are kept.") }
         }
     }
 
@@ -387,14 +409,16 @@ struct LiveSettings: View {
                 Text("Your download speed from your last speed test (Network tab). Empty until you run one.")
             }
             OptionPreview(label: "NET", icon: "wifi", side: [netPing ? "17 ms" : nil, netSpeed ? "412 Mbit" : nil].compactMap { $0 }.joined(separator: " · "), value: "↓8 ↑2", unit: "KB/s")
-            Toggle(isOn: $batteryTime) {
-                Text("Battery time")
-                Text("Next to BAT: on battery, how long until empty; while charging (battery with a bolt), how long until full. macOS's own estimate.")
-            }
-            OptionPreview(label: "BAT", icon: "battery.75percent", side: batteryTime ? "2:35" : "", value: "81%")
-            Toggle(isOn: $learnedBattery) {
-                Text("Learn battery time from my use")
-                Text("On battery, \"time left\" comes from how fast your battery drained over the last 7 days, mixed with the last 15 minutes. Needs 2 hours on battery first; until then macOS's estimate.")
+            if Power.hasBattery {
+                Toggle(isOn: $batteryTime) {
+                    Text("Battery time")
+                    Text("Next to BAT: on battery, how long until empty; while charging (battery with a bolt), how long until full. macOS's own estimate.")
+                }
+                OptionPreview(label: "BAT", icon: "battery.75percent", side: batteryTime ? "2:35" : "", value: "81%")
+                Toggle(isOn: $learnedBattery) {
+                    Text("Learn battery time from my use")
+                    Text("On battery, \"time left\" comes from how fast your battery drained over the last 7 days, mixed with the last 15 minutes. Needs 2 hours on battery first; until then macOS's estimate.")
+                }
             }
         }
         Section("Units") {
@@ -523,7 +547,7 @@ struct AlertSettings: View {
             }
         }
         Section("Per kind: limit and how many minutes in a row") {
-            ForEach(Alert.allCases) { AlertRow(alert: $0) }
+            ForEach(Alert.offered) { AlertRow(alert: $0) }
             PeakAlertRow()
         }
         .disabled(!notify)
@@ -616,7 +640,6 @@ struct NotificationExample: View {
 
 struct DataSettings: View {
     @EnvironmentObject var meter: Meter
-    @AppStorage("pingHost") private var pingHost = "1.1.1.1"
     @State private var confirmWipe = false
 
     var body: some View {
@@ -631,22 +654,16 @@ struct DataSettings: View {
                 Button("Delete all logs…", role: .destructive) { confirmWipe = true }
             }
             .confirmationDialog("Delete all logs?", isPresented: $confirmWipe) {
-                Button("Delete", role: .destructive) { meter.deleteLogs(olderThan: nil) }
-            } message: { Text("All CSV files in the log folder will be removed. This can't be undone.") }
+                Button("Delete", role: .destructive) { meter.wipeLogs() }
+            } message: { Text("All daily logs will be removed. The battery health history (one line per day) is kept. This can't be undone.") }
         } header: {
             Text("Measurement history")
         } footer: {
             Text("Fusebox always saves a small file per day on your Mac, so Checkup can look back.").font(.caption).foregroundStyle(.secondary)
+            Text("Logs older than the period you choose are removed once a day, never right away.").font(.caption).foregroundStyle(.secondary)
         }
         Section("Internet") {
-            PingToggle()
-            if !pingHost.isEmpty {
-                TextField("Measure to", text: $pingHost)
-                Text("One short connection to this server every 10 s, port 443. Nothing else goes to the internet.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text("Off: Fusebox makes no internet connections at all.").font(.caption).foregroundStyle(.secondary)
-            }
+            PingSettings()
         }
     }
 }
@@ -754,6 +771,7 @@ struct NumberStylePicker: View {
     @AppStorage("theme") private var themeID = "instrument"
     @AppStorage("appearanceMode") private var mode: AppearanceMode = .system
     @Environment(\.colorScheme) private var system
+    @State private var live = true   // een TimelineView tikt door in een gesloten venster: dan een stilstaand getal
     var body: some View {
         let _ = font
         let t = mode.apply(Theme.resolved(themeID), system: system)
@@ -761,17 +779,22 @@ struct NumberStylePicker: View {
             HStack(spacing: 12) {
                 Picker("Number changes", selection: $style) { ForEach(NumberStyle.allCases) { Text($0.title).tag($0) } }
                     .labelsHidden().pickerStyle(.segmented)
-                // Demo: alleen zichtbaar = alleen actief; TimelineView tikt niet als Instellingen dicht is.
-                TimelineView(.periodic(from: .now, by: 1.5)) { ctx in
-                    let n = [17, 23, 9, 41, 34, 12][Int(ctx.date.timeIntervalSinceReferenceDate / 1.5) % 6]
-                    ChangingText(text: "\(n)%").font(t.number(20)).foregroundStyle(t.onRow())
-                        .frame(width: 56, alignment: .trailing)
+                Group {
+                    if live {
+                        TimelineView(.periodic(from: .now, by: 1.5)) { ctx in
+                            ChangingText(text: "\([17, 23, 9, 41, 34, 12][Int(ctx.date.timeIntervalSinceReferenceDate / 1.5) % 6])%")
+                        }
+                    } else { ChangingText(text: "17%") }
                 }
+                .font(t.number(20)).foregroundStyle(t.onRow())
+                .frame(width: 56, alignment: .trailing)
                 .padding(.horizontal, 8).padding(.vertical, 2)
                 .background(t.rowStyle == .blocks ? AnyShapeStyle(t.blocks[0]) : t.bg.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.thinMaterial), in: .rect(cornerRadius: 8))
                 .accessibilityHidden(true)
             }
         }
+        .onAppear { live = true }
+        .onDisappear { live = false }
         .help("Roll: digits flip from top to bottom · Fade: a short crossfade · Instant: no animation")
     }
 }
@@ -794,10 +817,16 @@ struct LowImpactPicker: View {
 
 /// Settings naast het hoofdvenster: rechts als het past, anders links, anders eroverheen (gecentreerd). Bovenkanten gelijk.
 enum SettingsPlacement {
-    @MainActor static func place(_ set: NSWindow) {
+    @MainActor static func place(_ set: NSWindow, again: Bool = false) {
         guard let main = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }),
               let screen = main.screen?.visibleFrame else { return }
+        if again, stays(set: set.frame, main: main.frame, screen: main.screen?.frame ?? screen) { return }
         set.setFrameOrigin(origin(main: main.frame, size: set.frame.size, screen: screen))
+    }
+
+    /// Zelf neergezet, op hetzelfde scherm en niet over het hoofdvenster: laten staan.
+    static func stays(set s: NSRect, main m: NSRect, screen v: NSRect) -> Bool {
+        v.contains(NSPoint(x: s.midX, y: s.midY)) && !s.intersects(m)
     }
 
     static func origin(main m: NSRect, size s: NSSize, screen v: NSRect) -> NSPoint {
@@ -815,6 +844,10 @@ enum SettingsPlacement {
         precondition(origin(main: NSRect(x: 35, y: 400, width: 316, height: 670), size: s, screen: v) == NSPoint(x: 363, y: 470), "rechts")
         precondition(origin(main: NSRect(x: 1300, y: 400, width: 400, height: 670), size: s, screen: v).x == 548, "links")
         precondition(origin(main: NSRect(x: 0, y: 0, width: 1710, height: 1070), size: s, screen: v) == NSPoint(x: 485, y: 470), "eroverheen")
+        let main = NSRect(x: 35, y: 400, width: 316, height: 670)
+        precondition(stays(set: NSRect(x: 900, y: 100, width: 740, height: 600), main: main, screen: v)
+                     && !stays(set: NSRect(x: 300, y: 400, width: 740, height: 600), main: main, screen: v)
+                     && !stays(set: NSRect(x: 2000, y: 100, width: 740, height: 600), main: main, screen: v), "opnieuw openen")
         print("settings plek: ok")
     }
 }
@@ -942,7 +975,7 @@ struct BrightnessSettings: View {
                     LabeledContent { Text(s.method).foregroundStyle(.secondary) } label: { Text(s.name) }
                 }
             }
-            Button("Find screens again") { BrightnessMenu.shared.rebuild(); DispatchQueue.main.asyncAfter(deadline: .now() + 2) { refresh() } }
+            Button("Find screens again") { BrightnessMenu.shared.rebuild() }
         } header: {
             Text("Screens")
         } footer: {
@@ -951,6 +984,7 @@ struct BrightnessSettings: View {
         }
         .disabled(!on)
         .onAppear { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: BrightnessMenu.screensChanged)) { _ in refresh() }
     }
 
     private func refresh() { screens = BrightnessMenu.shared.info }

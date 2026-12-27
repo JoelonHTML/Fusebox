@@ -138,7 +138,7 @@ public sealed partial class NetworkPage
             while (!ct.IsCancellationRequested)
             {
                 // The page stays navigated while the window is hidden in the tray or minimized: then no pings, just a cheap wait.
-                bool shown = App.Main?.IsOnScreen ?? false;
+                bool shown = App.Main is { IsOnScreen: true, NobodyLooks: false };   // nor while the PC is locked or its screen is off
                 bool graphOn = shown && net != null;
                 await Task.Delay(graphOn ? 1000 : 5000, ct);
                 if (!visible) return;

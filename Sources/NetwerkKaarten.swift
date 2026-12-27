@@ -83,7 +83,7 @@ enum NetTerm: String, CaseIterable, Identifiable {
         case .delay: L("The delay to the test server while the line is quiet. Below 20 ms is very good, below 50 ms fine.")
         case .busyDelay: L("The delay while the line is full with a download or upload. If it rises a lot compared with the normal delay, calls and games suffer whenever someone downloads. A router with smart queueing (SQM) fixes this.")
         case .stability: L("How much the speed changed from second to second during the test. ±10% or less is steady; above ±25% the line is unsteady, often from Wi-Fi interference or a busy network.")
-        case .kinds: L("Quick takes about 10 seconds and gives a good estimate. Full takes about 30 seconds and also measures top speed, busy delay and stability.")
+        case .kinds: L("Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better.")
         }
     }
 
@@ -197,16 +197,16 @@ struct InternetCards: View {
                 .fixedSize(horizontal: false, vertical: true)   // even hoge kaarten
             }
         }
-        .onAppear { stats.start(); findIfAsked() }
-        .onDisappear { stats.stop() }
-        .onChange(of: pingHost) { stats.start() }
+        .onAppear { stats.start(); stats.watch(); findIfAsked() }
+        .onDisappear { stats.unwatch(); stats.stop() }
+        .onChange(of: pingHost) { stats.restartSoon() }
         .onChange(of: findNow) { findIfAsked() }
     }
 
     private func findIfAsked() {
         guard findNow else { return }
         findNow = false
-        stats.findProblem()
+        if !pingHost.isEmpty { stats.findProblem() }   // internetcontrole uit: niet uit zichzelf naar buiten; de knop blijft
     }
 
     private var blocks: Bool { theme.rowStyle == .blocks }
@@ -218,7 +218,7 @@ struct InternetCards: View {
     private var connection: some View {
         card(L("Connection"), icon: stats.conn?.vpn == true ? "lock.shield" : "network", index: 0, terms: NetTerm.connection, open: $detailsOpen) {
             Button { stats.start() } label: { Label(stats.testing ? L("Testing…") : L("Test again"), systemImage: "arrow.clockwise") }
-                .disabled(stats.testing || stats.conn == nil)
+                .disabled(stats.testing)
             Button { detailsOpen = true; stats.loadPublicIP() } label: { Label(L("Show public IP"), systemImage: "globe") }
                 .disabled(stats.publicIP != nil).help("Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to")
             Divider()
@@ -252,7 +252,7 @@ struct InternetCards: View {
             kv(.router, statsText(stats.router))
             if !pingHost.isEmpty {
                 kv(.internet, statsText(stats.internet) + (stats.internetViaTCP ? " (TCP)" : ""))
-                kv(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? "–")
+                kv(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? (stats.dnsFailed ? L("no answer") : "–"))
             } else {
                 kv(.internet, L("off (Settings)"))
             }
@@ -286,7 +286,8 @@ struct InternetCards: View {
         } else if stats.finding == nil && !stats.findBusy, stats.router != nil || stats.internet != nil {
             // De grondige controle (hieronder) vervangt het snelle oordeel: geen twee tegenstrijdige regels
             let v = InternetStats.verdict(wired: stats.conn?.kind != "Wi-Fi", rssi: stats.wifi?.rssi, snr: stats.wifi?.snr,
-                                          router: stats.router, internet: stats.internet, dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty)
+                                          router: stats.router, internet: stats.internet, dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty,
+                                          dnsFailed: stats.dnsFailed, unknownHost: stats.unknownHost)
             status(icon(v.ok), v.ok == true ? L("All good") : v.text, ok: v.ok).help(v.text)
         }
     }
@@ -427,7 +428,7 @@ struct InternetCards: View {
                            ok: others == 0 ? true : others >= 3 ? false : nil)
                         .help("Networks on the same channel take turns sending and slow each other down. Weak ones barely matter.")
                 }
-                if band == 1, let q = n.quietest24, q != w.channel {
+                if band == 1, let q = n.quietest24(own: w.channel), q != w.channel {
                     Text("Quietest 2.4 GHz channel: \(q). Your router can switch to it.").foregroundStyle(theme.onRow(true))
                 }
                 Text("\(n.nets.count) Wi-Fi networks in range").foregroundStyle(theme.onRow(true)).padding(.top, 2)
@@ -457,14 +458,16 @@ struct InternetCards: View {
     /// Tests op de tegel: van dit netwerk, of alles ("Alle netwerken" in ⋯). Laatste 10.
     private var shown: [SpeedResult] {
         guard !allNets else { return Array(stats.history.prefix(10)) }
-        let here = NetInfo.current()?.networkKey
-        return Array(stats.history.filter { $0.place != nil && $0.place == here }.prefix(10))
+        let here = NetInfo.current()
+        return Array(stats.history.filter { r in
+            here?.isSame(net: r.place, router: r.routerMAC) ?? (r.place == nil && Calendar.current.isDateInToday(r.date))   // netwerk onbekend: in elk geval de test van net
+        }.prefix(10))
     }
 
     private var speed: some View {
         let shown = shown
         return card(L("Speed test"), icon: "speedometer", index: 2, terms: NetTerm.speed, open: shown.isEmpty ? nil : $detailsOpen,
-             extra: [(L("Data use"), L("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare)"))]) {
+             extra: [(L("Data use"), L("Quick uses \(usage(.quick)), Full \(usage(.full)) (via Cloudflare and Apple)"))]) {
             reportItem
             Toggle(L("All networks"), isOn: $allNets)
                 .help("Show speed tests from every network together, instead of only this one")
@@ -506,10 +509,13 @@ struct InternetCards: View {
                 if let d = last.downPeak { kv(.download, L("top \(mbitText(d))")) }
                 if let u = last.upPeak { kv(.upload, L("top \(mbitText(u))")) }
                 if let v = last.variation { kv(.stability, SpeedMath.stabilityText(v)) }
+                if let j = last.jitter { kv(.delay, L("varies by \(msText(j)) ms at rest")) }
                 if let idle = last.ping, let busy = last.loadedPing {
                     let v = SpeedMath.loadVerdict(idle: idle, loaded: busy)
                     status(icon(v.ok), v.text, ok: v.ok).padding(.top, 2)
                 }
+                if let o = last.other { status("exclamationmark.triangle", L("Something else on this Mac used about \(mbitText(o)) during the test. For a cleaner result, pause downloads and test again."), ok: nil) }
+                if let limit = SpeedMath.portLimit(last) { status("info.circle", limit, ok: nil) }
                 if shown.count > 1 { historyBars(shown).padding(.top, 4) }
             }
         }
@@ -541,9 +547,9 @@ struct InternetCards: View {
         } else {
             HStack(spacing: 6) {
                 Button { stats.requestSpeedTest(.quick) } label: { NetPill(title: L("Quick"), icon: "hare") }
-                    .buttonStyle(.plain).help("About 10 s, 4 connections at once. The first 2 s, while the line speeds up, don't count.")
+                    .buttonStyle(.plain).help("About 10 s. Stops as soon as the speed is steady; the start, while the line speeds up, doesn't count.")
                 Button { stats.requestSpeedTest(.full) } label: { NetPill(title: L("Full"), icon: "gauge.with.dots.needle.67percent") }
-                    .buttonStyle(.plain).help("About 30 s, 6 connections: typical and top speed, delay while the line is busy (bufferbloat) and how steady it is.")
+                    .buttonStyle(.plain).help("About 20 to 30 s, with more connections and a longer look: best for fast or unsteady lines and for a report to your provider.")
             }
         }
         if let e = stats.speedError { Text(e).font(theme.label(10)).foregroundStyle(tone(false)).fixedSize(horizontal: false, vertical: true) }
@@ -585,7 +591,7 @@ struct InternetCards: View {
         p.nameFieldStringValue = "fusebox-network-report.pdf"
         p.allowedContentTypes = [.pdf]
         guard p.runModal() == .OK, let url = p.url else { return }
-        if !stats.report(internetCheck: !pingHost.isEmpty).writePDF(to: url) { reportNote = L("Creating the PDF failed") }
+        if !stats.report(internetCheck: !pingHost.isEmpty, history: shown).writePDF(to: url) { reportNote = L("Creating the PDF failed") }
     }
 
     // MARK: Bouwstenen

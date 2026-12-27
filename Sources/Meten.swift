@@ -16,6 +16,7 @@ struct Sample {
     var gpuTemp: Double?                       // grafische chip °C
     var down = 0.0, up = 0.0                   // bytes per seconde
     var pingMs: Double?                        // reactietijd internet
+    var pingOff = false                        // internetcheck uit: "off" in de log i.p.v. leeg (= geen antwoord)
     var pingPending = false                    // nog geen antwoord op de eerste ping (net opgestart): niets tonen i.p.v. rood "–"
     var diskFreeGB = 0.0, diskTotalGB = 0.0
     var diskRead = 0.0, diskWrite = 0.0        // bytes per seconde (SSD-activiteit)
@@ -35,11 +36,11 @@ struct Sample {
     var cores: [Double] = []                   // procent per kern (leeg bij de eerste meting)
 
     static let stamp: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; return f }()
-    static let csvHeader = "tijd,cpu_pct,ram_pct,ram_gb,geheugendruk,gpu_pct,temp_c,gpu_temp_c,down_Bps,up_Bps,ping_ms,schijf_vrij_gb,batterij_pct,schijf_totaal_gb,lezen_Bps,schrijven_Bps,swap_gb,ventilator_pct,wifi_dbm,helderheid_pct\n"
+    static let csvHeader = "tijd,cpu_pct,ram_pct,ram_gb,geheugendruk,gpu_pct,temp_c,gpu_temp_c,down_Bps,up_Bps,ping_ms,schijf_vrij_gb,batterij_pct,schijf_totaal_gb,lezen_Bps,schrijven_Bps,swap_gb,ventilator_pct,wifi_dbm,helderheid_pct,accu_temp_c\n"
     var csv: String {
         let f = { (v: Double) in String(format: "%.1f", v.isFinite ? v : 0) }
         let Int = { (v: Double) in v.isFinite ? Swift.Int(min(max(v, 0), 1e15)) : 0 }   // nooit crashen op een rare waarde
-        return "\(Self.stamp.string(from: time)),\(f(cpu)),\(f(ram)),\(f(ramUsedGB)),\(pressure),\(f(gpu)),\(temp.map(f) ?? ""),\(gpuTemp.map(f) ?? ""),\(Int(down)),\(Int(up)),\(pingMs.map(f) ?? ""),\(f(diskFreeGB)),\(battery.map(f) ?? ""),\(f(diskTotalGB)),\(Int(diskRead)),\(Int(diskWrite)),\(String(format: "%.2f", swapGB)),\(fanPct.map(f) ?? ""),\(wifiDbm.map(String.init) ?? ""),\(brightness.map { String(Int($0.rounded())) } ?? "")\n"
+        return "\(Self.stamp.string(from: time)),\(f(cpu)),\(f(ram)),\(f(ramUsedGB)),\(pressure),\(f(gpu)),\(temp.map(f) ?? ""),\(gpuTemp.map(f) ?? ""),\(Int(down)),\(Int(up)),\(pingOff ? "off" : pingMs.map(f) ?? ""),\(f(diskFreeGB)),\(battery.map(f) ?? ""),\(f(diskTotalGB)),\(Int(diskRead)),\(Int(diskWrite)),\(String(format: "%.2f", swapGB)),\(fanPct.map(f) ?? ""),\(wifiDbm.map(String.init) ?? ""),\(brightness.map { String(Int($0.rounded())) } ?? ""),\(batteryTemp.map(f) ?? "")\n"
     }
 
     /// Ventilatoren in % van hun maximum (gemiddeld); nil zonder ventilator of als de helper ze stuurt (dan zegt het niets over stof).
@@ -58,7 +59,7 @@ struct Sample {
         s.cpu = avg(\.cpu); s.ram = avg(\.ram); s.gpu = avg(\.gpu); s.ramUsedGB = avg(\.ramUsedGB)
         s.down = avg(\.down); s.up = avg(\.up); s.diskRead = avg(\.diskRead); s.diskWrite = avg(\.diskWrite)
         func avgOpt(_ k: KeyPath<Sample, Double?>) -> Double? { let t = a.compactMap { $0[keyPath: k] }; return t.isEmpty ? nil : t.reduce(0, +) / Double(t.count) }
-        s.temp = avgOpt(\.temp); s.gpuTemp = avgOpt(\.gpuTemp); s.pingMs = avgOpt(\.pingMs); s.fanRPM = avgOpt(\.fanRPM); s.brightness = avgOpt(\.brightness)
+        s.temp = avgOpt(\.temp); s.gpuTemp = avgOpt(\.gpuTemp); s.pingMs = avgOpt(\.pingMs); s.fanRPM = avgOpt(\.fanRPM); s.brightness = avgOpt(\.brightness); s.batteryTemp = avgOpt(\.batteryTemp)
         s.pressure = a.map(\.pressure).max() ?? 1
         return s
     }
@@ -183,7 +184,8 @@ final class Sampler {
     private var lastIO: (r: UInt64, w: UInt64)?
     private var temp: (cpu: Double?, gpu: Double?) = (nil, nil), tempAt = Date.distantPast, batteryTemp: Double?
 
-    func sample() -> Sample {
+    /// `watched`: kijkt er iemand? Zo niet, dan mag de (dure) vrije ruimte tot 5 minuten oud zijn.
+    func sample(watched: Bool = true) -> Sample {
         var s = Sample()
         let now = clock_gettime_nsec_np(CLOCK_MONOTONIC)
         let dt = max(Double(now &- lastTime) / 1e9, 0.001)
@@ -254,7 +256,7 @@ final class Sampler {
         }
 
         // Temperatuur: elke 10 s is genoeg (verandert traag), in low impact elke 30 s. ponytail: leest alle ~73 SMC-sensoren (~14 ms), alleen Tp/Tg-subset als dat ooit te zwaar is
-        if s.time.timeIntervalSince(tempAt) >= (LowImpact.on ? 30 : 10) { temp = smc.read(); batteryTemp = smc.batteryTemp(); tempAt = s.time }
+        if abs(s.time.timeIntervalSince(tempAt)) >= (LowImpact.on ? 30 : 10) { temp = smc.read(); batteryTemp = smc.batteryTemp(); tempAt = s.time }
         s.temp = temp.cpu
         s.batteryTemp = batteryTemp
         s.gpuTemp = temp.gpu
@@ -265,8 +267,9 @@ final class Sampler {
             if !s.fans.isEmpty { s.fanRPM = s.fans.reduce(0) { $0 + $1.rpm } / Double(s.fans.count) }
         }
 
-        // Schijf: deze aanroep is duur (~10 ms), dus één keer per minuut
-        if s.time.timeIntervalSince(diskAt) >= 60,
+        // Schijf: deze aanroep is duur (~10 ms), dus één keer per minuut, en eens per 5 minuten als niemand kijkt.
+        // abs() hier en bij de andere tussentijden: wordt de klok teruggezet, dan niet wachten tot de oude tijd weer bereikt is
+        if abs(s.time.timeIntervalSince(diskAt)) >= (watched ? 60 : 300),
            let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]),
            let free = v.volumeAvailableCapacityForImportantUsage {
             diskFreeGB = Double(free) / 1_000_000_000
@@ -275,7 +278,7 @@ final class Sampler {
         }
         s.diskFreeGB = diskFreeGB; s.diskTotalGB = diskTotalGB
 
-        // SSD-activiteit: bytes gelezen/geschreven door alle schijven (delta)
+        // SSD-activiteit: bytes gelezen/geschreven door alle schijven, ook externe (delta)
         let io = Self.diskBytes()
         // Schijf uitgeworpen (DMG, USB, Time Machine): de som zakt → geen negatieve/enorme waarde, deze keer 0
         if let l = lastIO { s.diskRead = io.r >= l.r ? Double(io.r - l.r) / dt : 0; s.diskWrite = io.w >= l.w ? Double(io.w - l.w) / dt : 0 }
@@ -308,19 +311,27 @@ final class Sampler {
         return sysctlbyname("hw.perflevel1.logicalcpu", &n, &size, nil, 0) == 0 ? Int(n) : 0
     }()
 
+    /// Schijfkopie (DMG, simulator)? Wat daaruit gelezen wordt, leest de echte schijf ook al: niet dubbel tellen.
+    /// `proto` = "Protocol Characteristics" van de schijf. "Internal" is de gewone schijf van een virtuele machine.
+    static func isImage(_ proto: [String: Any]?) -> Bool {
+        proto?["Physical Interconnect"] as? String == "Virtual Interface" && proto?["Physical Interconnect Location"] as? String != "Internal"
+    }
+
     static func diskBytes() -> (r: UInt64, w: UInt64) {
         var it: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &it) == KERN_SUCCESS else { return (0, 0) }
         defer { IOObjectRelease(it) }
-        var r: UInt64 = 0, w: UInt64 = 0
+        var r: UInt64 = 0, w: UInt64 = 0, images: (r: UInt64, w: UInt64) = (0, 0), real = false
         while case let e = IOIteratorNext(it), e != 0 {
             if let st = IORegistryEntryCreateCFProperty(e, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any] {
-                r += (st["Bytes (Read)"] as? NSNumber)?.uint64Value ?? 0
-                w += (st["Bytes (Write)"] as? NSNumber)?.uint64Value ?? 0
+                let dr = (st["Bytes (Read)"] as? NSNumber)?.uint64Value ?? 0, dw = (st["Bytes (Write)"] as? NSNumber)?.uint64Value ?? 0
+                let proto = IORegistryEntrySearchCFProperty(e, kIOServicePlane, "Protocol Characteristics" as CFString, kCFAllocatorDefault,
+                                                            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? [String: Any]
+                if isImage(proto) { images.r += dr; images.w += dw } else { r += dr; w += dw; real = true }
             }
             IOObjectRelease(e)
         }
-        return (r, w)
+        return real ? (r, w) : images   // alleen virtuele schijven gevonden: toch tellen i.p.v. altijd 0
     }
 
     static func gpuUtilization() -> Double {
@@ -387,6 +398,12 @@ func downsample(_ v: [Double], to n: Int = 240) -> [Double] {
         let slice = v[Int(Double(i) * size)..<min(Int(Double(i + 1) * size), v.count)]
         return slice.reduce(0, +) / Double(max(slice.count, 1))
     }
+}
+/// Uitdunnen voor grafieken: zelfde vakjes, maar de hoogste waarde. Een korte piek houdt zo zijn hoogte (zelfde als "Max").
+func downsampleMax(_ v: [Double], to n: Int) -> [Double] {
+    guard v.count > n else { return v }
+    let size = Double(v.count) / Double(n)
+    return (0..<n).map { i in v[Int(Double(i) * size)..<min(Int(Double(i + 1) * size), v.count)].max() ?? 0 }
 }
 
 

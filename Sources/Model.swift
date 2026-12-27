@@ -25,12 +25,22 @@ final class Meter: ObservableObject {
     /// loggen en melden, maar SwiftUI niet elke 2 s wakker maken: een verborgen venster hertekende anders gewoon door.
     private var screenAsleep = false
     private var looking: Bool {
-        ticks <= 5 || (!screenAsleep && NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) })
+        guard ticks > 5 else { return true }
+        let label = UserDefaults.standard.string(forKey: "menubarStyle") != "off"
+        return !screenAsleep && NSApp.windows.contains {
+            Self.watched(statusBar: $0.className == "NSStatusBarWindow", clickThrough: $0.ignoresMouseEvents, label: label)
+                && $0.isVisible && $0.occlusionState.contains(.visible)
+        }
     }
-    /// Minuten tot vol op basis van de stijging sinds ±5–15 min geleden; nil als het (nog) niet stijgt of te kort meet.
+    /// Telt dit soort venster als "iemand kijkt"? De dimlagen van Helderheid (klik-doorlatend) nooit; een menubalk-plekje
+    /// alleen als er een Fusebox-meting in staat (het zonnetje toont geen metingen).
+    static func watched(statusBar: Bool, clickThrough: Bool, label: Bool) -> Bool { !clickThrough && (label || !statusBar) }
+    /// Minuten tot vol op basis van de stijging sinds ±5–15 min geleden; nil als het (nog) niet stijgt, te kort meet
+    /// of in die tijd niet steeds aan het laden was (net ingeplugd: de daling ervoor telt niet mee).
     static func timeToFull(now b: Double, at t: Date, history: [Sample]) -> Int? {
-        guard b < 100, let old = history.last(where: { t.timeIntervalSince($0.time) >= 300 }), let ob = old.battery,
-              t.timeIntervalSince(old.time) <= 900 else { return nil }
+        guard b < 100, let i = history.lastIndex(where: { t.timeIntervalSince($0.time) >= 300 }), let ob = history[i].battery,
+              t.timeIntervalSince(history[i].time) <= 900, history[i...].allSatisfy(\.charging) else { return nil }
+        let old = history[i]
         let perMin = (b - ob) / (t.timeIntervalSince(old.time) / 60)
         guard perMin > 0.05 else { return nil }
         return Int(((100 - b) / perMin).rounded())
@@ -48,14 +58,20 @@ final class Meter: ObservableObject {
     /// Bij openen van de Programs-pagina meteen meten, zodat de lijst niet 2 s leeg is.
     var programsVisible = false {
         didSet {
-            guard programsVisible && !oldValue else { return }
-            let s = latest
-            Self.work.async { [self] in
-                let apps = ui.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB)
-                DispatchQueue.main.async { self.ui.apps = apps }
-            }
+            if programsVisible && !oldValue { measurePrograms() }
         }
     }
+    private func measurePrograms() {
+        programsAt = Date()
+        let s = latest
+        Self.work.async { [self] in
+            let apps = ui.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB)
+            DispatchQueue.main.async { self.ui.apps = apps }
+        }
+    }
+    /// Is het hoofdvenster te zien? `looking` is ook waar door alleen een menubalk-plekje.
+    private static func isMain(_ w: NSWindow) -> Bool { w.identifier?.rawValue.hasPrefix("main") == true }
+    private var mainVisible: Bool { NSApp.windows.contains { Self.isMain($0) && $0.isVisible && $0.occlusionState.contains(.visible) } }
     /// Meten gebeurt hier (één tegelijk), niet op de hoofdthread: de SMC-sensoren (~11 ms per 10 s), de schijf
     /// (~6 ms per minuut) en de programmalijst (~120 ms de eerste keer) lieten anders animaties en tabwissels haperen.
     static let work = DispatchQueue(label: "fusebox.meten", qos: .utility)
@@ -85,16 +101,21 @@ final class Meter: ObservableObject {
         if fm.fileExists(atPath: oldDir.path), !fm.fileExists(atPath: logDir.path) { try? fm.moveItem(at: oldDir, to: logDir) }
         // Log van een oudere versie (andere kolommen)? Omzetten naar de huidige kolommen, zonder data te verliezen.
         // Sneller opstarten: opruimen, omzetten en de log van vandaag inlezen gebeurt op de achtergrond
-        let keep = UserDefaults.standard.integer(forKey: "keepDays")
         let f = file(for: Date())
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        Logs.queue.async { [weak self] in
             guard let self else { return }
-            if keep > 0 { self.deleteLogs(olderThan: keep) }
-            Logs.pack(dir: self.logDir)   // daglogs ouder dan een week inpakken (.csv.xz, ~6× kleiner)
+            SSDHealth.refresh()   // alvast lezen: anders is "More details" bij SSD de eerste minuut leeg
             Self.migrate(f)
             Self.migrate(self.file(for: Date(), prefix: "apps"), header: AppUsage.csvHeader)   // apps-log van vandaag: nieuwe kolommen
             let loaded = self.loadToday()
-            DispatchQueue.main.async { self.objectWillChange.send(); self.today = loaded + self.today }
+            DispatchQueue.main.async {
+                self.objectWillChange.send()
+                // Wat deze sessie zelf al heeft weggeschreven staat ook in de log: niet dubbel
+                let live = self.today.first?.time ?? self.minute.first?.time ?? .distantFuture
+                self.today = loaded.filter { $0.time < live } + self.today
+            }
+            // Als laatste: kan na dagen zonder herstart lang duren, en de grafiek van vandaag wacht daar niet op
+            Logs.tidy(dir: self.logDir)
         }
         // Eenmalig: op een Mac met ventilatoren de FAN-meting achteraan de Live-pagina zetten
         let d = UserDefaults.standard
@@ -118,8 +139,12 @@ final class Meter: ObservableObject {
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = true }
         ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = false; self?.refresh() }
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] n in
-            if (n.object as? NSWindow)?.occlusionState.contains(.visible) == true { self?.refresh() }
+            guard let self, let w = n.object as? NSWindow, w.occlusionState.contains(.visible) else { return }
+            self.refresh()
+            // Processes stond open achter een dicht of bedekt venster en werd dus niet gemeten: meteen bijwerken
+            if self.programsVisible, Self.isMain(w), Date().timeIntervalSince(self.programsAt) > (LowImpact.on ? 10 : 2.5) { self.measurePrograms() }
         }
+        Task { @MainActor [minuteApps] in PeakAlert.monitor = minuteApps }   // "Stop app" op een melding werkt ook na een herstart
     }
 
     /// Low impact opnieuw bepalen; bij een wissel (en bij de start) de meetklok op het tempo van nu zetten.
@@ -139,14 +164,14 @@ final class Meter: ObservableObject {
     func tick() {
         ticks += 1
         let now = Date(), watched = looking
-        // Programmalijst: elke meting, in low impact om de 10 s; niemand kijkt: niet meten
-        let programs = programsVisible && watched && (!LowImpact.on || now.timeIntervalSince(programsAt) >= 9.5)
+        // Programmalijst: elke meting, in low impact om de 10 s; hoofdvenster dicht of bedekt: niet meten
+        let programs = programsVisible && watched && mainVisible && (!LowImpact.on || abs(now.timeIntervalSince(programsAt)) >= 9.5)
         if programs { programsAt = now }
-        let minute = now.timeIntervalSince(minuteAt) >= 59   // één keer per minuut, bij elk meettempo
+        let minute = abs(now.timeIntervalSince(minuteAt)) >= 59   // één keer per minuut, bij elk meettempo
         if minute { minuteAt = now }
         let minuteNet = watched && Metric.enabled(UserDefaults.standard.string(forKey: "metrics") ?? Metric.defaultOrder).contains(.net)
         Self.work.async { [self] in
-            let s = sampler.sample()
+            let s = sampler.sample(watched: watched)
             if minute { minuteApps.network = minuteNet }
             let list = programs ? ui.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB) : nil
             let minuteList = minute ? minuteApps.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB) : nil
@@ -160,8 +185,9 @@ final class Meter: ObservableObject {
         pingHost = UserDefaults.standard.string(forKey: "pingHost") ?? ""
         // Elke 10 s als er iemand kijkt, anders elke 30 s (genoeg voor log en meldingen), low impact elke 60 s. "" = uit: geen netwerk
         let pingEvery: TimeInterval = LowImpact.on ? 60 : watched ? 10 : 30
-        if !pingHost.isEmpty && s.time.timeIntervalSince(pingAt) >= pingEvery - 0.5 { pingAt = s.time; pinger.ping(host: pingHost) }
+        if !pingHost.isEmpty && abs(s.time.timeIntervalSince(pingAt)) >= pingEvery - 0.5 { pingAt = s.time; pinger.ping(host: pingHost) }
         s.pingMs = pingHost.isEmpty ? nil : pinger.lastMs
+        s.pingOff = pingHost.isEmpty
         s.pingPending = !pingHost.isEmpty && !pinger.answered
         // Aan het laden maar macOS heeft (nog) geen schatting: zelf uitrekenen uit hoe snel het % de laatste minuten steeg
         if s.charging, s.batteryMinutes == nil, let b = s.battery { s.batteryMinutes = Self.timeToFull(now: b, at: s.time, history: recent) }
@@ -180,8 +206,13 @@ final class Meter: ObservableObject {
         chargeControl.update(s)
         if let minuteList { minuteApps.apps = minuteList; minuteTasks(s) }
         let cal = Calendar.current
+        // Nieuwe dag (middernacht, of wakker na een nacht slaap): wat er nog ligt hoort in het bestand van gisteren, niet bij "Today"
+        if let last = recent.last, !cal.isDate(last.time, inSameDayAs: s.time) {
+            flush(day: last.time)
+            today.removeAll(); minute.removeAll()
+            Logs.queue.async { [self] in Logs.tidy(dir: logDir) }
+        }
         if let first = minute.first, !cal.isDate(first.time, equalTo: s.time, toGranularity: .minute) {
-            if !cal.isDate(first.time, inSameDayAs: s.time) { today.removeAll() }
             today.append(Sample.average(minute))
             minute.removeAll()
         }
@@ -192,7 +223,7 @@ final class Meter: ObservableObject {
         if recent.count > 1800 { recent.removeFirst(recent.count - 1800) }
         peaks.feed(s, recent: recent)
         buffer += s.csv
-        if s.time.timeIntervalSince(lastFlush) >= 60 { flush() }
+        if abs(s.time.timeIntervalSince(lastFlush)) >= 60 { flush() }
         lowImpactCheck()   // accu onder de 20% gezakt of weer aan de lader
     }
 
@@ -213,6 +244,9 @@ final class Meter: ObservableObject {
         case .today: minute.isEmpty ? today : today + [Sample.average(minute)]
         }
     }
+
+    /// Gemeten seconden in de minuut die nog loopt (het laatste punt van "Today"); nil als die er niet is.
+    var runningSpan: Double? { minute.first.map { min(max(latest.time.timeIntervalSince($0.time), 0) + LowImpact.interval, 60) } }
 
     /// Grafieken gebruiken altijd de hele breedte (zoals "Today"); het aslabel toont de echte tijdspanne.
     func fill(_ r: TimeRange) -> Double { 1 }
@@ -245,7 +279,9 @@ final class Meter: ObservableObject {
         }
         BatteryHealth.tick(s.time, dir: logDir)   // één regel per dag in battery-health.csv
         SSDHealth.refresh()                       // hooguit eens per uur, op de achtergrond
-        if Power.hasBattery, UserDefaults.standard.bool(forKey: "learnedBattery") { LearnedBattery.refresh(dir: logDir) }   // hooguit eens per 30 min
+        // Hooguit eens per 30 min; aan de lader is het tempo niet nodig (na het loskoppelen volgt het binnen een minuut)
+        if Power.hasBattery, !s.onAC || LearnedBattery.cached == nil, UserDefaults.standard.bool(forKey: "learnedBattery") { LearnedBattery.refresh(dir: logDir) }
+        Analysis.trimCache()
         checkAlerts(s, top: apps.first { $0.kind != .macos })
         checkPeakAlert(s, apps: apps)
     }
@@ -256,12 +292,12 @@ final class Meter: ObservableObject {
         guard d.bool(forKey: "notify"), d.bool(forKey: PeakAlert.key("on")) else { return }
         let minutes = d.integer(forKey: PeakAlert.key("min")), cooldown = Double(max(1, d.integer(forKey: "alertCooldown"))) * 60
         for p in peaks.running() {
-            // Oorzaak moet nog draaien (anders is hij het niet meer); de restpost "macOS itself" is nooit een oorzaak
-            guard let name = p.app, let app = apps.first(where: { $0.name == name && $0.kind != .macos }),
+            // Oorzaak moet nog draaien (anders is hij het niet meer); de restpost "macOS itself" is nooit een oorzaak.
+            // Diensten van macOS zelf (foto-analyse) wel: die melding heeft geen knop "Stop app" (canStop)
+            guard let name = p.app, let app = apps.first(where: { $0.name == name && $0.id != "macos" }),
                   PeakAlert.due(p, app: app.id, now: s.time, minutes: minutes, cooldown: cooldown, last: lastPeakAlert) else { continue }
             lastPeakAlert[app.id] = s.time
-            let t = PeakAlert.text(p, app: name)
-            Task { @MainActor [minuteApps] in PeakAlert.monitor = minuteApps }
+            let t = PeakAlert.text(p, app: app.title)
             Notify.send(title: t.title, body: t.body, category: app.canStop ? PeakAlert.category : PeakAlert.categoryShow,
                         userInfo: ["app": app.id, "name": name])
         }
@@ -280,29 +316,26 @@ final class Meter: ObservableObject {
             else { streak[a] = 0; continue }
             streak[a, default: 0] += 1
             let cooldown = a == .disk ? 86_400 : Double(max(1, d.integer(forKey: "alertCooldown"))) * 60
-            guard streak[a]! >= need, s.time.timeIntervalSince(lastAlert[a] ?? .distantPast) >= cooldown else { continue }
+            guard streak[a]! >= need, abs(s.time.timeIntervalSince(lastAlert[a] ?? .distantPast)) >= cooldown else { continue }
             lastAlert[a] = s.time
             Notify.send(title: a.title, body: text)
         }
     }
 
-    /// CSV-logs (ook ingepakte) weggooien: ouder dan `days` dagen, of allemaal (nil).
-    func deleteLogs(olderThan days: Int?) {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: logDir, includingPropertiesForKeys: nil) else { return }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"
-        let cutoff = days.flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: Calendar.current.startOfDay(for: Date())) }
-        for u in files where u.pathExtension == "csv" || u.lastPathComponent.hasSuffix(".csv.xz") {
-            let name = u.lastPathComponent.replacingOccurrences(of: ".csv.xz", with: "").replacingOccurrences(of: ".csv", with: "")
-            guard name.hasPrefix("meterkast-") || name.hasPrefix("apps-") || name.hasPrefix("peaks-") || name.hasPrefix("self-"), let day = f.date(from: String(name.suffix(10))) else { continue }
-            if cutoff.map({ day < $0 }) ?? true { try? fm.removeItem(at: u) }
+    /// "Delete all logs": ook wat nog in het geheugen staat, anders komt een deel terug bij de volgende minuut.
+    func wipeLogs() {
+        buffer = ""; minute.removeAll()
+        Logs.queue.async { [self] in
+            Logs.delete(dir: logDir)
+            DispatchQueue.main.async { self.today.removeAll(); self.refresh() }
         }
     }
 
-    func flush() {
+    /// `day`: de dag waar de regels bij horen (standaard die van de laatste meting, niet het moment van wegschrijven).
+    func flush(day: Date? = nil) {
         lastFlush = Date()
         guard !buffer.isEmpty else { return }
-        let file = file(for: lastFlush)
+        let file = file(for: day ?? recent.last?.time ?? lastFlush)
         try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: file.path) {
             try? Sample.csvHeader.write(to: file, atomically: true, encoding: .utf8)
@@ -340,6 +373,12 @@ final class Meter: ObservableObject {
     /// Leest de CSV van vandaag terug en maakt er minuutgemiddelden van, zodat "Vandaag" na herstart niet leeg is.
     private func loadToday() -> [Sample] {
         guard let text = try? String(contentsOf: file(for: Date()), encoding: .utf8) else { return [] }
+        return Self.minutes(text, day: String(Sample.stamp.string(from: Date()).prefix(10)))
+    }
+
+    /// CSV → minuutgemiddelden. Alleen regels van `day` (yyyy-MM-dd): oudere versies schreven ook de laatste regels van
+    /// de avond ervoor in het bestand.
+    static func minutes(_ text: String, day: String) -> [Sample] {
         var lines = text.split(separator: "\n")
         guard !lines.isEmpty else { return [] }
         let cols = Dictionary(lines.removeFirst().split(separator: ",").enumerated().map { (String($1), $0) }, uniquingKeysWith: { a, _ in a })   // dubbele kolom (in Excel bewerkt): niet crashen
@@ -347,7 +386,7 @@ final class Meter: ObservableObject {
         for line in lines {
             let v = line.split(separator: ",", omittingEmptySubsequences: false)
             func d(_ c: String) -> Double? { cols[c].flatMap { $0 < v.count ? Double(v[$0]) : nil } }
-            guard let ts = v.first, ts.count >= 16 else { continue }
+            guard let ts = v.first, ts.count >= 16, ts.hasPrefix(day) else { continue }
             let k = String(ts.prefix(16)) // per minuut groeperen zonder elke regel te parsen
             if k != key {
                 if !bucket.isEmpty { out.append(Sample.average(bucket)); bucket.removeAll() }
@@ -359,7 +398,8 @@ final class Meter: ObservableObject {
             s.time = time
             s.cpu = d("cpu_pct") ?? 0; s.ram = d("ram_pct") ?? 0; s.ramUsedGB = d("ram_gb") ?? 0; s.gpu = d("gpu_pct") ?? 0
             s.temp = d("temp_c"); s.gpuTemp = d("gpu_temp_c"); s.down = d("down_Bps") ?? 0; s.up = d("up_Bps") ?? 0
-            s.pressure = (d("geheugendruk")).flatMap { Int(exactly: $0.rounded()) } ?? 1; s.diskFreeGB = d("schijf_vrij_gb") ?? 0; s.battery = d("batterij_pct")
+            s.pressure = (d("geheugendruk")).flatMap { Int(exactly: $0.rounded()) } ?? 1; s.battery = d("batterij_pct")
+            s.diskFreeGB = d("schijf_vrij_gb") ?? 0; s.diskTotalGB = d("schijf_totaal_gb") ?? 0; s.batteryTemp = d("accu_temp_c")
             s.pingMs = d("ping_ms"); s.diskRead = d("lezen_Bps") ?? 0; s.diskWrite = d("schrijven_Bps") ?? 0; s.swapGB = d("swap_gb") ?? 0
             bucket.append(s)
         }
@@ -394,30 +434,33 @@ enum LowImpact {
     static var interval: TimeInterval { on ? 5 : 2 }
 
     /// "auto": aan in de energiebesparingsmodus van macOS, of op de accu onder 20%.
-    static func decide(_ setting: String?, lowPower: Bool, battery: Double?, charging: Bool) -> Bool {
+    static func decide(_ setting: String?, lowPower: Bool, battery: Double?, onAC: Bool) -> Bool {
         switch setting {
         case "on": true
         case "off": false
-        default: lowPower || (!charging && (battery ?? 100) < 20)
+        default: lowPower || (!onAC && (battery ?? 100) < 20)
         }
     }
 
     static func update(_ s: Sample) {
         let now = decide(UserDefaults.standard.string(forKey: "lowImpact"), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                         battery: s.battery, charging: s.charging)
+                         battery: s.battery, onAC: s.onAC)
         guard now != on else { return }
         on = now
         NotificationCenter.default.post(name: changed, object: nil)
     }
 
     static func selfTest() {
-        precondition(decide("on", lowPower: false, battery: 100, charging: true) && !decide("off", lowPower: true, battery: 5, charging: false), "vaste keuze")
-        precondition(decide("auto", lowPower: true, battery: nil, charging: false) && decide("auto", lowPower: false, battery: 19, charging: false), "auto aan")
-        precondition(!decide("auto", lowPower: false, battery: 19, charging: true) && !decide("auto", lowPower: false, battery: 20, charging: false)
-                     && !decide(nil, lowPower: false, battery: nil, charging: false), "auto uit")   // aan de lader, 20% of meer, geen accu
-        var a = Sample(); a.time = Date(timeIntervalSince1970: 0); a.battery = 30
+        precondition(decide("on", lowPower: false, battery: 100, onAC: true) && !decide("off", lowPower: true, battery: 5, onAC: false), "vaste keuze")
+        precondition(decide("auto", lowPower: true, battery: nil, onAC: false) && decide("auto", lowPower: false, battery: 19, onAC: false), "auto aan")
+        precondition(!decide("auto", lowPower: false, battery: 19, onAC: true) && !decide("auto", lowPower: false, battery: 20, onAC: false)
+                     && !decide(nil, lowPower: false, battery: nil, onAC: false), "auto uit")   // aan de lader, 20% of meer, geen accu
+        var a = Sample(); a.time = Date(timeIntervalSince1970: 0); a.battery = 30; a.charging = true
         precondition(Meter.timeToFull(now: 40, at: Date(timeIntervalSince1970: 600), history: [a]) == 60, "tijd tot vol")   // 1%/min → 60 min
         precondition(Meter.timeToFull(now: 30, at: Date(timeIntervalSince1970: 600), history: [a]) == nil, "stijgt niet")
+        var b = a; b.charging = false
+        precondition(Meter.timeToFull(now: 40, at: Date(timeIntervalSince1970: 600), history: [b, a]) == 60
+                     && Meter.timeToFull(now: 40, at: Date(timeIntervalSince1970: 600), history: [a, b]) == nil, "net ingeplugd: geen schatting")
         print("low impact: ok")
     }
 }
@@ -427,6 +470,8 @@ enum LowImpact {
 enum Alert: String, CaseIterable, Identifiable {
     case cpu, heat, mem, disk, net, battery, app
     var id: String { rawValue }
+    /// Wat deze Mac kan melden (geen batterijmelding zonder batterij).
+    static var offered: [Alert] { allCases.filter { $0 != .battery || Power.hasBattery } }
     func key(_ field: String) -> String { "alert.\(rawValue).\(field)" }
     var title: String {
         switch self {
@@ -507,7 +552,7 @@ enum Alert: String, CaseIterable, Identifiable {
             if pings.isEmpty { return L("No internet for \(minutes) min") }
             return avg(pings) >= limit ? L("Internet has been slow for \(minutes) min (\(Int(avg(pings))) ms)") : nil
         case .battery:
-            guard let b = s.battery, !s.charging, b <= limit else { return nil }
+            guard let b = s.battery, !s.charging, !s.onAC, b <= limit else { return nil }
             return L("Battery at \(Int(b))% — plug in the charger")
         case .app:
             guard let top, top.cpu >= limit else { return nil }
@@ -524,8 +569,32 @@ enum Alert: String, CaseIterable, Identifiable {
         precondition(Alert.disk.check(hot, top: nil, limit: 10, minutes: 1, pingOn: true) != nil, "schijf-melding")
         precondition(Alert.mem.check(hot, top: nil, limit: 4, minutes: 2, pingOn: true) == nil, "geheugen hoog ≠ kritiek")
         precondition(Alert.battery.check(hot, top: nil, limit: 20, minutes: 1, pingOn: true) != nil, "batterij")
+        var plugged = s; plugged.onAC = true   // laden gepauzeerd (te warm): de lader zit er al in
+        precondition(Alert.battery.check([plugged], top: nil, limit: 20, minutes: 1, pingOn: true) == nil, "batterij aan de lader")
         precondition(Alert.net.check(hot, top: nil, limit: 300, minutes: 3, pingOn: false) == nil, "ping uit = geen melding")
         precondition(Alert.net.check(hot, top: nil, limit: 300, minutes: 3, pingOn: true) != nil, "offline")
+        // "Today" na een herstart: totale schijf en accutemperatuur mee terug, regels van gisteren niet
+        var y = s; y.time = Sample.stamp.date(from: "2026-11-15 23:59:58")!; y.cpu = 1
+        var t = s; t.time = Sample.stamp.date(from: "2026-11-16 08:00:02")!; t.diskTotalGB = 494; t.batteryTemp = 31
+        var live = t; live.time += 60
+        let back = Meter.minutes(Sample.csvHeader + y.csv + t.csv, day: "2026-11-16")
+        precondition(back.count == 1 && back[0].cpu == 95 && back[0].diskTotalGB == 494 && back[0].batteryTemp == 31, "vandaag teruglezen")
+        precondition(Metric.ssd.row(live, [y, live], abs: false).values == [489, 489], "SSD zonder totaal: nooit negatief")
+        precondition(MetricRowData(label: "", value: "").graph(usage: [1, 1, 1], temp: [nil, 30, nil], mode: "temp").values == [30, 30, 30], "nooit 0°")
+        // De lopende minuut telt voor de gemeten tijd, niet voor een hele minuut
+        var r0 = Sample(), r1 = Sample(); r0.diskWrite = 10; r1.diskWrite = 100; r1.time = r0.time + 60
+        precondition(total([r0, r1], \.diskWrite, lastSpan: 4) == 1000 && total([r1], \.diskWrite, lastSpan: 4) == 400, "lopende minuut")
+        // Schijfkopieën niet dubbel, de schijf van een virtuele machine wel
+        precondition(Sampler.isImage(["Physical Interconnect": "Virtual Interface", "Physical Interconnect Location": "File"])
+                     && Sampler.isImage(["Physical Interconnect": "Virtual Interface"]) && !Sampler.isImage(nil)
+                     && !Sampler.isImage(["Physical Interconnect": "Virtual Interface", "Physical Interconnect Location": "Internal"])
+                     && !Sampler.isImage(["Physical Interconnect": "USB", "Physical Interconnect Location": "External"]), "schijfkopie")
+        // VPN voor al het verkeer: de eerste echte verbinding in de volgorde van macOS
+        let nets: [String: [String: Any]] = ["vpn": ["InterfaceName": "utun4", "Router": "10.0.0.1"], "usb": ["InterfaceName": "en8"],
+                                             "wifi": ["InterfaceName": "en0", "Router": "192.168.1.1"], "lan": ["InterfaceName": "en9", "Router": "192.168.1.1"]]
+        precondition(LinkRate.underlying(["vpn", "usb", "weg", "wifi", "lan"]) { nets[$0] } == "en0" && LinkRate.underlying(["lan", "wifi"]) { nets[$0] } == "en9"
+                     && LinkRate.underlying(["vpn"]) { nets[$0] } == nil, "onder de vpn")
+        precondition(short(3e8, bits: true) == "2.4 Gbit/s" && short(3e8) == "300.0 MB/s", "Gbit/s")
         print("meldingen: ok")
     }
 }
@@ -535,6 +604,37 @@ enum Alert: String, CaseIterable, Identifiable {
 
 enum Logs {
     static let prefixes = ["meterkast-", "apps-", "peaks-", "self-"]
+
+    /// Opruimen, inpakken en alles weggooien gebeurt hier, één tegelijk.
+    static let queue = DispatchQueue(label: "fusebox.logs", qos: .utility)
+
+    private static func dayFormat() -> DateFormatter {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; return f
+    }
+
+    /// Eens per dag (bij de start of zodra de dag wisselt): weggooien wat ouder is dan "Keep logs", en de rest na een week
+    /// inpakken. Een kortere bewaartijd wist dus nooit meteen, ook niet door Fusebox dezelfde dag opnieuw te starten.
+    static func tidy(dir: URL, now: Date = Date(), defaults d: UserDefaults = .standard) {
+        let day = dayFormat().string(from: now)
+        guard d.string(forKey: "logsTidied") != day else { return }
+        let keep = d.integer(forKey: "keepDays")
+        if keep > 0 { delete(dir: dir, olderThan: keep, now: now) }
+        pack(dir: dir, now: now)
+        d.set(day, forKey: "logsTidied")
+    }
+
+    /// Daglogs (ook ingepakte) weggooien: ouder dan `days` dagen, of allemaal (nil). battery-health.csv blijft altijd:
+    /// die geschiedenis van maanden is niet terug te halen.
+    static func delete(dir: URL, olderThan days: Int? = nil, now: Date = Date()) {
+        let fm = FileManager.default, f = dayFormat()
+        guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        let cutoff = days.flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: Calendar.current.startOfDay(for: now)) }
+        for u in files where u.pathExtension == "csv" || u.lastPathComponent.hasSuffix(".csv.xz") {
+            let name = u.lastPathComponent.replacingOccurrences(of: ".csv.xz", with: "").replacingOccurrences(of: ".csv", with: "")
+            guard prefixes.contains(where: name.hasPrefix), let day = f.date(from: String(name.suffix(10))) else { continue }
+            if cutoff.map({ day < $0 }) ?? true { try? fm.removeItem(at: u) }
+        }
+    }
 
     static func packed(_ url: URL) -> URL { url.appendingPathExtension("xz") }
 
@@ -558,7 +658,7 @@ enum Logs {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil),
               let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Calendar.current.startOfDay(for: now)) else { return }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"
+        let f = dayFormat()
         for u in files where u.pathExtension == "csv" {
             let name = u.deletingPathExtension().lastPathComponent
             guard prefixes.contains(where: name.hasPrefix), let day = f.date(from: String(name.suffix(10))), day < cutoff,
@@ -570,6 +670,7 @@ enum Logs {
     }
 
     static func selfTest() {
+        let f0 = dayFormat()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fusebox-logs-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -583,5 +684,18 @@ enum Logs {
         precondition(fm.fileExists(atPath: fresh.path) && fm.fileExists(atPath: other.path), "nieuw en andere bestanden blijven")
         precondition(read(old) == text && read(fresh) == text && read(dir.appendingPathComponent("nope.csv")) == nil, "lezen")
         precondition(mtime(old) != "-", "mtime ingepakt")
+        // Bewaartijd: een kortere keuze wist pas op een volgende dag
+        let suite = "fusebox-logs-selftest", d = UserDefaults(suiteName: suite)!
+        d.removePersistentDomain(forName: suite)
+        defer { d.removePersistentDomain(forName: suite) }
+        let now = f0.date(from: "2020-01-10")!
+        d.set(365, forKey: "keepDays"); tidy(dir: dir, now: now, defaults: d)
+        precondition(read(old) == text, "binnen de bewaartijd")
+        d.set(7, forKey: "keepDays"); tidy(dir: dir, now: now, defaults: d)
+        precondition(read(old) == text, "niet meteen wissen")
+        tidy(dir: dir, now: now + 86_400, defaults: d)
+        precondition(read(old) == nil && read(fresh) == text, "volgende dag wel")
+        delete(dir: dir)
+        precondition(read(fresh) == nil && fm.fileExists(atPath: other.path), "alles weg, accugeschiedenis blijft")
     }
 }

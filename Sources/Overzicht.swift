@@ -116,7 +116,7 @@ struct OverviewView: View {
                                 let i = r * l.cols + c
                                 if i < metrics.count {
                                     let m = metrics[i]
-                                    let row = { var r = m.row(meter.latest, h, abs: absolute.contains(m.rawValue), apps: apps, today: today); if m == .cpu { r.hot = hot }; return r }()
+                                    let row = { var r = m.row(meter.latest, h, abs: absolute.contains(m.rawValue), apps: apps, today: today, todaySpan: meter.runningSpan); if m == .cpu { r.hot = hot }; return r }()
                                     MetricView(data: lastPeak(row, m, t), tier: t, fill: fill, index: i,
                                                side: l.side, graphs: graphs != .never, ready: !meter.recent.isEmpty,
                                                // Pieken op de kaart alleen in grote vensters (L/XL); klein en middel blijven rustig,
@@ -150,7 +150,7 @@ struct OverviewView: View {
         guard t >= .l else { return r }
         var r = r
         if let p = meter.peaks.peaks(m, since: Calendar.current.startOfDay(for: Date())).last {
-            r.facts.insert(Fact(label: L("Last peak"), value: Peaks.clock.string(from: p.at) + (p.app.map { " · \($0)" } ?? "")), at: min(1, r.facts.count))
+            r.facts.insert(Fact(label: L("Last peak"), value: Peaks.clock.string(from: p.at) + (p.app.map { " · \(AppMonitor.title($0))" } ?? "")), at: min(1, r.facts.count))
         }
         if m == .battery, let f = WirelessWatcher.lowestFact() { r.facts.append(f) }
         return r
@@ -281,7 +281,7 @@ struct MetricView: View {
                     Text(f.value).font(theme.number(size)).foregroundStyle(theme.onRow()).lineLimit(1).fixedSize()
                 }
                 if let app = f.app, let openApp {   // top-app: klik = zijn app-pagina (de knop wint van de tik op de kaart)
-                    Button { openApp(app) } label: { line.contentShape(.rect) }.buttonStyle(.plain).pointerStyle(.link).help("Open \(app.name)")
+                    Button { openApp(app) } label: { line.contentShape(.rect) }.buttonStyle(.plain).pointerStyle(.link).help("Open \(app.title)")
                 } else { line }
             }
         }
@@ -415,8 +415,8 @@ final class SparkNSView: NSView {
     private func render(_ shift: CGFloat, _ top: Double) {
         let w = bounds.width * fill, r = CGRect(x: bounds.maxX - w, y: 0, width: w, height: bounds.height)
         let thin = Spark.thinned(a.count, width: w), n = max(Int(w), 2)
-        let pa = Spark.points(thin ? downsample(a, to: n) : a, lead: thin ? [] : leadA, in: r, top: top, bottom: bottom, shift: shift, stretch: stretch)
-        let pb = Spark.points(thin ? downsample(b, to: n) : b, lead: thin ? [] : leadB, in: r, top: top, bottom: bottom, shift: shift, stretch: stretch)
+        let pa = Spark.points(thin ? downsampleMax(a, to: n) : a, lead: thin ? [] : leadA, in: r, top: top, bottom: bottom, shift: shift, stretch: stretch)
+        let pb = Spark.points(thin ? downsampleMax(b, to: n) : b, lead: thin ? [] : leadB, in: r, top: top, bottom: bottom, shift: shift, stretch: stretch)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for l in [area, line, line2] where l.frame != bounds { l.frame = bounds }
         area.path = Spark.path(pa, closed: true, floor: r.maxY).cgPath
@@ -591,6 +591,8 @@ struct ChangingText: View {
     var delay: Double = 0
     /// false = nog geen echte meting (net opgestart): leeg laten i.p.v. "0%".
     var ready = true
+    /// Kant waar oud en nieuw getal gelijk liggen bij het overvloeien.
+    var alignment: Alignment = .trailing
     @AppStorage("numberStyle") private var style: NumberStyle = .fade
     @Environment(\.onScreen) private var onScreen
     @State private var shown: String?
@@ -605,11 +607,11 @@ struct ChangingText: View {
                 // countsDown: nieuwe cijfers schuiven van boven naar beneden in beeld
                 Text(t).contentTransition(.numericText(countsDown: true)).animation(onScreen ? .snappy(duration: 0.35) : nil, value: t)
             } else if style == .fade {
-                // Zacht overvloeien van getal naar getal, op exact dezelfde plek (rechts uitgelijnd), geen dip naar zwart.
+                // Zacht overvloeien van getal naar getal, op exact dezelfde plek (`alignment`), geen dip naar zwart.
                 // In 6 stappen van de app zelf, niet als SwiftUI-animatie: die hield de app een halve seconde per getal op de
                 // beeldfrequentie wakker (60–120×/s) en liet macOS het venster even vaak opnieuw samenstellen; met zes
                 // getallen na elkaar stond het nooit stil (gemeten: 55–68 wake-ups per seconde, nu rond de 20).
-                ZStack(alignment: .trailing) {
+                ZStack(alignment: alignment) {
                     // Het oude getal blijft (onzichtbaar) staan: zo verandert tijdens het overvloeien alleen de dekking en
                     // hoeft SwiftUI de indeling van het venster niet opnieuw uit te rekenen.
                     Text(old ?? "").opacity(1 - fade).accessibilityHidden(true)

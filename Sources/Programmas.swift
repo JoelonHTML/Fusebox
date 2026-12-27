@@ -52,6 +52,7 @@ private struct ProgramsList: View {
         Group {
             if let page {
                 AppPage(monitor: monitor, ref: page) { withAnimation(.snappy(duration: 0.3)) { self.page = nil } }
+                    .id(page)   // andere app via een melding: nieuwe pagina, niets overhouden van de vorige
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else {
                 list.transition(.opacity)
@@ -127,11 +128,11 @@ private struct ProgramsList: View {
             guard installed.isEmpty, !search.isEmpty else { return }
             Task { installed = await Task.detached(priority: .userInitiated) { Installed.all }.value }
         }
-        .alert("Stop \(confirm?.name ?? "")?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { app in
-            Button("Stop", role: .destructive) { if !monitor.stop(app) { failed = app.name } }
+        .alert("Stop \(confirm?.title ?? "")?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { app in
+            Button("Stop", role: .destructive) { if !monitor.stop(app) { failed = app.title } }
             Button("Cancel", role: .cancel) {}
         } message: { app in
-            Text("Unsaved work in \(app.name) may be lost.")
+            Text("Unsaved work in \(app.title) may be lost.")
         }
         .alert("\(failed ?? "") couldn't be stopped", isPresented: Binding(get: { failed != nil }, set: { if !$0 { failed = nil } })) {
             Button("OK", role: .cancel) {}
@@ -142,14 +143,15 @@ private struct ProgramsList: View {
     private func visible() -> ([AppUsage], Int) {
         let q = search.trimmingCharacters(in: .whitespaces)
         var list = monitor.apps.filter { a in
-            switch filter {
+            // Zoeken gaat door alles heen: een menubalk-app of Finder staat niet onder "Apps", maar draait wel
+            if !q.isEmpty { return [a.title, a.name, a.explanation].contains { $0.localizedCaseInsensitiveContains(q) } }
+            return switch filter {
             case .all: true
             case .apps: a.kind == .app
             case .background: a.kind == .background
             case .macos: a.kind == .macos
             }
         }
-        if !q.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(q) || $0.explanation.localizedCaseInsensitiveContains(q) } }
         var hidden = 0
         if !showAll && q.isEmpty && small != "all" { // bij zoeken altijd alles tonen
             let before = list.count
@@ -158,9 +160,9 @@ private struct ProgramsList: View {
             hidden = before - list.count
         }
         if !(sort == .cpu && !ascending) { // monitor levert al CPU aflopend
-            list.sort { a, b in
-                let less: Bool = switch sort {
-                case .name: a.name.localizedStandardCompare(b.name) == .orderedAscending
+            func less(_ a: AppUsage, _ b: AppUsage) -> Bool {
+                switch sort {
+                case .name: a.title.localizedStandardCompare(b.title) == .orderedAscending
                 case .cpu: a.cpu < b.cpu
                 case .ram: a.memGB < b.memGB
                 case .energy: a.energyW < b.energyW
@@ -170,8 +172,8 @@ private struct ProgramsList: View {
                 case .threads: a.threads < b.threads
                 case .running: (a.started ?? .distantFuture) > (b.started ?? .distantFuture)   // langer actief = "meer"
                 }
-                return ascending ? less : !less
             }
+            list.sort { ascending ? less($0, $1) : less($1, $0) }   // omdraaien, niet ontkennen: gelijke regels houden hun volgorde
         }
         return (list, hidden)
     }
@@ -213,7 +215,7 @@ private struct ProgramsList: View {
                 HStack(spacing: 8) {
                     Group { if let icon = app.icon { Image(nsImage: icon).resizable().interpolation(.high) } else { Color.clear } }
                         .frame(width: 28, height: 28)
-                    Text(app.name).font(theme.label(14)).foregroundStyle(theme.onRow()).lineLimit(2)
+                    Text(app.title).font(theme.label(14)).foregroundStyle(theme.onRow()).lineLimit(2)
                 }
                 ProgramDetails(app: app, onStop: { confirm = app }, onDetails: { show(AppRef(id: app.id, name: app.name)) })
             }
@@ -296,7 +298,7 @@ private struct ProgramRow: View {
             .frame(width: 18, height: 18)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Text(app.name).font(theme.label(12)).foregroundStyle(theme.onRow())
+                    Text(app.title).font(theme.label(12)).foregroundStyle(theme.onRow())
                     if app.efficient {
                         Image(systemName: "leaf.fill").font(.system(size: 9)).foregroundStyle(theme.rowStyle == .blocks ? .white : theme.good)
                             .help("Efficiency mode is on").accessibilityLabel("Efficiency mode is on")
@@ -341,8 +343,8 @@ private struct ProgramRow: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(hover ? (theme.rowStyle == .blocks ? .white : theme.danger) : theme.onRow(true))
                         .opacity(hover ? 1 : 0.35)
-                        .help("Stop \(app.name)")
-                        .accessibilityLabel("Stop \(app.name)")
+                        .help("Stop \(app.title)")
+                        .accessibilityLabel("Stop \(app.title)")
                 } else { Color.clear }
             }
             .frame(width: ProgramsList.stopW)
@@ -385,7 +387,7 @@ struct EfficiencyButton: View {
             Label(app.efficient ? "Efficiency mode on" : "Efficiency mode", systemImage: app.efficient ? "leaf.fill" : "leaf")
         }
         .disabled(!ok)
-        .help(ok ? (app.efficient ? L("Click to give \(app.name) full speed again.") : L("Keeps \(app.name) open but lets it use less power: macOS runs it on the efficiency cores, with slower disk and network access. Turns off when the app restarts."))
+        .help(ok ? (app.efficient ? L("Click to give \(app.title) full speed again.") : L("Keeps \(app.title) open but lets it use less power: macOS runs it on the efficiency cores, with slower disk and network access. Turns off when the app restarts."))
                  : L("Only for your own apps. macOS itself, Fusebox and other users' processes keep their normal speed."))
     }
 }
@@ -404,7 +406,7 @@ private struct ProgramDetails: View {
             // Knoppen bovenaan: de regels eronder komen en gaan bij elke meting, dan springen de knoppen niet mee
             HStack(spacing: 12) {
                 Button(action: onDetails) { Label("Details", systemImage: "info.circle") }
-                    .help("Usage over time, energy and info about \(app.name)")
+                    .help("Usage over time, energy and info about \(app.title)")
                 if app.id.hasPrefix("/") {
                     Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.id)]) } label: {
                         Label("Show in Finder", systemImage: "folder")
@@ -412,13 +414,13 @@ private struct ProgramDetails: View {
                 }
                 EfficiencyButton(app: app)
                 if app.canStop {
-                    Button(action: onStop) { Label("Stop \(app.name)", systemImage: "xmark.circle") }
+                    Button(action: onStop) { Label("Stop \(app.title)", systemImage: "xmark.circle") }
                         .foregroundStyle(theme.rowStyle == .blocks ? .white : theme.danger)
                 }
             }
             .buttonStyle(.plain).font(theme.label(11)).padding(.bottom, 4)
             if !app.explanation.isEmpty { line("questionmark.circle", L("What is this? \(app.explanation).")) }
-            line("cpu", L("\(app.name) is using \(pct(app.cpu)) of your processor right now (≈ \(one(app.cpu / 100 * Self.cores)) of the \(Int(Self.cores)) cores) and \(mem(app.memGB)) of memory (\(pct(app.memGB / Self.ramGB * 100)) of your \(Int(Self.ramGB.rounded())) GB)."))
+            line("cpu", L("\(app.title) is using \(pct(app.cpu)) of your processor right now (≈ \(one(app.cpu / 100 * Self.cores)) of the \(Int(Self.cores)) cores) and \(mem(app.memGB)) of memory (\(pct(app.memGB / Self.ramGB * 100)) of your \(Int(Self.ramGB.rounded())) GB)."))
             if app.kind == .macos && app.pids.isEmpty {
                 line("lock", L("macOS doesn't let apps see exactly which system parts these are. That's normal: this covers everything only macOS itself is allowed to measure."))
             } else if !app.pids.isEmpty {

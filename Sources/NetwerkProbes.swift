@@ -24,9 +24,13 @@ enum NetProbe {
         ip >> 24 == 10 || ip >> 20 == 0xAC1 || ip >> 16 == 0xC0A8 || ip >> 16 == 0xA9FE
     }
 
+    /// Hoe lang `poll` mag wachten: tot `until`, naar boven afgerond op hele ms, hooguit 100 (dan werkt annuleren nog snel).
+    static func pollMs(_ t: UInt64, until: UInt64) -> Int32 { until > t ? Int32(min((until - t + 999_999) / 1_000_000, 100)) : 0 }
+
     // MARK: ICMP-echo (onbevoegde datagram-socket, geen root)
 
-    /// `rounds` rondes, `every` s uit elkaar, 3 ms tussen pakketjes; daarna nog `linger` s wachten.
+    /// `rounds` rondes, `every` s uit elkaar, 3 ms tussen pakketjes; daarna nog `linger` s wachten,
+    /// maar niet langer dan tot alles beantwoord is. Een ronde begint pas als de vorige helemaal verstuurd is (veel adressen).
     /// Per adres de reactietijden in ms (in verzendvolgorde). `blocked`: niets kon verstuurd worden (Lokaal netwerk-toestemming?).
     static func ping(_ targets: [UInt32], rounds: Int, every: Double, linger: Double, gap: Double = 0.003) -> (rtt: [UInt32: [Double]], blocked: Bool) {
         guard !targets.isEmpty, rounds > 0, targets.count * rounds < 65_000 else { return ([:], false) }
@@ -34,17 +38,20 @@ enum NetProbe {
         guard fd >= 0 else { return ([:], false) }
         defer { close(fd) }
         _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+        var room: Int32 = 262_144   // standaard 8 KB: bij honderden adressen raken antwoorden anders zoek
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, socklen_t(MemoryLayout<Int32>.size))
         let ident = UInt16.random(in: 1...0xFFFF)
         let n = targets.count, total = n * rounds
-        let gapNs = UInt64(gap * 1e9), everyNs = UInt64(every * 1e9)
+        let gapNs = UInt64(gap * 1e9), everyNs = max(UInt64(every * 1e9), UInt64(n) * gapNs)
         let start = now(), end = start + UInt64(rounds - 1) * everyNs + UInt64(n) * gapNs + UInt64(linger * 1e9)
+        func due(_ k: Int) -> UInt64 { start + UInt64(k / n) * everyNs + UInt64(k % n) * gapNs }
         var sentAt = [UInt64](repeating: 0, count: total), got = Set<Int>(), rtt = [UInt32: [(Int, Double)]]()
         var ok = 0, failed = 0, next = 0
         var buf = [UInt8](repeating: 0, count: 1500)
         while !Task.isCancelled {
             let t = now()
             if t >= end { break }
-            while next < total, start + UInt64(next / n) * everyNs + UInt64(next % n) * gapNs <= t {
+            while next < total, due(next) <= t {
                 let packet = NetScanner.echoPacket(id: ident, seq: UInt16(next))
                 var to = sockaddrIn(targets[next % n])
                 let sent = withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -52,8 +59,9 @@ enum NetProbe {
                 if sent == packet.count { ok += 1; sentAt[next] = now() } else { failed += 1 }
                 next += 1
             }
+            if next >= total, got.count >= ok { break }   // alles binnen
             var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            _ = poll(&p, 1, 2)
+            _ = poll(&p, 1, pollMs(now(), until: next < total ? min(due(next), end) : end))
             while true {
                 var from = sockaddr_in(), len = socklen_t(MemoryLayout<sockaddr_in>.size)
                 let got_n = withUnsafeMutablePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &len) } }
@@ -173,9 +181,9 @@ enum NetProbe {
                 if n == p.data.count { sent += 1 }
                 next += 1
             }
-            if tNow >= end || wait <= 0 && next >= packets.count { break }
+            if tNow >= end || wait <= 0 && next >= packets.count || replies.count >= 1024 { break }
             var pf = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            _ = poll(&pf, 1, 5)
+            _ = poll(&pf, 1, pollMs(now(), until: next < packets.count ? min(start + UInt64(next) * gapNs, end) : end))
             while replies.count < 1024 {
                 var from = sockaddr_in(), len = socklen_t(MemoryLayout<sockaddr_in>.size)
                 let n = withUnsafeMutablePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &len) } }
@@ -443,23 +451,6 @@ enum NetProbe {
     static func wake(_ mac: [UInt8], broadcast: UInt32) -> Bool {
         guard let p = magicPacket(mac) else { return false }
         return udp([(broadcast, 9, p), (0xFFFF_FFFF, 9, p)], wait: 0, gap: 0, broadcast: true).sent > 0
-    }
-
-    // MARK: DNS-opzoektijd
-
-    /// getaddrinfo (IPv4), getimed. Blokkeert; altijd los van de main thread.
-    static func resolve(_ host: String) -> (ip: UInt32?, ms: Double) {
-        if let ip = parseIP(host) { return (ip, 0) }
-        var hints = addrinfo()
-        hints.ai_family = AF_INET
-        hints.ai_socktype = SOCK_STREAM
-        var res: UnsafeMutablePointer<addrinfo>?
-        let t0 = now()
-        let r = getaddrinfo(host, nil, &hints, &res)
-        let took = ms(since: t0)
-        defer { if let res { freeaddrinfo(res) } }
-        guard r == 0, let sa = res?.pointee.ai_addr, sa.pointee.sa_family == UInt8(AF_INET) else { return (nil, took) }
-        return (sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }, took)
     }
 
     // MARK: Fabrikanten: officiële IEEE-lijst (Resources/oui.tsv), één keer los van de main thread geladen

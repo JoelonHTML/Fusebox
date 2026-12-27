@@ -53,7 +53,7 @@ import CryptoKit
     func loadChangelog() {
         guard changelog?.isEmpty != false, let repo = Self.repo else { return }
         changelog = nil
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=60")!, timeoutInterval: 20)
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=100")!, timeoutInterval: 20)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Fusebox-Updater", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -62,11 +62,11 @@ import CryptoKit
         }.resume()
     }
 
+    /// Alleen de Mac-releases ("v…"): in dezelfde repo staan ook die van Windows ("win-v…").
     nonisolated static func parseReleases(_ data: Data?) -> [Release] {
         guard let data, let a = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return a.compactMap { j in
-            // Windows-releases (tag "win-…") staan in dezelfde repo, maar horen niet in de Mac-changelog
-            guard let tag = j["tag_name"] as? String, j["draft"] as? Bool != true, !tag.hasPrefix("win-") else { return nil }
+            guard let tag = j["tag_name"] as? String, tag.hasPrefix("v"), j["draft"] as? Bool != true else { return nil }
             let title = (j["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Fusebox \(pretty(tag))"
             let date = (j["published_at"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
             return Release(id: tag, title: title, date: date, notes: (j["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
@@ -126,7 +126,7 @@ import CryptoKit
                 if !userInitiated { self.notify(r.tag) }
                 // Deze versie lukte al eens niet (geen schrijfrechten, codesign…): niet elke 15 min opnieuw downloaden
                 let failedBefore = UserDefaults.standard.integer(forKey: "failedUpdateBuild") == r.build
-                if userInitiated || (self.auto && !failedBefore) { self.install() }
+                if userInitiated || (self.auto && !failedBefore && !self.dialogOpen) { self.install(quiet: !userInitiated) }
             }
         }.resume()
     }
@@ -154,7 +154,7 @@ import CryptoKit
         }
         guard d.integer(forKey: "whatsNewPending") == now, let repo = Self.repo else { return }
         if let since = d.object(forKey: "whatsNewSince") as? Date, Date().timeIntervalSince(since) > 86400 { d.removeObject(forKey: "whatsNewPending"); return }
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=10")!, timeoutInterval: 20)
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=30")!, timeoutInterval: 20)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Fusebox-Updater", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -197,23 +197,39 @@ import CryptoKit
         return pub.isValidSignature(sig, for: data)
     }
 
+    /// Een vraag, naamveld of bewaarvenster open (iets anders dan "Wat is er nieuw")? Dan wacht een automatische update tot de volgende controle.
+    private var dialogOpen: Bool {
+        // "Wat is er nieuw" hangt aan het hoofdvenster, en staat ook klaar (item gezet) als dat venster dicht is
+        NSApp.modalWindow != nil || NSApp.windows.contains {
+            $0.attachedSheet != nil && !(WhatsNew.shared.item != nil && $0.identifier?.rawValue.hasPrefix("main") == true)
+        }
+    }
+
     /// Downloaden (eerst de handtekening, dan de zip), controleren, vervangen en opnieuw starten.
-    func install() {
+    /// Komt een van de twee niet (goed) binnen, dan probeert de volgende controle het opnieuw; pas als er iets mis is
+    /// met wat er binnenkwam, blijft deze build liggen tot "Check for updates". `quiet`: automatisch, dus niet naar voren springen.
+    private func install(quiet: Bool) {
         guard let r = latest else { return }
         state = .installing
+        @Sendable func notArrived(_ e: Error?) {
+            Task { @MainActor in self.state = .failed(e?.localizedDescription ?? L("Download failed")) }
+        }
         let sigURL = r.zip.appendingPathExtension("sig")   // .../download/<tag>/Fusebox.zip.sig
-        URLSession.shared.dataTask(with: sigURL) { sigData, sigResponse, _ in
-        let sig = (sigResponse as? HTTPURLResponse)?.statusCode == 200 ? sigData.flatMap { String(data: $0, encoding: .utf8) } : nil
-        URLSession.shared.downloadTask(with: r.zip) { tmp, _, error in
+        URLSession.shared.dataTask(with: sigURL) { sigData, sigResponse, sigError in
+        guard let sigData, Self.arrived(sigResponse, sigError) else { return notArrived(sigError) }
+        URLSession.shared.downloadTask(with: r.zip) { tmp, response, error in
+            guard let tmp, Self.arrived(response, error) else { return notArrived(error) }
             let outcome: Result<URL, Error> = Result {
-                guard let tmp else { throw error ?? Self.err(L("Download failed")) }
-                guard let sig, let bytes = try? Data(contentsOf: tmp), bytes.count < 200_000_000,
+                guard let sig = String(data: sigData, encoding: .utf8), let bytes = try? Data(contentsOf: tmp), bytes.count < 200_000_000,
                       Self.signatureValid(bytes, signature: sig) else { throw Self.err(L("Update isn't signed by the Fusebox maker")) }
                 return try Self.unpackAndVerify(zip: tmp, expectedBuild: r.build)
             }
             Task { @MainActor in
                 switch outcome {
-                case .success(let newApp): self.replaceAndRelaunch(with: newApp)
+                case .success(let newApp) where quiet && self.dialogOpen:   // intussen een dialoog geopend: later opnieuw
+                    try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
+                    self.state = .available(r.tag)
+                case .success(let newApp): self.replaceAndRelaunch(with: newApp, quiet: quiet)
                 case .failure(let e):
                     UserDefaults.standard.set(r.build, forKey: "failedUpdateBuild")   // alleen nog op "Check for updates"
                     self.state = .failed(e.localizedDescription)
@@ -223,7 +239,16 @@ import CryptoKit
         }.resume()
     }
 
-    private func replaceAndRelaunch(with newApp: URL) {
+    nonisolated static func arrived(_ r: URLResponse?, _ e: Error?) -> Bool { e == nil && (r as? HTTPURLResponse)?.statusCode == 200 }
+
+    /// Automatische update: "open" of "closed" (stond het venster open?), één keer gelezen bij de start erna. nil = gewone start.
+    nonisolated(unsafe) private(set) static var quietStart: String?
+    nonisolated static func takeQuietStart(_ d: UserDefaults = .standard) {
+        quietStart = d.string(forKey: "quietRelaunch")
+        d.removeObject(forKey: "quietRelaunch")
+    }
+
+    private func replaceAndRelaunch(with newApp: URL, quiet: Bool) {
         let p = Paths.live, fm = FileManager.default, tmp = newApp.deletingLastPathComponent()
         func fail(_ why: String) {
             try? fm.removeItem(at: tmp)
@@ -241,7 +266,15 @@ import CryptoKit
         try? fm.removeItem(at: tmp)   // lege tijdelijke map opruimen
         let build = latest?.build ?? 0
         try? JSONEncoder().encode(Marker(build: build, from: Self.currentBuild, at: Int(Date().timeIntervalSince1970))).write(to: p.marker)
-        Self.relaunch(p, failedNote: latest?.tag ?? String(build))
+        let w = BringBack.main
+        let quiet = quiet && !(NSApp.isActive && w?.isVisible == true)   // je keek net naar Fusebox: dan komt het venster ook vooraan terug
+        if quiet {
+            UserDefaults.standard.set(w?.isVisible == true || w?.isMiniaturized == true ? "open" : "closed", forKey: "quietRelaunch")
+        }
+        Self.relaunch(p, failedNote: latest?.tag ?? String(build), quiet: quiet)
+        // Met een sheet open (Wat is er nieuw) weigert macOS stil om af te sluiten
+        WhatsNew.shared.item = nil
+        for w in NSApp.windows { w.preventsApplicationTerminationWhenModal = false }   // een sheet staat hier zelf ook tussen
         NSApp.terminate(nil)
     }
 
@@ -262,16 +295,17 @@ import CryptoKit
                   dir: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Fusebox"))
         }
     }
-    /// update-pending: {"build": nieuw, "from": oud, "at": epoch}
-    struct Marker: Codable, Equatable { let build: Int, from: Int, at: Int }
+    /// update-pending: {"build": nieuw, "from": oud, "at": epoch, "started": true zodra de nieuwe versie één keer begon}
+    struct Marker: Codable, Equatable { let build: Int, from: Int, at: Int; var started: Bool? = nil }
 
     nonisolated static func readMarker(_ p: Paths) -> Marker? {
         (try? Data(contentsOf: p.marker)).flatMap { try? JSONDecoder().decode(Marker.self, from: $0) }
     }
 
-    /// Spiegel van UpdateSafety.ShouldRollBack (Windows): marker van déze build, ouder dan 2 min, en er is iets om terug te zetten.
-    nonisolated static func shouldRollBack(markerAge: TimeInterval, backupExists: Bool, markerBuild: Int, currentBuild: Int) -> Bool {
-        backupExists && markerBuild == currentBuild && markerAge > 120
+    /// Marker van déze build, al eens gestart zonder te bevestigen, ouder dan 2 min, en er is iets om terug te zetten.
+    /// Nooit gestart = geen bewijs dat hij stuk is: de Mac kan uitgezet zijn tussen het vervangen en het herstarten.
+    nonisolated static func shouldRollBack(started: Bool, markerAge: TimeInterval, backupExists: Bool, markerBuild: Int, currentBuild: Int) -> Bool {
+        started && backupExists && markerBuild == currentBuild && markerAge > 120
     }
 
     nonisolated static func backUp(_ p: Paths) throws {
@@ -312,8 +346,14 @@ import CryptoKit
 
     /// Tweede laag, vóór er UI is (Entry.main): deze build is ooit gestart maar heeft nooit bevestigd → vorige versie terug en die starten.
     nonisolated static func rollBackIfNeverConfirmed(_ p: Paths = .live) {
-        guard let m = readMarker(p), Installer.isInApplications(p.app.resolvingSymlinksInPath()),
-              shouldRollBack(markerAge: Date().timeIntervalSince1970 - Double(m.at), backupExists: FileManager.default.fileExists(atPath: p.backup.path),
+        guard var m = readMarker(p), m.build == currentBuild else { return }
+        let started = m.started == true
+        if !started {   // eerste start van deze build: onthouden, zodat een volgende start weet dat deze niet bevestigde
+            m.started = true
+            try? JSONEncoder().encode(m).write(to: p.marker, options: .atomic)
+        }
+        guard Installer.isInApplications(p.app.resolvingSymlinksInPath()),
+              shouldRollBack(started: started, markerAge: Date().timeIntervalSince1970 - Double(m.at), backupExists: FileManager.default.fileExists(atPath: p.backup.path),
                              markerBuild: m.build, currentBuild: currentBuild),
               restore(p, badBuild: m.build) else { return }
         relaunch(p)
@@ -326,10 +366,10 @@ import CryptoKit
     /// de teruggezette versie ruimt op (takeFailed wist de marker, confirm de map update-previous met de slechte kopie erin).
     /// "Draait niet" = geen proces uit Contents/MacOS van die app (de ventilator-helper staat in Resources); letterlijk vergeleken,
     /// want pgrep -f leest haakjes of een + in de mapnaam als patroon. Zo telt een app die nog bezig is met starten niet als mislukt.
-    /// $0 app, $1 pid, $2 marker, $3 back-up, $4 update-failed, $5 wat daarin komt (tag of bouwnummer). Paden nooit in de scripttekst.
+    /// $0 app, $1 pid, $2 marker, $3 back-up, $4 update-failed, $5 wat daarin komt (tag of bouwnummer), $6 niet leeg = op de achtergrond openen. Paden nooit in de scripttekst.
     nonisolated static let relaunchScript = """
         while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-        /usr/bin/open "$0"
+        /usr/bin/open ${6:+-g} "$0"
         [ -n "$2" ] || exit 0
         sleep 20
         [ -e "$2" ] || exit 0
@@ -341,11 +381,11 @@ import CryptoKit
         /usr/bin/open "$0"
         """
 
-    nonisolated static func relaunch(_ p: Paths, failedNote: String? = nil) {
+    nonisolated static func relaunch(_ p: Paths, failedNote: String? = nil, quiet: Bool = false) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = ["-c", relaunchScript, p.app.path, String(getpid())]
-            + (failedNote.map { [p.marker.path, p.backup.path, p.failed.path, $0] } ?? [])
+            + (failedNote.map { [p.marker.path, p.backup.path, p.failed.path, $0, quiet ? "1" : ""] } ?? [])
         try? proc.run()
     }
 
@@ -422,7 +462,7 @@ import CryptoKit
         precondition(!signatureValid(Data("Fusebox.zip!".utf8), signature: good, key: pub), "geknoeid")
         precondition(!signatureValid(blob, signature: good), "andere sleutel")
         precondition(Data(base64Encoded: releaseKey)?.count == 32, "publieke sleutel")
-        let rels = parseReleases(Data(#"[{"tag_name":"v0.2-beta-202611162352","name":"Fusebox 0.2 beta","published_at":"2026-11-16T22:52:00Z","body":"New stuff."},{"tag_name":"v0.3-beta-202612010000","draft":true}]"#.utf8))
+        let rels = parseReleases(Data(#"[{"tag_name":"v0.2-beta-202611162352","name":"Fusebox 0.2 beta","published_at":"2026-11-16T22:52:00Z","body":"New stuff."},{"tag_name":"v0.3-beta-202612010000","draft":true},{"tag_name":"win-v0.3.5-beta-202612010000","name":"Fusebox for Windows 0.3.5 beta"}]"#.utf8))
         precondition(rels.count == 1 && rels[0].title == "Fusebox 0.2 beta" && rels[0].date != nil && rels[0].notes == "New stuff.", "changelog")
         let m = merged([Release(id: "v0.4-beta-202611170900", title: "Fusebox 0.4 beta", date: nil, notes: "- A"), Release(id: "v0.5-beta-202611171200", title: "Fusebox 0.5 beta", date: nil, notes: "- C"),
                         Release(id: "v0.5-beta-202611171100", title: "Fusebox 0.5 beta", date: nil, notes: "- B")])
@@ -440,10 +480,11 @@ import CryptoKit
 
     /// Terugdraaien: beslissing, marker, en back-up → bevestigen / terugzetten in een tijdelijke map (nooit de echte paden).
     nonisolated static func rollbackSelfTest() {
-        precondition(!shouldRollBack(markerAge: 30, backupExists: true, markerBuild: 7, currentBuild: 7), "marker te vers")
-        precondition(shouldRollBack(markerAge: 180, backupExists: true, markerBuild: 7, currentBuild: 7), "3 min, zelfde build")
-        precondition(!shouldRollBack(markerAge: 180, backupExists: false, markerBuild: 7, currentBuild: 7), "geen back-up")
-        precondition(!shouldRollBack(markerAge: 180, backupExists: true, markerBuild: 8, currentBuild: 7), "andere build")
+        precondition(!shouldRollBack(started: true, markerAge: 30, backupExists: true, markerBuild: 7, currentBuild: 7), "marker te vers")
+        precondition(shouldRollBack(started: true, markerAge: 180, backupExists: true, markerBuild: 7, currentBuild: 7), "3 min, zelfde build")
+        precondition(!shouldRollBack(started: false, markerAge: 180, backupExists: true, markerBuild: 7, currentBuild: 7), "nooit gestart: gezond tot het tegendeel blijkt")
+        precondition(!shouldRollBack(started: true, markerAge: 180, backupExists: false, markerBuild: 7, currentBuild: 7), "geen back-up")
+        precondition(!shouldRollBack(started: true, markerAge: 180, backupExists: true, markerBuild: 8, currentBuild: 7), "andere build")
         precondition(failedInfo("v0.14-beta-202611241200\n").map { $0 == (202611241200, "0.14 beta") } == true
                      && failedInfo("1").map { $0 == (1, "") } == true && failedInfo("rommel") == nil, "update-failed")
 
@@ -459,6 +500,9 @@ import CryptoKit
         put("old"); try! backUp(p); put("new"); marker(7)
         precondition(readMarker(p) == Marker(build: 7, from: 6, at: 1_795_000_000), "marker heen en terug")
         precondition((try? JSONDecoder().decode(Marker.self, from: Data(#"{"build": 7, "from": 6, "at": 1795000000}"#.utf8))) == readMarker(p), "marker-JSON")
+        precondition((try? JSONDecoder().decode(Marker.self, from: JSONEncoder().encode(Marker(build: 7, from: 6, at: 1, started: true))))?.started == true, "gestart onthouden")
+        let http = { (code: Int) in HTTPURLResponse(url: p.app, statusCode: code, httpVersion: nil, headerFields: nil) }
+        precondition(arrived(http(200), nil) && !arrived(http(502), nil) && !arrived(http(200), URLError(.networkConnectionLost)) && !arrived(nil, nil), "download binnen")
 
         // Bevestigen: niet door een andere build; wel door de nieuwe (marker, back-up en uitgepakte resten weg)
         try! fm.createDirectory(at: temp.appendingPathComponent("fusebox-update-rest"), withIntermediateDirectories: true)
@@ -516,6 +560,7 @@ final class WhatsNew: ObservableObject {
 struct WhatsNewView: View {
     let item: WhatsNew.Item
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -548,8 +593,8 @@ struct WhatsNewView: View {
             HStack {
                 Button("All changes") {
                     UserDefaults.standard.set("about", forKey: "settingsTab")
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
                     dismiss()
+                    openSettings()
                 }
                 Spacer()
                 Button("Continue") { dismiss() }.keyboardShortcut(.defaultAction)

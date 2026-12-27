@@ -91,9 +91,9 @@ fileprivate struct Report: Sendable {
     var prevScore: Int?
     var apps: [AppStat] = []
     var topCPU: [AppStat] = [], topRAM: [AppStat] = [], topSeen: [AppStat] = [], topEnergy: [AppStat] = []
-    var busy: [Busy] = []
+    var busy: [Busy] = [], busyCount = 0            // de laatste 5, en hoeveel het er echt waren
     var peaks: [Peak] = [], peakFrom: Date?, peakDays = 1   // uit peaks-*.csv; tijdlijn vanaf `peakFrom`
-    var events: [Event] = []
+    var events: [Event] = [], eventCount = 0        // de laatste 30, en hoeveel het er echt waren
     var files: [LogFile] = []
     var leaks: [Diag.Leak] = [], runaways: [Diag.Run] = []
     var jobMinutes: [String: Int] = [:]
@@ -149,47 +149,45 @@ enum Analysis {
 
     /// Hoofdlog → minuten. Kolommen op naam (oude logs hebben andere kolommen); kapotte regels worden overgeslagen.
     fileprivate static func parseMain(_ text: String) -> [Minute] {
-        let lines = text.split(separator: "\n")
-        guard let head = lines.first else { return [] }
-        var col: [Substring: Int] = [:]
-        for (i, c) in head.split(separator: ",").enumerated() { col[c] = i }
-        guard let iCPU = col["cpu_pct"] else { return [] }
-        let iRAM = col["ram_gb"], iP = col["geheugendruk"], iT = col["temp_c"], iD = col["schijf_vrij_gb"]
-        let iDT = col["schijf_totaal_gb"], iPing = col["ping_ms"], iW = col["wifi_dbm"]
-        let iG = col["gpu_pct"], iDown = col["down_Bps"], iUp = col["up_Bps"]
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"
+        var col: [String: Int] = [:], iCPU = 0
+        var iRAM: Int?, iP: Int?, iT: Int?, iD: Int?, iDT: Int?, iPing: Int?, iW: Int?, iG: Int?, iDown: Int?, iUp: Int?
         var out: [Minute] = []
-        var key: Substring = "", time: Date?
-        var n = 0.0, cpu = 0.0, ram = 0.0, p = 1, tSum = 0.0, tN = 0.0, disk: Double?, total: Double?, pSum = 0.0, pN = 0.0, wSum = 0.0, wN = 0.0, wDrop = false
+        var clock = LogClock(), key: LogRow.Minute?, time: Date?
+        var n = 0.0, cpu = 0.0, ram = 0.0, p = 1, tSum = 0.0, tN = 0.0, disk: Double?, total: Double?, pSum = 0.0, pN = 0.0, off = 0.0, wSum = 0.0, wN = 0.0, wDrop = false
         var gSum = 0.0, gN = 0.0, dSum = 0.0, dN = 0.0, uSum = 0.0, uN = 0.0
         func close() {
             guard let time, n > 0 else { return }
             out.append(Minute(time: time, cpu: cpu / n, ramGB: ram / n, pressure: p, temp: tN > 0 ? tSum / tN : nil,
-                              diskFreeGB: disk, diskTotalGB: total, ping: pN > 0 ? pSum / pN : nil, offline: iPing != nil && pN < n / 2,
+                              diskFreeGB: disk, diskTotalGB: total, ping: pN > 0 ? pSum / pN : nil, offline: iPing != nil && n > off && pN < (n - off) / 2,
                               wifi: wN > 0 ? wSum / wN : nil, wifiDrop: wDrop,
                               gpu: gN > 0 ? gSum / gN : nil, down: dN > 0 ? dSum / dN : nil, up: uN > 0 ? uSum / uN : nil))
         }
-        for line in lines.dropFirst() {
-            let v = line.split(separator: ",", omittingEmptySubsequences: false)
-            func d(_ i: Int?) -> Double? { guard let i, i < v.count else { return nil }; return Double(v[i]) }
-            guard v[0].count >= 16, let c = d(iCPU) else { continue }
-            let k = v[0].prefix(16)
+        LogRow.read(text, header: { c in
+            col = c
+            guard let i = col["cpu_pct"] else { return false }
+            iCPU = i
+            iRAM = col["ram_gb"]; iP = col["geheugendruk"]; iT = col["temp_c"]; iD = col["schijf_vrij_gb"]
+            iDT = col["schijf_totaal_gb"]; iPing = col["ping_ms"]; iW = col["wifi_dbm"]
+            iG = col["gpu_pct"]; iDown = col["down_Bps"]; iUp = col["up_Bps"]
+            return true
+        }) { r in
+            guard let k = r.minute(0), let c = r.double(iCPU) else { return }
             if k != key {
                 close()
-                key = k; time = f.date(from: String(k))
-                n = 0; cpu = 0; ram = 0; p = 1; tSum = 0; tN = 0; disk = nil; total = nil; pSum = 0; pN = 0; wSum = 0; wN = 0; wDrop = false
+                key = k; time = clock.date(r, 0)
+                n = 0; cpu = 0; ram = 0; p = 1; tSum = 0; tN = 0; disk = nil; total = nil; pSum = 0; pN = 0; off = 0; wSum = 0; wN = 0; wDrop = false
                 gSum = 0; gN = 0; dSum = 0; dN = 0; uSum = 0; uN = 0
             }
-            n += 1; cpu += c; ram += d(iRAM) ?? 0
-            p = max(p, d(iP).flatMap { Int(exactly: $0.rounded()) } ?? 1)   // "nan"/"inf" uit een bewerkt bestand: niet crashen
-            if let t = d(iT) { tSum += t; tN += 1 }
-            if let x = d(iPing) { pSum += x; pN += 1 }
-            if let x = d(iW) { if x == 0 { wDrop = true } else if x < 0 { wSum += x; wN += 1 } }
-            if let x = d(iG), x.isFinite { gSum += x; gN += 1 }
-            if let x = d(iDown), x.isFinite { dSum += x; dN += 1 }
-            if let x = d(iUp), x.isFinite { uSum += x; uN += 1 }
-            if let x = d(iD) { disk = x }
-            if let x = d(iDT) { total = x }
+            n += 1; cpu += c; ram += r.double(iRAM) ?? 0
+            p = max(p, r.double(iP).flatMap { Int(exactly: $0.rounded()) } ?? 1)   // "nan"/"inf" uit een bewerkt bestand: niet crashen
+            if let t = r.double(iT) { tSum += t; tN += 1 }
+            if let x = r.double(iPing) { pSum += x; pN += 1 } else if let iPing, r.string(iPing) == "off" { off += 1 }   // internetcheck uit: niet gemeten
+            if let x = r.double(iW) { if x == 0 { wDrop = true } else if x < 0 { wSum += x; wN += 1 } }
+            if let x = r.double(iG), x.isFinite { gSum += x; gN += 1 }
+            if let x = r.double(iDown), x.isFinite { dSum += x; dN += 1 }
+            if let x = r.double(iUp), x.isFinite { uSum += x; uN += 1 }
+            if let x = r.double(iD) { disk = x }
+            if let x = r.double(iDT) { total = x }
         }
         close()
         return out
@@ -198,59 +196,82 @@ enum Analysis {
     /// Apps-log → totaal per app, per drukke minuut welke apps het meest deden, plus lekken/weglopers/huishouding.
     /// Kolommen op naam (zonder kop: vaste volgorde tijd,app,soort,cpu_pct,geheugen_gb,energie_w).
     fileprivate static func parseApps(_ text: String, busy: Set<Date>, into day: inout Day, cores: Double = cores) {
-        let lines = text.split(separator: "\n")
-        var col: [Substring: Int] = [:]
-        for (i, c) in (lines.first ?? "").split(separator: ",").enumerated() { col[c] = i }
-        let iT = col["tijd"] ?? 0, iA = col["app"] ?? 1, iK = col["soort"] ?? 2, iC = col["cpu_pct"] ?? 3, iM = col["geheugen_gb"] ?? 4, iE = col["energie_w"]
-        let iG = col["gpu_pct"], iME = col["mac_energie_w"]
-        let need = max(iT, iA, iK, iC, iM)
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"
-        var lastKey: Substring = "", lastTime: Date?, macKey: Substring = ""
-        var series: [String: [Date: (cpu: Double, mem: Double)]] = [:], kinds: [String: String] = [:]
-        for line in lines.dropFirst() {
-            let v = line.split(separator: ",", omittingEmptySubsequences: false)
-            guard v.count > need, v[iT].count >= 16, let cpu = Double(v[iC]), let mem = Double(v[iM]) else { continue }
-            let kind = String(v[iK]), name = kind == "macos" && v[iA] == "macOS zelf" ? "macOS itself" : String(v[iA])
-            func opt(_ i: Int?) -> Double? { i.flatMap { $0 < v.count ? Double(v[$0]) : nil } }
-            let energy = opt(iE) ?? 0, macW = opt(iME)
-            day.apps[name, default: AppAgg(kind: kind)].cpu += cpu
-            day.apps[name]!.mem += mem
-            day.apps[name]!.energy += energy
-            day.apps[name]!.minutes += 1
-            if let g = opt(iG) { day.apps[name]!.gpu += g; day.apps[name]!.gpuMinutes += 1 }
-            if macW != nil { day.apps[name]!.shared += energy }
-            let k = v[iT].prefix(16)
-            if k != lastKey { lastKey = k; lastTime = f.date(from: String(k)) }
-            guard let t = lastTime else { continue }
-            if let macW, k != macKey { macKey = k; day.macEnergy += macW; day.since = day.since ?? t }   // één keer per minuut
-            // dezelfde naam kan vaker per minuut voorkomen (Spotlight = mds + mdworker): optellen
-            let prev = series[name]?[t] ?? (0, 0)
-            series[name, default: [:]][t] = (prev.cpu + cpu, prev.mem + mem)
-            kinds[name] = kind
-            if kind != "macos", busy.contains(t) { day.busyApps[t, default: [:]][name, default: 0] += cpu }
-        }
-        // Per app: hoogste minuut en minuten per uur (zelfde naam vaker per minuut is hierboven al opgeteld)
-        let cal = Calendar.current
-        for (name, pts) in series {
-            for (t, p) in pts {
-                day.apps[name]!.hours[cal.component(.hour, from: t)] += 1
-                day.apps[name]!.peak = max(day.apps[name]!.peak, p.cpu)
-                day.apps[name]!.peakMem = max(day.apps[name]!.peakMem, p.mem)
+        /// Eén minuut van één app; dezelfde naam kan vaker per minuut voorkomen (Spotlight = mds + mdworker, of een app die twee keer draait): opgeteld.
+        struct Point { var t: Date, cpu: Double, mem: Double, gpu: Bool }
+        var iT = 0, iA = 1, iK = 2, iC = 3, iM = 4, iE: Int?, iG: Int?, iME: Int?, need = 4
+        var slot: [String: Int] = [:], apps: [AppAgg] = [], kinds: [String] = [], series: [[Point]] = []   // per naam een vaste plek
+        var clock = LogClock(), key: LogRow.Minute?, time: Date?, isBusy = false, macKey: LogRow.Minute?
+        LogRow.read(text, header: { col in
+            iT = col["tijd"] ?? 0; iA = col["app"] ?? 1; iK = col["soort"] ?? 2; iC = col["cpu_pct"] ?? 3; iM = col["geheugen_gb"] ?? 4
+            iE = col["energie_w"]; iG = col["gpu_pct"]; iME = col["mac_energie_w"]
+            need = max(iT, iA, iK, iC, iM)
+            return true
+        }) { r in
+            guard r.count > need, let k = r.minute(iT), let cpu = r.double(iC), let mem = r.double(iM) else { return }
+            if k != key { key = k; time = clock.date(r, iT); isBusy = time.map(busy.contains) ?? false }
+            guard let t = time else { return }
+            let kind = r.string(iK), raw = r.string(iA), name = kind == "macos" && raw == "macOS zelf" ? "macOS itself" : raw
+            let energy = r.double(iE) ?? 0, macW = r.double(iME), gpu = r.double(iG)
+            let s: Int
+            if let known = slot[name] { s = known; kinds[s] = kind } else {
+                s = apps.count; slot[name] = s
+                apps.append(AppAgg(kind: kind)); kinds.append(kind); series.append([])
             }
+            apps[s].cpu += cpu; apps[s].mem += mem; apps[s].energy += energy
+            if let gpu { apps[s].gpu += gpu }
+            if let macW {
+                apps[s].shared += energy
+                if k != macKey { macKey = k; day.macEnergy += macW; day.since = day.since ?? t }   // één keer per minuut
+            }
+            var i = series[s].count
+            while i > 0, series[s][i - 1].t > t { i -= 1 }   // klok een uur terug: hoort bij een eerdere minuut
+            if i > 0, series[s][i - 1].t == t {
+                series[s][i - 1].cpu += cpu; series[s][i - 1].mem += mem
+                if gpu != nil { series[s][i - 1].gpu = true }
+            } else {
+                series[s].insert(Point(t: t, cpu: cpu, mem: mem, gpu: gpu != nil), at: i)
+                apps[s].hours[clock.hour] += 1
+            }
+            if isBusy, kind != "macos" { day.busyApps[t, default: [:]][name, default: 0] += cpu }
+        }
+        // Per app: aantal minuten (niet regels: twee keer dezelfde naam in één minuut is één minuut) en de hoogste minuut
+        var pts: [String: [Diag.Point]] = [:], own: [String: [Diag.Point]] = [:]
+        for (name, s) in slot {
+            apps[s].minutes = series[s].count
+            apps[s].gpuMinutes = series[s].reduce(0) { $0 + ($1.gpu ? 1 : 0) }
+            apps[s].peak = series[s].reduce(0) { max($0, $1.cpu) }
+            apps[s].peakMem = series[s].reduce(0) { max($0, $1.mem) }
+            day.apps[name] = apps[s]
+            pts[name] = series[s].map { Diag.Point(t: $0.t, cpu: $0.cpu, mem: $0.mem) }
+            if kinds[s] != "macos" { own[name] = pts[name] }
         }
         // ponytail: per dag; een lek dat over middernacht loopt wordt in twee stukken beoordeeld
-        let pts = series.mapValues { $0.sorted { $0.key < $1.key }.map { Diag.Point(t: $0.key, cpu: $0.value.cpu, mem: $0.value.mem) } }
-        let own = pts.filter { kinds[$0.key] != "macos" }
         day.leaks = Diag.leaks(own)
         day.runaways = Diag.runaways(own, cores: cores)
         (day.jobMinutes, day.jobs) = Diag.housekeeping(pts, cores: cores)
     }
 
-    private final class Cache: @unchecked Sendable {
-        let lock = NSLock()
-        var days: [String: (stamp: String, day: Day)] = [:]
+    /// Wat uit een dagbestand gelezen is, zolang het bestand niet wijzigt.
+    private final class Cache<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String: (stamp: String, value: T, used: Date)] = [:]
+        func get(_ key: String, stamp: String, _ make: () -> T) -> T {
+            lock.lock()
+            if let c = items[key], c.stamp == stamp { items[key]!.used = Date(); lock.unlock(); return c.value }
+            lock.unlock()
+            let v = make()
+            lock.lock(); items[key] = (stamp, v, Date()); lock.unlock()
+            return v
+        }
+        func trim(before: Date) { lock.lock(); items = items.filter { $0.value.used >= before }; lock.unlock() }
     }
-    private static let cache = Cache()
+    private static let mainCache = Cache<[Minute]>(), dayCache = Cache<Day>(), peakCache = Cache<[Peak]>()
+
+    /// Elke minuut (Meter.minuteTasks): dagen die een uur niet gebruikt zijn uit het geheugen.
+    static func trimCache(now: Date = Date()) {
+        let old = now.addingTimeInterval(-3600)
+        mainCache.trim(before: old); dayCache.trim(before: old); peakCache.trim(before: old)
+    }
 
     fileprivate static func dayName(_ date: Date) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; return f.string(from: date)
@@ -258,20 +279,30 @@ enum Analysis {
 
     /// `withMain: false` = alleen de apps-log (app-pagina: de hoofdlog is daar niet nodig, scheelt bij 30 dagen veel lezen).
     fileprivate static func day(_ date: Date, dir: URL, withMain: Bool = true) -> Day {
-        let name = dayName(date), key = withMain ? name : name + "~apps"
+        let name = dayName(date)
         let main = dir.appendingPathComponent("meterkast-\(name).csv"), apps = dir.appendingPathComponent("apps-\(name).csv")
-        func mtime(_ u: URL) -> String { Logs.mtime(u) }
-        let stamp = (withMain ? mtime(main) : "") + "|" + mtime(apps)
-        cache.lock.lock()
-        if let c = cache.days[key], c.stamp == stamp { cache.lock.unlock(); return c.day }
-        cache.lock.unlock()
-        var d = Day()
-        if withMain, let t = Logs.read(main) { d.minutes = parseMain(t) }
-        if let t = Logs.read(apps) {
-            parseApps(t, busy: Set(d.minutes.filter { $0.cpu >= busyCPU }.map(\.time)), into: &d)
+        return dayCache.get(withMain ? name : name + "~apps", stamp: (withMain ? Logs.mtime(main) : "") + "|" + Logs.mtime(apps)) {
+            var d = Day()
+            if withMain { d.minutes = mainLog(date, dir: dir) }
+            if let t = Logs.read(apps) {
+                parseApps(t, busy: Set(d.minutes.filter { $0.cpu >= busyCPU }.map(\.time)), into: &d)
+            }
+            return d
         }
-        cache.lock.lock(); cache.days[key] = (stamp, d); cache.lock.unlock()
-        return d
+    }
+
+    /// Alleen de hoofdlog van een dag (voor de score van de vorige periode: de apps-log is daar niet nodig).
+    fileprivate static func mainLog(_ date: Date, dir: URL) -> [Minute] {
+        let name = dayName(date), file = dir.appendingPathComponent("meterkast-\(name).csv")
+        return mainCache.get(name, stamp: Logs.mtime(file)) {
+            // Alleen minuten van deze dag: oudere versies schreven de laatste regels van de avond ervoor ook in dit bestand
+            guard let t = Logs.read(file), let span = Calendar.current.dateInterval(of: .day, for: date) else { return [] }
+            return parseMain(t).filter { $0.time >= span.start && $0.time < span.end }
+        }
+    }
+    private static func peaks(_ date: Date, dir: URL) -> [Peak] {
+        let name = dayName(date), file = dir.appendingPathComponent("peaks-\(name).csv")
+        return peakCache.get(name, stamp: Logs.mtime(file)) { Peaks.parse(Logs.read(file) ?? "") }
     }
 
     fileprivate static func merge(_ days: [Day]) -> Day {
@@ -302,12 +333,13 @@ enum Analysis {
         offsets.compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) }
     }
 
-    /// `updates`: ook de klaarstaande software-updates lezen (alleen de Checkup-pagina, niet het menubalkpaneel).
-    fileprivate static func load(_ p: Period, dir: URL, now: Date = Date(), updates: Bool = false) -> Report {
+    /// `updates`: ook de klaarstaande software-updates lezen (als Checkup ze toont). `previous: false` = zonder de score van de
+    /// vorige periode (menubalkpaneel).
+    fileprivate static func load(_ p: Period, dir: URL, now: Date = Date(), updates: Bool = false, previous: Bool = true) -> Report {
         let current = dates(p.offsets, now: now)
         var r = report(merge(current.map { day($0, dir: dir) }))
-        r.prevScore = score(merge(dates(p.previous, now: now).map { day($0, dir: dir) }).minutes).score
-        r.peaks = current.flatMap { Peaks.parse((Logs.read(dir.appendingPathComponent("peaks-\(dayName($0)).csv"))) ?? "") }
+        if previous { r.prevScore = score(dates(p.previous, now: now).flatMap { mainLog($0, dir: dir) }).score }
+        r.peaks = current.flatMap { peaks($0, dir: dir) }
         r.peakFrom = current.first.map { Calendar.current.startOfDay(for: $0) }
         r.peakDays = current.count
         r.files = current.flatMap { d in ["meterkast", "apps", "peaks"].compactMap { prefix -> LogFile? in
@@ -351,7 +383,8 @@ enum Analysis {
         r.topRAM = Array(solid.sorted { $0.mem > $1.mem }.prefix(5))
         r.topSeen = Array(r.apps.filter { $0.kind != "macos" }.sorted { $0.minutes > $1.minutes }.prefix(5))
         r.topEnergy = Array(solid.filter { $0.energy > 0 }.sorted { $0.energy > $1.energy }.prefix(5))
-        r.busy = busyMoments(m, apps: d.busyApps)
+        let allBusy = busyMoments(m, apps: d.busyApps, limit: .max)
+        r.busyCount = allBusy.count; r.busy = Array(allBusy.prefix(5))
         // per app het grootste lek over de hele periode
         r.leaks = Dictionary(grouping: d.leaks, by: \.app).compactMap { $0.value.max { $0.to - $0.from < $1.to - $1.from } }
             .sorted { $0.to - $0.from > $1.to - $1.from }
@@ -360,7 +393,8 @@ enum Analysis {
         let found = d.leaks.map { Event(start: $0.start, end: $0.end, icon: "memorychip", text: L("\($0.app) grew from \(one($0.from)) to \(one($0.to)) GB"), level: 1) }
             + d.runaways.map { Event(start: $0.start, end: $0.end, icon: "cpu", text: L("\($0.app) used a full processor core for \(mins($0.minutes))"), level: 1) }
             + d.jobs.map { Event(start: $0.start, end: $0.end, icon: "gearshape", text: L("\($0.app) — passes by itself"), level: 0) }
-        r.events = Array((events(m, apps: d.busyApps) + found).sorted { $0.start > $1.start }.prefix(30))
+        let log = (events(m, apps: d.busyApps) + found).sorted { $0.start > $1.start }
+        r.eventCount = log.count; r.events = Array(log.prefix(30))
         return r
     }
 
@@ -404,8 +438,8 @@ enum Analysis {
     /// Wi-Fi-uitval: opeenvolgende minuten waarin hij wegviel = één keer.
     fileprivate static func wifiDrops(_ m: [Minute]) -> [[Minute]] { runs(m, minLength: 1) { $0.wifiDrop } }
 
-    /// Drukke momenten: ≥ 5 opeenvolgende minuten met CPU ≥ 85 %, nieuwste eerst, max 5.
-    fileprivate static func busyMoments(_ m: [Minute], apps: [Date: [String: Double]], limit: Int = 5) -> [Busy] {
+    /// Drukke momenten: ≥ 5 opeenvolgende minuten met CPU ≥ 85 %, nieuwste eerst.
+    fileprivate static func busyMoments(_ m: [Minute], apps: [Date: [String: Double]], limit: Int = .max) -> [Busy] {
         runs(m, minLength: 5) { $0.cpu >= busyCPU }.reversed().prefix(limit).map { run in
             var sum: [String: Double] = [:]
             for x in run { sum.merge(apps[x.time] ?? [:], uniquingKeysWith: +) }
@@ -414,10 +448,10 @@ enum Analysis {
         }
     }
 
-    /// Logboek: opvallende gebeurtenissen, nieuwste eerst, max 30. Warmte/geheugen/internet: onderbrekingen ≤ 5 min worden samengevoegd.
+    /// Logboek: opvallende gebeurtenissen, nieuwste eerst. Warmte/geheugen/internet: onderbrekingen ≤ 5 min worden samengevoegd.
     fileprivate static func events(_ m: [Minute], apps: [Date: [String: Double]]) -> [Event] {
         func span(_ run: [Minute]) -> (Date, Date) { (run[0].time, run[run.count - 1].time.addingTimeInterval(60)) }
-        var out: [Event] = busyMoments(m, apps: apps, limit: 1000).map { b in
+        var out: [Event] = busyMoments(m, apps: apps).map { b in
             Event(start: b.start, end: b.end, icon: "flame", text: L("Busy: \(pct(b.cpu)) CPU") + (b.app.map { L(" · mostly \($0)") } ?? ""), level: 1)
         }
         for run in runs(m, minLength: 1, gap: 360, { ($0.temp ?? 0) >= hotTemp }) {
@@ -446,7 +480,7 @@ enum Analysis {
             out.append(Event(start: low.time, end: low.time.addingTimeInterval(60), icon: "internaldrive",
                              text: L("Disk almost full: \(Int(low.diskFreeGB ?? 0)) GB free"), level: 2))
         }
-        return Array(out.sorted { $0.start > $1.start }.prefix(30))
+        return out.sorted { $0.start > $1.start }
     }
 
     /// Systeeminstellingen › Algemeen › Software-update.
@@ -458,8 +492,15 @@ enum Analysis {
         var out: [Tip] = []
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         func canStop(_ name: String) -> Bool { current.first { $0.name == name && $0.canStop }.map { $0.runningApp?.processIdentifier != front } ?? false }
-        for l in r.leaks.prefix(2) {
-            out.append(Tip(id: "leak" + l.app, text: L("\(l.app) keeps growing: +\(one(l.perHour)) GB per hour for \(l.hours) h (now \(one(l.to)) GB) — restart it to free memory."),
+        // Een lek telt alleen als tip zolang de app dat geheugen nu nog heeft (na herstarten of afsluiten niet meer).
+        // Nog geen programmalijst (net gestart): dan alleen als het lek een half uur geleden nog liep.
+        let growing = r.leaks.compactMap { l -> (leak: Diag.Leak, now: Double)? in
+            guard !current.isEmpty else { return Date().timeIntervalSince(l.end) < 1800 ? (l, l.to) : nil }
+            let mem = current.filter { $0.name.replacingOccurrences(of: ",", with: " ") == l.app }.reduce(0) { $0 + $1.memGB }
+            return mem >= l.to * 0.6 ? (l, mem) : nil   // zelfde grens voor "herstart" als Diag.pieces
+        }
+        for (l, mem) in growing.prefix(2) {
+            out.append(Tip(id: "leak" + l.app, text: L("\(l.app) keeps growing: +\(one(l.perHour)) GB per hour for \(l.hours) h (now \(one(mem)) GB) — restart it to free memory."),
                            action: canStop(l.app) ? .stop(l.app) : nil))
         }
         var seen = Set<String>()
@@ -467,7 +508,7 @@ enum Analysis {
             out.append(Tip(id: "runaway" + x.app, text: L("\(x.app) used a full processor core for \(mins(x.minutes)) (\(span(x.start, x.end)))."),
                            action: canStop(x.app) ? .stop(x.app) : nil))
         }
-        let leaking = Set(r.leaks.map(\.app))
+        let leaking = Set(growing.map(\.leak.app))
         let candidates = r.apps.filter { $0.kind != "macos" && !leaking.contains($0.name) && ($0.mem > 2 || ($0.minutes >= 30 && ($0.mem > 0.3 || $0.cpu > 5))) }
         let base = out.count
         for a in candidates.sorted(by: { $0.mem > $1.mem }) where out.count < base + 3 {
@@ -575,10 +616,11 @@ enum Analysis {
     }
 
     /// "Tue 14:20–14:35"
-    fileprivate static func span(_ a: Date, _ b: Date) -> String {
-        let d = DateFormatter(); d.locale = uiLocale; d.dateFormat = "EEE HH:mm"
+    fileprivate static func span(_ a: Date, _ b: Date, locale: Locale = uiLocale) -> String {
+        let d = DateFormatter(); d.locale = locale; d.dateFormat = "EEE HH:mm"
         let t = DateFormatter(); t.dateFormat = "HH:mm"
-        return b.timeIntervalSince(a) <= 60 ? d.string(from: a) : "\(d.string(from: a))–\(t.string(from: b))"
+        let day = d.string(from: a).replacingOccurrences(of: ". ", with: " ")   // "Sa. 22:12" (de/fr): de punt zou een zin afsluiten (Tip.parts)
+        return b.timeIntervalSince(a) <= 60 ? day : "\(day)–\(t.string(from: b))"
     }
 
     fileprivate static func busyLabel(_ b: Busy) -> String {
@@ -640,7 +682,7 @@ enum Analysis {
 
     /// Minuten van de periode (uit dezelfde cache als het rapport).
     fileprivate static func minutes(_ p: Period, dir: URL, now: Date = Date()) -> [Minute] {
-        merge(dates(p.offsets, now: now).map { day($0, dir: dir) }).minutes
+        dates(p.offsets, now: now).flatMap { mainLog($0, dir: dir) }
     }
 
     /// Getal in het rapport: onder de 10 met hoogstens één decimaal ("2.5", "3"), daarboven heel.
@@ -652,7 +694,7 @@ enum Analysis {
         func lvl(_ minutes: Int, _ warn: Int = 1) -> Int { minutes * 10 >= max(r.minutes, 1) ? 2 : warn }   // ≥ 10% van de tijd = probleem
         let cpuPeak = r.peaks.filter { $0.kind == .cpu }.max { $0.top < $1.top }
         if let p = cpuPeak {
-            m.append(ReportMark(level: p.top >= 95 ? 1 : 0, text: L("Highest CPU: \(pct(p.top)) on \(span(p.at, p.at))") + (p.app.map { " · " + L("mostly \($0)") } ?? "")))
+            m.append(ReportMark(level: p.top >= 95 ? 1 : 0, text: L("Highest CPU: \(pct(p.top)) on \(span(p.at, p.at))") + (p.app.map { " · " + L("mostly \(AppMonitor.title($0))") } ?? "")))
         } else if let top = log.max(by: { $0.cpu < $1.cpu }), top.cpu >= 50 {
             m.append(ReportMark(level: 0, text: L("Highest CPU: \(pct(top.cpu)) on \(span(top.time, top.time))"), detail: L("Average of that minute")))
         }
@@ -796,7 +838,7 @@ enum Analysis {
         let x1 = to.timeIntervalSince(from) / 60
         let ticks = ReportPDF.timeTicks(from: from, to: to, locale: uiLocale)
         func pts(_ f: (Minute) -> Double?) -> [(x: Double, y: Double)] {
-            log.map { (x: $0.time.timeIntervalSince(from) / 60, y: f($0) ?? .nan) }
+            ReportPDF.gaps(log.map { (x: $0.time.timeIntervalSince(from) / 60, y: f($0) ?? .nan) })
         }
         if log.count > 1 {
             doc.section(L("Graphs"))
@@ -844,8 +886,8 @@ enum Analysis {
         // ---- top-apps ----
         if !r.topCPU.isEmpty || !r.topRAM.isEmpty {
             doc.section(L("Top apps"))
-            doc.hbars(L("Top 5 CPU"), r.topCPU.map { (label: $0.name, value: $0.cpu, text: pct($0.cpu)) }, ReportPDF.accent)
-            doc.hbars(L("Top 5 RAM"), r.topRAM.map { (label: $0.name, value: $0.mem, text: one($0.mem) + " GB") }, ReportPDF.accent.tint(0.6))
+            doc.hbars(L("Top 5 CPU"), r.topCPU.map { (label: AppMonitor.title($0.name), value: $0.cpu, text: pct($0.cpu)) }, ReportPDF.accent)
+            doc.hbars(L("Top 5 RAM"), r.topRAM.map { (label: AppMonitor.title($0.name), value: $0.mem, text: one($0.mem) + " GB") }, ReportPDF.accent.tint(0.6))
         }
 
         // ---- crashes ----
@@ -1002,6 +1044,13 @@ enum Analysis {
         precondition(net.count == 2 && net[0].offline && net[1].ping == 250 && diskLow(free: net[0].diskFreeGB, total: net[0].diskTotalGB), "net")
         precondition(events(net, apps: [:]).map(\.text).contains("Internet down") == false, "weg+traag is één reeks")
         precondition(events(net, apps: [:]).contains { $0.text.hasPrefix("Disk almost full") }, "schijf-event")
+        // Internetcheck uit ("off") is geen storing; leeg wel; een minuut met beide telt alleen wat gemeten is
+        func pings(_ v: [String]) -> [Minute] { parseMain("tijd,cpu_pct,ping_ms\n" + v.enumerated().map { "2026-11-16 10:00:0\($0),5,\($1)\n" }.joined()) }
+        precondition(!pings(["off", "off"])[0].offline && events(pings(["off", "off"]), apps: [:]).isEmpty, "check uit")
+        precondition(events(pings(["", ""]), apps: [:]).map(\.text) == ["Internet down"], "geen antwoord")
+        precondition(!pings(["off", "off", "off", "20"])[0].offline && pings(["off", "off", "", ""])[0].offline && pings(["off", "20"])[0].ping == 20, "half aan")
+        var offline = Sample(); offline.pingOff = true
+        precondition(offline.csv.contains(",off,") && !parseMain(Sample.csvHeader + offline.csv)[0].offline && parseMain(Sample.csvHeader + Sample().csv)[0].offline, "off in de log")
         // Wi-Fi: weg (2 min), zwak (1 min, gem. −81), weer weg (kort), daarna kabel (leeg)
         var wcsv = "tijd,cpu_pct,wifi_dbm\n"
         for (t, w) in [("00:01", "-60"), ("00:03", "0"), ("01:01", "0"), ("02:01", "-60"), ("03:01", "-80"), ("03:31", "-82"),
@@ -1039,6 +1088,32 @@ enum Analysis {
         precondition(r2.events.contains { $0.text == "Leaky grew from 1.0 to 5.0 GB" } && r2.events.contains { $0.text.hasPrefix("Hog used a full processor core for 30 min") }
                      && r2.events.contains { $0.level == 0 && $0.text.hasPrefix("Spotlight is indexing") }, "logboek \(r2.events.map(\.text))")
         precondition(r2.topEnergy.first?.name == "Hog", "top energie")
+
+        // Twee keer dezelfde naam in één minuut: één minuut, met het totaal van beide
+        var twin = Day()
+        parseApps(AppUsage.csvHeader + (0..<60).map { String(format: "2026-11-16 09:%02d:05,Twin,app,10.0,3.00,1.00,5.0,9.00\n", $0) }
+            .map { $0 + $0 }.joined() + "2026-11-16 09:99:05,Twin,app,10.0,3.00,1.00,5.0,9.00\n", busy: [], into: &twin)
+        let tw = report(twin).apps[0]
+        precondition(tw.minutes == 60 && tw.mem == 6 && tw.cpu == 20 && twin.apps["Twin"]?.gpuMinutes == 60 && twin.apps["Twin"]?.hours[9] == 60, "dubbele naam \(tw)")
+
+        // Lek-tip: alleen zolang de app het geheugen nog heeft
+        func leakTip(_ mem: Double?) -> String? {
+            let other = AppUsage(id: "/x/Other.app", name: "Other", explanation: "", kind: .app, pids: [2], cpu: 1, memGB: 1, energyW: 0, icon: nil)
+            let app = mem.map { AppUsage(id: "/x/Leaky.app", name: "Leaky", explanation: "", kind: .app, pids: [1], cpu: 1, memGB: $0, energyW: 0, icon: nil) }
+            return MainActor.assumeIsolated { tips(r2, current: [other] + (app.map { [$0] } ?? [])) }.first { $0.id == "leakLeaky" }?.text
+        }
+        precondition(leakTip(5.2)?.contains("(now 5.2 GB)") == true && leakTip(1) == nil && leakTip(nil) == nil, "lek-tip")
+
+        // Meer drukke momenten en gebeurtenissen dan er getoond worden: het aantal klopt toch
+        let many = (0..<40).flatMap { i in (0..<6).map { Minute(time: Date(timeIntervalSince1970: Double(i * 20 + $0) * 60), cpu: 99, ramGB: 1) } }
+        var md = Day(); md.minutes = many
+        let mrep = report(md)
+        precondition(mrep.busy.count == 5 && mrep.busyCount == 40 && mrep.events.count == 30 && mrep.eventCount == 40, "tellingen")
+
+        // Weekdag met punt (de, fr) mag een tip niet in tweeën knippen
+        for l in ["de", "fr", "nl", "en"] {
+            precondition(!span(t0, t0.addingTimeInterval(600), locale: Locale(identifier: l)).contains(". "), "weekdag \(l)")
+        }
 
         // Diagnose: drukte door macOS zelf + Spotlight; lopende wegloper en lek uit het rapport; lang aan
         var calm = Sample(); calm.cpu = 95; calm.diskFreeGB = 0
@@ -1084,6 +1159,11 @@ enum Analysis {
         let none = appHistory("Quillo", days: [(fm.date(from: "2026-11-16 12:00:00")!, mon)])
         precondition(none.share == nil && none.avgGPU == nil && none.since == nil && none.minutes == 1, "oude log")
         precondition(appHistory("Nobody", days: [(Date(), tue)]).minutes == 0, "onbekende app")
+        // Twee processen met dezelfde naam in één meting: samen één minuut
+        var pair = Day()
+        parseApps(AppUsage.csvHeader + "2026-11-17 14:00:05,Twin,macos,10.0,1.00,1.00,4.0,9.00\n2026-11-17 14:00:05,Twin,macos,20.0,2.00,1.00,2.0,9.00\n", busy: [], into: &pair)
+        let pw = appHistory("Twin", days: [(fm.date(from: "2026-11-17 12:00:00")!, pair)])
+        precondition(pw.minutes == 1 && pw.avgCPU == 30 && pw.peakCPU == 30 && pw.avgMem == 3 && pw.avgGPU == 6 && pw.avgW == 2, "zelfde naam \(pw)")
         precondition(batteryWords(avgW: 0.2).hasPrefix("Barely") && batteryWords(avgW: 2.8).hasPrefix("Noticeable") && batteryWords(avgW: 9).hasPrefix("Big"), "accu-woorden")
         precondition(AppMonitor.creatorPid("pid 35649, WindowServer") == 35649 && AppMonitor.creatorPid("kernel") == nil, "gpu-client pid")
         precondition(AppAbout.signer("Developer ID Application: Quillo Labs B.V. (AB12CD34EF)") == "Quillo Labs B.V. (AB12CD34EF)"
@@ -1180,6 +1260,7 @@ private struct AnalysisPage: View, Equatable {
             let r = await Task.detached(priority: .utility) { Analysis.load(p, dir: dir, updates: updates) }.value
             Self.cache[p] = r
             if p == .today { Analysis.today = (Date(), r) }   // menubalkpaneel hoeft dan niet zelf in te lezen
+            guard !Task.isCancelled else { return }   // intussen een ander tijdvak gekozen: dat laat zijn eigen rapport zien
             report = r
             loading = false
         }
@@ -1213,9 +1294,9 @@ private struct AnalysisPage: View, Equatable {
     private func groups(_ r: Report) -> [Group] {
         var g: [Group] = []
         if ["tops", "busy", "peaks", "background"].contains(where: shown) {
-            let top = r.topCPU.first.map { L("\($0.name) busiest") } ?? L("No app data yet")
+            let top = r.topCPU.first.map { L("\(AppMonitor.title($0.name)) busiest") } ?? L("No app data yet")
             let peaks = r.peaks.isEmpty ? L("no peaks") : r.peaks.count == 1 ? L("1 peak") : L("\(r.peaks.count) peaks")
-            let busy = r.busy.isEmpty ? [] : [r.busy.count == 1 ? L("1 busy moment") : L("\(r.busy.count) busy moments")]
+            let busy = r.busy.isEmpty ? [] : [r.busyCount == 1 ? L("1 busy moment") : L("\(r.busyCount) busy moments")]
             g.append(Group(id: "perf", title: L("Performance"), icon: "gauge.with.dots.needle.67percent",
                            summary: ([top] + busy + [peaks]).joined(separator: " · "), warn: !r.busy.isEmpty))
         }
@@ -1250,7 +1331,7 @@ private struct AnalysisPage: View, Equatable {
                            warn: orphans > 0 || Analysis.diskLow(free: r.diskFreeGB, total: r.diskTotalGB)))
         }
         if shown("runtime") || shown("log") {
-            let ev = r.events.isEmpty ? L("nothing unusual") : r.events.count == 1 ? L("1 event") : L("\(r.events.count) events")
+            let ev = r.events.isEmpty ? L("nothing unusual") : r.eventCount == 1 ? L("1 event") : L("\(r.eventCount) events")
             g.append(Group(id: "history", title: L("History & export"), icon: "clock.arrow.circlepath",
                            summary: L("Measured \(duration(r.minutes)) · \(ev)"), warn: false))
         }
@@ -1314,13 +1395,13 @@ private struct AnalysisPage: View, Equatable {
             if shown("tops") { part(r, tips, .tops) }
             cols { if shown("peaks") { part(r, tips, .peaks) } } right: {
                 if shown("busy") { part(r, tips, .busy) }
-                if shown("background") { BackgroundSection(apps: meter.minuteApps.apps.map { ($0.name, $0.cpu) }, seen: r.jobMinutes, when: r.when, index: 11) }
+                if shown("background") { BackgroundSection(apps: meter.minuteApps.apps.map { ($0.name, $0.cpu) }, seen: r.jobMinutes, when: r.when, index: 11, reload: reload) }
             }
         case "power":
             cols {
                 // "Battery health" toont capaciteit en cycli al (plus de lijn): de oude Battery-kaart alleen als die uit staat
                 if shown("health") { BatteryHealthSection(index: 15, dir: meter.logDir) } else if shown("battery") { part(r, tips, .battery) }
-                if shown("drain") { DrainSection(index: 12, dir: meter.logDir) }
+                if shown("drain") { DrainSection(index: 12, meter: meter) }
             } right: {
                 if shown("sleep") { SleepDrainSection(index: 13) }
                 if shown("awake") { AwakeSection(index: 14) }
@@ -1328,13 +1409,13 @@ private struct AnalysisPage: View, Equatable {
         case "stability":
             // Smal: updates, crashes, 30 dagen onder elkaar. Breed: de lange Crashes-kaart alleen in de rechterkolom.
             if columns == 2 {
-                cols { if shown("updates") { updatesCard(r) }; if shown("crashes") { StabilityStrip(index: 9) } } right: { if shown("crashes") { crashCard(r, tips) } }
+                cols { if shown("updates") { updatesCard(r) }; if shown("crashes") { StabilityStrip(index: 9, reload: reload) } } right: { if shown("crashes") { crashCard(r, tips) } }
             } else {
                 if shown("updates") { updatesCard(r) }
-                if shown("crashes") { crashCard(r, tips); StabilityStrip(index: 9) }
+                if shown("crashes") { crashCard(r, tips); StabilityStrip(index: 9, reload: reload) }
             }
         case "storage":
-            cols { if shown("startup") { StartupSection(index: 9) } } right: { if shown("disk") { DiskSection(index: 10); SSDHealthCard(index: 11) }; if shown("ssdBench") { SSDSpeedCard(index: 12) } }
+            cols { if shown("startup") { StartupSection(index: 9, reload: reload) } } right: { if shown("disk") { DiskSection(index: 10); SSDHealthCard(index: 11) }; if shown("ssdBench") { SSDSpeedCard(index: 12) } }
         default:
             cols { if shown("runtime") { part(r, tips, .runtime) } } right: { if shown("log") { part(r, tips, .log) } }
             exportBar(r, tips)
@@ -1560,7 +1641,7 @@ fileprivate struct ReportSections: View {
             ForEach(list) { a in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        Text(a.name).lineLimit(1).truncationMode(.tail).foregroundStyle(theme.onRow())
+                        Text(AppMonitor.title(a.name)).lineLimit(1).truncationMode(.tail).foregroundStyle(theme.onRow())
                         Spacer(minLength: 2)
                         Text(value(a)).font(theme.number(12)).foregroundStyle(theme.onRow())
                     }
@@ -1643,7 +1724,7 @@ fileprivate struct ReportSections: View {
     private var busy: some View {
         VStack(alignment: .leading, spacing: 4) {
             CardTitle(icon: "flame", title: L("Busy moments"), tone: report.busy.isEmpty ? 0 : 1)
-            Headline(big: report.busy.isEmpty ? L("None") : "\(report.busy.count)", small: L("periods of ≥ 5 min above 85% CPU \(report.when)"),
+            Headline(big: report.busy.isEmpty ? L("None") : "\(report.busyCount)", small: L("periods of ≥ 5 min above 85% CPU \(report.when)"),
                      tone: report.busy.isEmpty ? 3 : 1)
             ForEach(report.busy) { b in item(b.app.map { L("Mostly \($0)") } ?? L("Busy"), "\(Analysis.span(b.start, b.end)) · \(pct(b.cpu))") }
         }
@@ -1762,18 +1843,18 @@ extension Analysis {
     /// Laatste rapport van vandaag en wanneer; de Checkup-pagina vult dit ook bij elk inlezen.
     @MainActor fileprivate static var today: (at: Date, report: Report)?
 
-    /// Rapport van vandaag uit het geheugen (< 10 min oud), anders één keer op de achtergrond inlezen (logs van vandaag
-    /// en gisteren, crashrapporten, accu). Belangrijkste tip: eerst iets ernstigs, anders de eerste echte tip
-    /// (de vaste "login items"-tip telt niet).
+    /// Rapport van vandaag uit het geheugen (< 10 min oud), anders één keer op de achtergrond inlezen (logs van vandaag,
+    /// crashrapporten, accu). Belangrijkste tip: eerst iets ernstigs (een wachtende macOS-update als laatste: die kan er weken staan),
+    /// anders de eerste echte tip (de vaste "login items"-tip telt niet).
     @MainActor static func gist(_ meter: Meter) async -> CheckupGist {
         let r: Report
         if let c = today, Date().timeIntervalSince(c.at) < 600 { r = c.report } else {
-            let dir = meter.logDir
-            r = await Task.detached(priority: .utility) { load(.today, dir: dir) }.value
+            let dir = meter.logDir, updates = !(UserDefaults.standard.string(forKey: "checkupHide") ?? "").split(separator: ",").contains("updates")
+            r = await Task.detached(priority: .utility) { load(.today, dir: dir, updates: updates, previous: false) }.value
             today = (Date(), r)
         }
         let all = tips(r, current: meter.minuteApps.apps)
-        let t = all.first { $0.serious } ?? all.first { $0.id != "login" }
+        let t = all.first { $0.serious && $0.id != "restart" } ?? all.first { $0.serious } ?? all.first { $0.id != "login" }
         return CheckupGist(score: r.score, reason: r.reason, tip: t?.parts.head, tipRest: t?.parts.rest, serious: t?.serious ?? false)
     }
 }

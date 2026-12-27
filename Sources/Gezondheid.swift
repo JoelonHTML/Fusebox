@@ -72,6 +72,7 @@ struct BackgroundSection: View {
     let seen: [String: Int]     // klus → minuten bezig
     let when: String
     let index: Int
+    let reload: Int             // Reload in Checkup: opnieuw kijken
     @State private var now: [String]?
 
     var body: some View {
@@ -98,7 +99,7 @@ struct BackgroundSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .themedRow(theme, index: index)
-        .task {
+        .task(id: reload) {
             let a = apps, cores = Double(ProcessInfo.processInfo.activeProcessorCount)
             now = await Task.detached(priority: .utility) { Diag.housekeepingNow(apps: a, cores: cores) }.value
         }
