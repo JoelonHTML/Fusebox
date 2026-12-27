@@ -4863,8 +4863,14 @@ Source: `Trackpad.swift` (reading, gestures), `TrackpadActies.swift` (what it do
 - Hold a key and use one finger: slide along an edge, tap a music button at the top, or draw in the middle. The pointer stands still meanwhile. Up to five keys or combinations (`padKeys`), each with its own edges.
 - Edge functions: volume, microphone level, brightness of one or all screens, keyboard light, scrubbing. Per edge: relative or absolute, speed, direction. Pressing the trackpad in while sliding makes bigger steps (`padPress`).
 - Without a key (`padFree.*`, off by default): the finger must land on the edge and slide along it; dragging, clicking and typing are left alone. Width `padFreeWidth`.
-- Drawings: 14 built-in ones and three of your own, taught with three examples.
+- Drawings, and a swipe along an edge with a key held, can take a screenshot (whole screen, window, part, part to the clipboard, or the macOS bar) with `/usr/sbin/screencapture`; needs Screen Recording, except for the macOS bar. It waits until the key is released.
+- The macOS display is driven with key presses only (`KeyWalk`), never by setting the level next to it: that flickered.
+- Drawings: 15 built-in ones and three of your own, taught with three examples. Settings lists only the ones that do something or that you added (`padShapes`); by default circle, tick and roof. "Add a drawing…" has the rest.
 - Display per function (`padShow.*`): macOS's own (volume and built-in brightness; needs Accessibility), Fusebox's, both or none.
+- Fusebox's display is Liquid Glass like the macOS volume display: white icon, bar of sixteen blocks; scrubbing shows position, distance moved and length.
+- Each edge has its own size: drag its line in the Settings picture (`padSizes`, `padFreeSizes`: "left,right,top,bottom" in percent of the trackpad width, 0 = the common width). The common slider makes them equal again. `padCornerTop` / `padCornerBottom`: corners belong to the top / bottom edge instead of the sides.
+- The picture shows your finger as a dot; the dot grows while the trackpad is pressed in and every click sends out a ring.
+- Scrubbing: players report an old position or 0:00 right after a jump. For 8 s the position Fusebox set itself counts; 0.9 s after release it checks once and asks again if the player did not arrive.
 
 ## 11.4 Languages
 

@@ -27,6 +27,7 @@ enum Prefs {
             "menuStyle": "panel", "menuParts": "status,values,top,links", "richPanel": true,
             // Trackpad als bedieningspaneel (standaard uit); randen: PadSlide-id's, vormen: PadAction-id's, toetsen: PadLayer (één per regel)
             "trackpad": false, "padKeys": "", "padButtons": true, "padHaptic": true, "padStep": 1, "padPress": 3, "padSpan": 5, "padWidth": 10.0, "padFreeWidth": 4.0,
+            "padSizes": "", "padShapes": "", "padFreeSizes": "", "padCornerTop": false, "padCornerBottom": false,
             "padHud": true, "padHudPlace": "bottom", "padHudShape": "auto", "padHudSize": "normal", "padHudNumber": true, "padHudMusic": true, "padHudLine": true, "padHudAction": true,
             "padShape.circle": "mission", "padShape.tick": "fusebox", "padShape.roof": "windows", "padShape.zed": "off",
             // Meldingen
@@ -43,7 +44,7 @@ enum Prefs {
             d[z.key] = what; d[z.modeKey] = "relative"; d[z.speedKey] = 1.0; d[z.flipKey] = false; d[z.freeKey] = false
         }
         for s in PadShape.more + PadShape.own { d[s.key] = "off" }
-        for k in PadSlide.allCases where k != .off { d[k.showKey] = k.hasApple ? "apple" : "own" }
+        for k in PadSlide.levels where k != .off { d[k.showKey] = k.hasApple ? "apple" : "own" }
         for a in Alert.allCases {
             d[a.key("on")] = a.start.on; d[a.key("limit")] = a.start.limit; d[a.key("min")] = a.start.minutes
         }

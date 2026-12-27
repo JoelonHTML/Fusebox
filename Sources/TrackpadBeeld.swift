@@ -86,7 +86,7 @@ final class PadHud: ObservableObject {
         turn += 1
         if show != s { show = s }
         guard d.bool(forKey: "padHud") else { return }
-        let scale = max(1, Self.scale), size = NSSize(width: 340 * scale, height: 240 * scale)
+        let scale = max(1, Self.scale), size = NSSize(width: 340 * scale, height: 260 * scale)
         let w = window ?? {
             let w = Self.panel(size)
             w.ignoresMouseEvents = true
@@ -139,75 +139,107 @@ final class PadHud: ObservableObject {
     }
 }
 
+/// Het glas van macOS' eigen volumebeeld: soort 11 van NSGlassEffectView (privé). Bestaat die niet meer, dan gewoon helder Liquid Glass.
+private struct HudGlass: NSViewRepresentable {
+    let radius: CGFloat
+    func makeNSView(context: Context) -> NSGlassEffectView {
+        let v = NSGlassEffectView(), set = NSSelectorFromString("set_variant:")
+        v.style = .clear
+        if v.responds(to: set) { unsafeBitCast(v.method(for: set), to: (@convention(c) (AnyObject, Selector, Int) -> Void).self)(v, set, 11) }
+        return v
+    }
+    func updateNSView(_ v: NSGlassEffectView, context: Context) { v.cornerRadius = radius }
+}
+
+/// Zoals het volume- en helderheidsbeeld van macOS: Liquid Glass, wit, een balk van zestien blokjes.
 struct PadHudView: View {
     @ObservedObject var hud: PadHud
-    @AppStorage("theme") private var themeID = "instrument"
-    @AppStorage("appearanceMode") private var mode: AppearanceMode = .system
     @AppStorage("padHudNumber") private var number = true
-    @Environment(\.colorScheme) private var system
 
     var body: some View {
-        let t = mode.apply(Theme.resolved(themeID), system: system), place = PadHud.place, scale = PadHud.scale
-        content(t, tall: PadHud.upright)
-            .padding(.horizontal, 18).padding(.vertical, 14)
-            .background(t.bg.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.regularMaterial), in: .rect(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(t.text.opacity(0.15)))
-            .scaleEffect(scale, anchor: place.anchor)
+        let place = PadHud.place, k = PadHud.scale
+        content(tall: PadHud.upright, k)
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.25), radius: 2 * k)   // leesbaar op een witte achtergrond
+            .background { HudGlass(radius: 32 * k).overlay(Color.black.opacity(0.14), in: .rect(cornerRadius: 32 * k)) }
+            .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: place.alignment)
-            .environment(\.colorScheme, t.scheme ?? system)
+            .environment(\.colorScheme, .light)   // donker maakt het glas dof
     }
 
-    @ViewBuilder private func content(_ t: Theme, tall: Bool) -> some View {
+    @ViewBuilder private func content(tall: Bool, _ k: CGFloat) -> some View {
         switch hud.show {
         case .level(let kind, let v):
-            let layout = tall ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
-            let icon = Image(systemName: kind.icon(at: v)).font(.system(size: 17, weight: .medium)).foregroundStyle(t.text).frame(width: 26, height: 20)
-            let text = Text("\(v)%").font(t.number(15)).foregroundStyle(t.text).fixedSize()
-            layout {
-                if tall { if number { text.frame(width: 46) } } else { icon }
-                bar(t, Double(v) / 100, tall: tall)
-                if tall { icon } else if number { text.frame(width: 50, alignment: .trailing) }
+            let icon = Image(systemName: kind.icon(at: v)).font(.system(size: 22 * k, weight: .medium)).frame(width: 30 * k, height: 28 * k)
+            let text = Text("\(v)").font(.system(size: 13 * k, weight: .semibold)).monospacedDigit().frame(width: 28 * k)
+            if tall {
+                VStack(spacing: 10 * k) { if number { text }; Blocks(part: Double(v) / 100, tall: true, k: k).frame(width: 5 * k, height: 120 * k); icon }
+                    .padding(.vertical, 16 * k).frame(width: 64 * k)
+            } else {
+                HStack(spacing: 12 * k) { icon; Blocks(part: Double(v) / 100, tall: false, k: k).frame(height: 5 * k); if number { text } }
+                    .padding(.horizontal, 20 * k).frame(width: 300 * k, height: 64 * k)
             }
         case .buttons(let on):
-            let layout = tall ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+            let layout = tall ? AnyLayout(VStackLayout(spacing: 8 * k)) : AnyLayout(HStackLayout(spacing: 22 * k))
             layout {
                 ForEach(PadControl.buttons.indices, id: \.self) { i in
-                    Image(systemName: PadControl.buttons[i].1).font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(i == on ? t.accent : t.secondary)
-                        .frame(width: 64, height: 32)
-                        .background(t.text.opacity(i == on ? 0.16 : 0.06), in: .rect(cornerRadius: 10))
+                    Image(systemName: PadControl.buttons[i].1).font(.system(size: 20 * k, weight: .medium))
+                        .frame(width: 48 * k, height: 48 * k).opacity(i == on ? 1 : 0.55)
+                        .background(.white.opacity(i == on ? 0.25 : 0), in: .circle)
                 }
             }
+            .padding(8 * k)
         case .scrub(let at, let length, let moved):
-            VStack(spacing: 8) {
-                HStack {
-                    Text(Self.clock(at)).foregroundStyle(t.text)
-                    Spacer()
-                    Text((moved < 0 ? "−" : "+") + Self.clock(abs(moved))).foregroundStyle(t.accent)
-                    Spacer()
-                    Text(Self.clock(length)).foregroundStyle(t.secondary)
+            HStack(spacing: 12 * k) {
+                Image(systemName: moved < 0 ? "backward.fill" : "forward.fill").font(.system(size: 20 * k, weight: .medium)).frame(width: 30 * k)
+                VStack(spacing: 6 * k) {
+                    Blocks(part: length > 0 ? at / length : 0, tall: false, k: k, count: 1).frame(height: 5 * k)
+                    HStack {
+                        Text(Self.clock(at))
+                        Spacer()
+                        Text((moved < 0 ? "−" : "+") + Self.clock(abs(moved))).fontWeight(.semibold)
+                        Spacer()
+                        Text(Self.clock(length)).opacity(0.7)
+                    }
+                    .font(.system(size: 11 * k, weight: .medium)).monospacedDigit()
                 }
-                .font(t.number(13))
-                bar(t, length > 0 ? at / length : 0, tall: false, long: 230)
+                .padding(.top, 6 * k)
             }
-            .frame(width: 230)
+            .padding(.leading, 20 * k).padding(.trailing, 26 * k).frame(width: 300 * k, height: 64 * k)
         case .draw:
             // Trackpad van linksonder, scherm van linksboven
-            Path { p in p.addLines(hud.line.map { CGPoint(x: $0.x * 130, y: (1 - $0.y) * 130) }) }
-                .stroke(t.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                .frame(width: 208, height: 130)
+            Path { p in p.addLines(hud.line.map { CGPoint(x: $0.x * 130 * k, y: (1 - $0.y) * 130 * k) }) }
+                .stroke(.white, style: StrokeStyle(lineWidth: 5 * k, lineCap: .round, lineJoin: .round))
+                .frame(width: 218 * k, height: 130 * k).padding(14 * k)
         case .note(let icon, let text):
-            Label(text, systemImage: icon).font(t.label(14)).foregroundStyle(t.text).lineLimit(2).frame(maxWidth: 270)
+            HStack(spacing: 12 * k) {
+                Image(systemName: icon).font(.system(size: 20 * k, weight: .medium))
+                Text(text).font(.system(size: 14 * k, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 22 * k).frame(maxWidth: 300 * k, minHeight: 64 * k).fixedSize(horizontal: true, vertical: false)
         }
     }
 
-    private func bar(_ t: Theme, _ part: Double, tall: Bool, long: CGFloat? = nil) -> some View {
-        let long = long ?? (tall ? 120 : 160), fill = max(8, long * CGFloat(min(1, max(0, part))))
-        return ZStack(alignment: tall ? .bottom : .leading) {
-            Capsule().fill(t.text.opacity(0.18))
-            Capsule().fill(t.accent).frame(width: tall ? 8 : fill, height: tall ? fill : 8)
+    /// Balk in blokjes; het laatste blokje vult naar rato, net als bij macOS.
+    private struct Blocks: View {
+        let part: Double, tall: Bool, k: CGFloat
+        var count = 16
+        var body: some View {
+            Canvas { c, s in
+                let long = tall ? s.height : s.width, gap = count > 1 ? 1.5 * k : 0, one = (long - gap * CGFloat(count - 1)) / CGFloat(count)
+                func bar(_ from: CGFloat, _ to: CGFloat) -> Path {
+                    Path(tall ? CGRect(x: 0, y: s.height - to, width: s.width, height: to - from) : CGRect(x: from, y: 0, width: to - from, height: s.height))
+                }
+                c.clip(to: Path(roundedRect: CGRect(origin: .zero, size: s), cornerRadius: min(s.width, s.height) / 2))
+                let full = min(1, max(0, part)) * Double(count)
+                for i in 0..<count {
+                    let x = CGFloat(i) * (one + gap)
+                    c.fill(bar(x, x + one), with: .color(.white.opacity(0.3)))
+                    let f = min(1, max(0, full - Double(i)))
+                    if f > 0 { c.fill(bar(x, x + one * f), with: .color(.white)) }
+                }
+            }
         }
-        .frame(width: tall ? 8 : long, height: tall ? long : 8)
     }
 
     static func clock(_ s: Double) -> String {

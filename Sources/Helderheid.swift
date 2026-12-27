@@ -507,7 +507,7 @@ final class BrightnessMenu: NSObject {
         .flatMap { dlsym($0, "DisplayServicesSetBrightness") }.map { unsafeBitCast($0, to: SetFn.self) }
     static func setBuiltin(_ id: CGDirectDisplayID, _ v: Int) { _ = setFn?(id, Float(min(max(v, 1), 100)) / 100) }
 
-    /// Zwart, half-doorzichtig venster over het hele scherm: klikken gaan erdoorheen, boven menubalk en Dock, onder menu's.
+    /// Zwart, half-doorzichtig venster over het hele scherm: klikken gaan erdoorheen, boven alles van macOS (ook menu's en Bedieningspaneel).
     /// Helderheid 0–100 → donkerte van de laag: hooguit 80% donker.
     static func darkness(_ v: Int) -> CGFloat { 0.8 * (1 - CGFloat(min(max(v, 0), 100)) / 100) }
 
@@ -523,7 +523,7 @@ final class BrightnessMenu: NSObject {
         w.hasShadow = false
         w.ignoresMouseEvents = true
         w.isReleasedWhenClosed = false
-        w.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+        w.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))   // menu's liggen op 101, het volumebeeld van macOS op 2005: die bleven anders fel
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         w.sharingType = .none   // niet in schermopnames van Fusebox zelf
         w.alphaValue = alpha

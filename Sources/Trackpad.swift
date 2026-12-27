@@ -16,6 +16,11 @@ struct PadGesture {
     struct Parts: Equatable {
         var left = true, right = true, top = true, bottom = false, taps = true, shapes = true
         var width = 0.1   // breedte van de zijranden, deel van het trackpad
+        /// Eigen maat per rand, als deel van de breedte (zijkant) of hoogte (boven, onder); anders volgt hij `width`.
+        var depth: [PadZone: Double] = [:]
+        /// Van wie de hoeken zijn: normaal van de zijkanten.
+        var topCorners = false, bottomCorners = false
+        func size(_ z: PadZone, aspect: Double) -> Double { depth[z] ?? (z == .left || z == .right ? width : PadGesture.height(width, aspect: aspect)) }
     }
     /// `slide`: stukje langs de rand en de plek op de rand (0–1).
     enum Out: Equatable { case begin(PadZone, Double), slide(Double, at: Double), trace(CGPoint), press(Int), shape([CGPoint]), end }
@@ -37,13 +42,15 @@ struct PadGesture {
     /// Hoogte van de boven- en onderrand bij een breedte van de zijranden: iets dikker, want een vinger ligt daar dwars op.
     static func height(_ width: Double, aspect: Double) -> Double { min(0.35, width * aspect * 1.2) }
 
-    /// Zijkanten gaan voor; een uitgezet deel hoort weer bij het midden.
+    /// De hoeken zijn van de zijkanten, tenzij anders gekozen; een uitgezet deel hoort weer bij het midden.
     func zone(_ f: Finger, _ parts: Parts) -> PadZone? {
-        let h = Self.height(parts.width, aspect: aspect)
-        if f.x < parts.width, parts.left { return .left }
-        if f.x > 1 - parts.width, parts.right { return .right }
-        if f.y > 1 - h, parts.top || parts.taps { return .top }
-        if f.y < h, parts.bottom { return .bottom }
+        let top = (parts.top || parts.taps) && f.y > 1 - parts.size(.top, aspect: aspect), bottom = parts.bottom && f.y < parts.size(.bottom, aspect: aspect)
+        if top, parts.topCorners { return .top }
+        if bottom, parts.bottomCorners { return .bottom }
+        if f.x < parts.size(.left, aspect: aspect), parts.left { return .left }
+        if f.x > 1 - parts.size(.right, aspect: aspect), parts.right { return .right }
+        if top { return .top }
+        if bottom { return .bottom }
         return parts.shapes ? .middle : nil
     }
     static func button(_ x: Double) -> Int { min(2, max(0, Int(x * 3))) }
@@ -99,6 +106,34 @@ struct PadGesture {
     mutating func drop() -> [Out] { defer { state = .blocked; path = [] }; return isActive ? [.end] : [] }
 }
 
+/// Eigen maat per rand, zoals versleept in het plaatje: "links,rechts,boven,onder" in procenten van de breedte; 0 = de algemene maat.
+enum PadSizes {
+    static let zones: [PadZone] = [.left, .right, .top, .bottom], range = 2.0...30
+    static func list(_ raw: String) -> [PadZone: Double] {
+        let v = raw.split(separator: ",", omittingEmptySubsequences: false).map { Double($0) ?? 0 }
+        guard v.count == zones.count else { return [:] }
+        return Dictionary(uniqueKeysWithValues: zip(zones, v).filter { $0.1.isFinite && $0.1 > 0 }.map { ($0, min(range.upperBound, max(range.lowerBound, $1))) })
+    }
+    static func raw(_ l: [PadZone: Double]) -> String { zones.map { String(format: "%.1f", locale: nil, l[$0] ?? 0) }.joined(separator: ",") }
+    /// Als deel van de breedte (zijkant) of hoogte (boven en onder): wat PadGesture nodig heeft. Nooit over de helft.
+    static func depth(_ raw: String, aspect: Double) -> [PadZone: Double] {
+        list(raw).reduce(into: [:]) { $0[$1.key] = min(0.45, $1.value / 100 * ($1.key == .top || $1.key == .bottom ? aspect : 1)) }
+    }
+    static func selfTest() {
+        precondition(list("") == [:] && list("1,2,3") == [:] && list("nan,inf,-4,x") == [:], "onzin = algemene maat")
+        precondition(list(raw([.left: 7.5, .top: 12])) == [.left: 7.5, .top: 12] && list("0,99,0,0") == [.right: 30], "heen en terug, binnen bereik")
+        var g = PadGesture()
+        g.parts.bottom = true; g.parts.depth = depth("20,5,10,30", aspect: 1.6)
+        func at(_ x: Double, _ y: Double) -> PadZone? { g.zone(.init(id: 1, x: x, y: y), g.parts) }
+        precondition(at(0.18, 0.6) == .left && at(0.93, 0.6) == .middle && at(0.5, 0.85) == .top && at(0.5, 0.83) == .middle && at(0.5, 0.44) == .bottom, "maat per rand")
+        precondition(at(0.02, 0.98) == .left && at(0.98, 0.02) == .right, "hoeken van de zijkanten")
+        g.parts.topCorners = true
+        precondition(at(0.02, 0.98) == .top && at(0.98, 0.02) == .right, "alleen boven de hoeken")
+        g.parts.bottomCorners = true
+        precondition(at(0.98, 0.02) == .bottom && at(0.02, 0.6) == .left, "ook onder")
+    }
+}
+
 // MARK: - Vingers uitlezen
 
 /// Leest het trackpad. `handle` loopt op de draad van MultitouchSupport en keert zonder toets meteen terug.
@@ -137,6 +172,7 @@ final class PadReader: @unchecked Sendable {
     private var lastFrame = 0.0
     private var touches = 0
     private var spot: Spot?
+    private var landing: CGPoint?
     private var surfaceSize = CGSize(width: 142.7, height: 85.1)   // mm; gewone maat tot het echte trackpad gevonden is
     // Alleen de hoofddraad:
     private var devices: CFArray?   // houdt de apparaten in leven zolang we luisteren
@@ -149,8 +185,10 @@ final class PadReader: @unchecked Sendable {
     }
 
     /// Waar je vinger nu ligt (0–1) en of het paneel meedoet; alleen voor het plaatje in Instellingen, niets wordt bewaard.
-    struct Spot { var x: Double, y: Double, works: Bool }
+    struct Spot: Equatable { var x: Double, y: Double, works: Bool }
     var finger: Spot? { lock.withLock { spot } }
+    /// Waar de muisaanwijzer stond toen je vinger neerkwam: daar hoort hij te blijven.
+    var landed: CGPoint? { lock.withLock { landing } }
     /// Maat van het trackpad in millimeters.
     var size: CGSize { lock.withLock { surfaceSize } }
 
@@ -243,6 +281,7 @@ final class PadReader: @unchecked Sendable {
             if pad.gesture.isIdle {
                 touches += 1
                 pad.gesture.free = nil
+                if !layers.isEmpty || free != nil { landing = CGEvent(source: nil)?.location }
                 if !pads.contains(where: { $0.key != device && $0.value.gesture.isActive }) {
                     typed = Self.keysTyped
                     if let i = PadKey.held(layers.map(\.key)) {
@@ -274,6 +313,8 @@ final class PadReader: @unchecked Sendable {
 
     /// Alleen het aantal aanslagen, nooit welke toets.
     private static var sinceTyping: Double { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) }
+    /// Seconden sinds de laatste klik.
+    static var sinceClick: Double { min(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseDown), CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .rightMouseDown)) }
     static var buttonDown: Bool { CGEventSource.buttonState(.hidSystemState, button: .left) || CGEventSource.buttonState(.hidSystemState, button: .right) }
     private static var keysTyped: UInt32 { CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown) }
 }
@@ -335,6 +376,8 @@ extension PadGesture {
         _ = g.step([], key: true); _ = g.step(f(0.98, 0.5), key: false)
         precondition(g.step([], key: true).isEmpty && g.step(f(0.9, 0.5), key: false).isEmpty && !g.isWaiting, "tik op de rand; naast de smalle rand")
         PadShape.selfTest()
+        PadShot.selfTest()
+        PadSizes.selfTest()
         PadKey.selfTest()
         PadSlide.selfTest()
         PadPlace.selfTest()

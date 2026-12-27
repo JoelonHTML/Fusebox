@@ -13,6 +13,7 @@ struct TrackpadSettings: View {
     }
     @AppStorage("trackpad") private var on = false
     @State private var part = Part.keys
+    @State private var shotsBlocked = false
 
     var body: some View {
         Section {
@@ -21,11 +22,26 @@ struct TrackpadSettings: View {
                 Text("Hold a key and slide, tap or draw with one finger. Let go and it's a normal trackpad again.")
             }
         }
-        Section { TryRow(on: on) }.disabled(!on)
+        Section {
+            TryRow(on: on).task {   // alleen zolang deze pagina open is
+                while !Task.isCancelled { shotsBlocked = PadShot.used && !PadShot.allowed; try? await Task.sleep(for: .seconds(1)) }
+            }
+        }
+        .disabled(!on)
         Section {
             Picker("Part", selection: $part) { ForEach(Part.allCases, id: \.self) { Text($0.title).tag($0) } }
                 .pickerStyle(.segmented).labelsHidden()
                 .onChange(of: part) { if PadHud.shared.teaching != nil { PadHud.shared.teach(nil) } }
+        }
+        if on, shotsBlocked {
+            Section {
+                LabeledContent {
+                    Button("Allow…") { PadShot.ask() }
+                } label: {
+                    Label("Screenshots need Screen Recording", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text("Switch Fusebox on in the list and let macOS reopen it. Fusebox only takes a picture when you ask for it.")
+                }
+            }
         }
         Group {
             switch part {
@@ -89,7 +105,9 @@ private struct KeysPart: View {
                             Picker(z.title, selection: Binding(get: { l.own[z] ?? "" }, set: { v in change { $0[i].own[z] = v.isEmpty ? nil : v } })) {
                                 Text("As usual").tag("")
                                 Divider()
-                                ForEach(PadSlide.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                                ForEach(PadSlide.levels, id: \.self) { Text($0.title).tag($0.rawValue) }
+                                Divider()
+                                ForEach(PadSlide.shots, id: \.self) { Text($0.title).tag($0.rawValue) }
                             }
                         }
                     }
@@ -128,16 +146,69 @@ private struct EdgesPart: View {
     @AppStorage("padHaptic") private var haptic = true
     @AppStorage("padWidth") private var width = 10.0
     @AppStorage("padFreeWidth") private var freeWidth = 4.0
+    @AppStorage("padKeys") private var keys = ""
+    @AppStorage("padSizes") private var sizes = ""
+    @AppStorage("padFreeSizes") private var freeSizes = ""
+    @AppStorage("padCornerTop") private var cornerTop = false
+    @AppStorage("padCornerBottom") private var cornerBottom = false
+    @AppStorage(PadZone.left.key) private var left = "brightness"
+    @AppStorage(PadZone.right.key) private var right = "volume"
+    @AppStorage(PadZone.top.key) private var top = "scrub"
+    @AppStorage(PadZone.bottom.key) private var bottom = "off"
+    @AppStorage(PadZone.left.freeKey) private var freeLeft = false
+    @AppStorage(PadZone.right.freeKey) private var freeRight = false
+    @AppStorage(PadZone.top.freeKey) private var freeTop = false
+    @AppStorage(PadZone.bottom.freeKey) private var freeBottom = false
+
+    /// Is er een rand (ook bij een toets met een eigen indeling) die door video of muziek schuift?
+    private var scrubs: Bool { [left, right, top, bottom].contains("scrub") || PadLayer.list(keys).contains { $0.own.values.contains("scrub") } }
+    /// Aan zodra één rand zonder toets werkt. Aanzetten begint met links en rechts, of anders met wat er wel iets doet.
+    private var withoutKey: Binding<Bool> {
+        Binding(get: { freeLeft && slides(left) || freeRight && slides(right) || freeTop && slides(top) || freeBottom && slides(bottom) }, set: { on in
+            let sides = slides(left) || slides(right)
+            freeLeft = on && slides(left); freeRight = on && slides(right)
+            freeTop = on && !sides && slides(top); freeBottom = on && !sides && slides(bottom)
+        })
+    }
+    private var nothing: Bool { ![left, right, top, bottom].contains(where: slides) }
+    /// Een schermafbeelding werkt alleen met toets: anders gaat het per ongeluk.
+    private func slides(_ what: String) -> Bool { what != "off" && PadShot(rawValue: what) == nil }
 
     var body: some View {
-        Section("Slide along an edge") { ForEach(PadLayer.zones, id: \.self) { EdgeRow(zone: $0) } }
+        Section("Slide along an edge") {
+            ForEach(PadLayer.zones, id: \.self) { EdgeRow(zone: $0) }
+            if scrubs {
+                Picker(selection: $span) {
+                    ForEach([1, 2, 5, 10, 30], id: \.self) { Text("\($0) min").tag($0) }
+                    Text("The whole video").tag(0)
+                } label: {
+                    Text("Video or music: one full slide is")
+                    Text("Like dragging the bar under a YouTube video. Right or up goes forward, left or down goes back.")
+                }
+            }
+            WidthRow(title: "Edge width", value: $width, own: $sizes)
+            if top != "off" || buttons {
+                Picker("Top corners belong to", selection: $cornerTop) { Text("Left and right").tag(false); Text("Top edge").tag(true) }
+            }
+            if bottom != "off" {
+                Picker("Bottom corners belong to", selection: $cornerBottom) { Text("Left and right").tag(false); Text("Bottom edge").tag(true) }
+            }
+        }
         Section {
-            LabeledContent("Also without a key") { HStack(spacing: 6) { ForEach(PadLayer.zones, id: \.self) { FreeToggle(zone: $0) } } }
-            WidthRow(title: "Edge width without a key", value: $freeWidth)
-            WidthRow(title: "Edge width with a key", value: $width)
+            Toggle(isOn: withoutKey) {
+                Text("Edges also work without a key")
+                Text("Just slide along the edge, without holding anything.")
+            }
+            .disabled(nothing)
+            if withoutKey.wrappedValue {
+                LabeledContent("Which edges") { HStack(spacing: 6) { ForEach(PadLayer.zones, id: \.self) { FreeToggle(zone: $0) } } }
+                WidthRow(title: "Edge width", value: $freeWidth, own: $freeSizes)
+            }
+        } header: {
+            Text("Without a key")
         } footer: {
-            Text("Without a key it only counts if your finger lands on the edge and then slides along it. Dragging something to the edge, clicking and typing are left alone.")
-                .font(.caption).foregroundStyle(.secondary)
+            if withoutKey.wrappedValue { Text("It only counts if your finger lands on the edge and then slides along it. Dragging something to the edge, clicking and typing are left alone.")
+                .font(.caption).foregroundStyle(.secondary) }
         }
         Section {
             Toggle(isOn: $buttons) {
@@ -150,11 +221,7 @@ private struct EdgesPart: View {
                 ForEach([2, 3, 5], id: \.self) { Text("\($0)× as big").tag($0) }
             } label: {
                 Text("Press down while sliding for bigger steps")
-                Text("Press the trackpad in without lifting your finger. Also works for relative scrubbing.")
-            }
-            Picker("Scrubbing: the whole edge is", selection: $span) {
-                ForEach([1, 2, 5, 10, 30], id: \.self) { Text("\($0) min").tag($0) }
-                Text("The whole video").tag(0)
+                Text("Press the trackpad in without lifting your finger. Works for video too, unless that edge is set to Absolute.")
             }
             Toggle("Small taps under your finger", isOn: $haptic)
         }
@@ -169,20 +236,26 @@ private struct FreeToggle: View {
 
     private var place: PadPlace { switch zone { case .left: .left; case .right: .right; case .top: .top; default: .bottom } }
     var body: some View {
-        Toggle(place.title, isOn: $on).toggleStyle(.button).disabled(what == "off").help(zone.title)
+        Toggle(place.title, isOn: $on).toggleStyle(.button).disabled(what == "off" || PadShot(rawValue: what) != nil).help(zone.title)
     }
 }
 
-/// Opgeslagen in procenten van de breedte van het trackpad, getoond in millimeters; het plaatje bovenaan loopt mee.
+/// Alle randen tegelijk; per rand slepen kan in het plaatje. Opgeslagen in procenten van de breedte, getoond in millimeters.
 private struct WidthRow: View {
     let title: LocalizedStringKey
     @Binding var value: Double
+    @Binding var own: String
+    private var shown: String { own.isEmpty ? "\(Int((value / 100 * PadReader.shared.size.width).rounded())) mm" : "≠" }
     var body: some View {
-        LabeledContent(title) {
+        LabeledContent {
             HStack {
-                Slider(value: $value, in: 2...20, step: 1) { Text(title) }.labelsHidden().frame(width: 150)
-                Text("\(Int((value / 100 * PadReader.shared.size.width).rounded())) mm" as String).monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                Slider(value: Binding(get: { value }, set: { value = $0; own = "" }), in: 2...20, step: 1) { Text(title) }.labelsHidden().frame(width: 150)
+                Text(shown).monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: 46, alignment: .trailing).help(own.isEmpty ? "" : L("Different per edge"))
             }
+        } label: {
+            Text(title)
+            Text(own.isEmpty ? "All edges at once. Drag a line in the picture to change just one." : "Different per edge. Move the slider to make them all the same again.")
         }
     }
 }
@@ -204,8 +277,12 @@ private struct EdgeRow: View {
 
     var body: some View {
         HStack {
-            Picker(zone.title, selection: $what) { ForEach(PadSlide.allCases, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0.rawValue) } }
-            OptionsButton(L("Options"), marked: mode == "absolute" || speed != 1 || flip) {
+            Picker(zone.title, selection: $what) {
+                ForEach(PadSlide.levels, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0.rawValue) }
+                Divider()
+                ForEach(PadSlide.shots, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0.rawValue) }
+            }
+            if PadShot(rawValue: what) == nil { OptionsButton(L("Options"), marked: mode == "absolute" || speed != 1 || flip) {
                 Picker("Sliding", selection: $mode) {
                     Text("Relative").tag("relative"); Text("Absolute").tag("absolute")
                 }
@@ -219,7 +296,7 @@ private struct EdgeRow: View {
                     .pickerStyle(.segmented)
                 }
                 Toggle("Reverse direction", isOn: $flip)
-            }
+            } }
         }
     }
 }
@@ -247,26 +324,39 @@ private struct OptionsButton<Content: View>: View {
 
 // MARK: Vormen
 
+/// Alleen de tekeningen die je gebruikt; de rest staat in het menu eronder.
 private struct ShapesPart: View {
-    @ObservedObject private var hud = PadHud.shared
-    @State private var more = PadShape.more.contains { $0.action != .off }   // iets in gebruik: meteen open
+    @AppStorage(PadShape.shownKey) private var list = ""
 
     var body: some View {
+        let shown = PadShape.shown(list), rest = PadShape.allCases.filter { !shown.contains($0) }
         Section {
-            ForEach(PadShape.basic, id: \.self) { ShapeRow(shape: $0) }
-            DisclosureGroup("More drawings", isExpanded: $more) { ForEach(PadShape.more, id: \.self) { ShapeRow(shape: $0) } }
+            ForEach(shown, id: \.self) { ShapeRow(shape: $0) }
+            if !rest.isEmpty {
+                Menu("Add a drawing…") {
+                    ForEach(rest.filter { !$0.isOwn }, id: \.self) { item($0) }
+                    Divider()
+                    ForEach(rest.filter(\.isOwn), id: \.self) { item($0) }
+                }
+                .fixedSize()
+            }
         } header: {
             Text("Draw in the middle")
         } footer: {
-            Text("One stroke, either direction, any size. Not recognised often enough? Press Teach and draw the shape three times your way.")
-                .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("One stroke, either direction, any size. Not recognised often enough? Press Teach and draw the shape three times your way.")
+                Text("Something else in mind? Add “My drawing” and draw it three times.")
+            }
+            .font(.caption).foregroundStyle(.secondary)
         }
-        Section {
-            ForEach(PadShape.own, id: \.self) { ShapeRow(shape: $0) }
-        } header: {
-            Text("Your own drawings")
-        } footer: {
-            Text("Think up any drawing, press Teach and draw it three times.").font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func item(_ s: PadShape) -> some View {
+        Button {
+            PadShape.show(s, true)
+            if s.isOwn, s.examples.isEmpty { PadHud.shared.teach(s) }   // zonder voorbeeld valt er niets te herkennen
+        } label: {
+            Label { Text(s.title) } icon: { Image(nsImage: ShapeOutline(shape: s, learned: s.examples.first ?? []).menuImage) }
         }
     }
 }
@@ -292,7 +382,10 @@ private struct ShapeRow: View {
                 Button("Stop") { hud.teach(nil) }
             } else {
                 Menu(now.title) {
-                    ForEach(PadAction.fixed, id: \.id) { a in Button { raw = a.id } label: { Label(a.title, systemImage: a.icon) } }
+                    ForEach(PadAction.fixed, id: \.id) { a in Button { pick(a.id) } label: { Label(a.title, systemImage: a.icon) } }
+                    Section("Screenshot") {   // geen submenu: dat klapt op een trackpad te makkelijk dicht
+                        ForEach(PadShot.allCases, id: \.self) { s in Button { pick(s.rawValue) } label: { Label(s.short, systemImage: s.icon) } }
+                    }
                     Divider()
                     Button("Open an app…") { choose() }
                 }
@@ -300,6 +393,8 @@ private struct ShapeRow: View {
                 if own.isEmpty { Button("Teach") { hud.teach(shape) } } else {
                     Menu("Learned") { Button("Teach again") { hud.teach(shape) }; Button("Forget my version") { own = "" } }.fixedSize()
                 }
+                Button { raw = "off"; PadShape.show(shape, false) } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless).help("Remove").accessibilityLabel("Remove")
             }
         } label: {
             HStack(spacing: 10) {
@@ -309,17 +404,37 @@ private struct ShapeRow: View {
         }
     }
 
+    /// Vastzetten in de lijst: ook met "Niets" blijft de rij staan tot je hem weghaalt.
+    private func pick(_ id: String) {
+        PadShape.show(shape, true)
+        raw = id
+        // Pas vragen als het menu dicht is
+        if PadShot(rawValue: id)?.needsPermission == true, !PadShot.allowed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { PadShot.ask() } }
+    }
+
     private func choose() {
         let p = NSOpenPanel()
         p.allowedContentTypes = [.application]
         p.directoryURL = URL(fileURLWithPath: "/Applications")
         guard p.runModal() == .OK, let u = p.url, let id = Bundle(url: u)?.bundleIdentifier else { return }
-        raw = PadAction.app(id).id
+        pick(PadAction.app(id).id)
     }
 }
 
 private struct ShapeOutline: Shape {
     let shape: PadShape, learned: [CGPoint]
+    /// Menu's tonen alleen echte plaatjes.
+    var menuImage: NSImage {
+        let i = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { r in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            c.setLineWidth(1.6); c.setLineCap(.round); c.setLineJoin(.round)
+            c.addPath((shape.isOwn && learned.isEmpty ? Path { $0.addLines(PadShape.ess.outline.map { CGPoint(x: 2 + $0.0 * 12, y: 2 + $0.1 * 12) }) } : path(in: r.insetBy(dx: 2, dy: 2))).cgPath)
+            c.strokePath()
+            return true
+        }
+        i.isTemplate = true
+        return i
+    }
     func path(in r: CGRect) -> Path {
         if shape == .circle { return Path(ellipseIn: r) }
         // Eigen vorm: je eerste voorbeeld (midden op 0, omhoog is plus)
@@ -360,7 +475,7 @@ private struct ScreenPart: View {
             while !Task.isCancelled { allowed = AppleKeys.allowed; try? await Task.sleep(for: .seconds(1)) }
         }
         Section {
-            ForEach(PadSlide.allCases.filter { $0 != .off }, id: \.self) { ShowRow(kind: $0) }
+            ForEach(PadSlide.levels.filter { $0 != .off }, id: \.self) { ShowRow(kind: $0) }
             Toggle(isOn: $music) { Label("Music buttons", systemImage: "playpause.fill") }
             Toggle(isOn: $line) { Label("Your drawing", systemImage: "scribble.variable") }
             Toggle(isOn: $action) { Label("What a shape does", systemImage: "circle") }
@@ -453,43 +568,63 @@ private struct PadPicture: View {
     @AppStorage("padButtons") private var buttons = true
     @AppStorage("padWidth") private var width = 10.0
     @AppStorage("padFreeWidth") private var freeWidth = 4.0
+    @AppStorage("padSizes") private var sizes = ""
+    @AppStorage("padFreeSizes") private var freeSizes = ""
+    @AppStorage("padCornerTop") private var cornerTop = false
+    @AppStorage("padCornerBottom") private var cornerBottom = false
     @ObservedObject private var hud = PadHud.shared
 
-    var body: some View {
-        let mm = PadReader.shared.size, aspect = mm.width / mm.height, w: CGFloat = 330, h = w / aspect
-        let e = w * width / 100, rim = h * PadGesture.height(width / 100, aspect: aspect)
-        let free = [(PadZone.left, freeLeft && left != "off"), (.right, freeRight && right != "off"), (.top, freeTop && top != "off"), (.bottom, freeBottom && bottom != "off")]
-            .filter(\.1).map(\.0)
-        VStack(spacing: 8) {
-            HStack(spacing: 0) {
-                if left != "off" { cell(icon(left), .left).frame(width: e) }
-                VStack(spacing: 0) {
-                    if buttons || top != "off" {
-                        ZStack {
-                            cell("", .top)
-                            HStack(spacing: 30) {
-                                if buttons { ForEach(PadControl.buttons.indices, id: \.self) { Image(systemName: PadControl.buttons[$0].1) } } else { Image(systemName: icon(top)) }
-                            }
-                            .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .frame(height: rim)
-                    }
-                    cell("scribble.variable", .middle)
-                    if bottom != "off" { cell(icon(bottom), .bottom).frame(height: rim) }
-                }
-                if right != "off" { cell(icon(right), .right).frame(width: e) }
+    /// Wat er in het plaatje staat: vlakken met toets of stroken zonder toets.
+    private struct Plan {
+        let s: CGSize, has: [PadZone: Bool], depth: [PadZone: CGFloat], topCorners: Bool, bottomCorners: Bool
+        func size(_ z: PadZone) -> CGFloat { has[z] == true ? depth[z] ?? 0 : 0 }
+        func rect(_ z: PadZone) -> CGRect {
+            let l = size(.left), r = size(.right), t = size(.top), b = size(.bottom)
+            switch z {
+            case .left, .right:
+                let y0 = topCorners ? t : 0, y1 = s.height - (bottomCorners ? b : 0)
+                return CGRect(x: z == .left ? 0 : s.width - r, y: y0, width: z == .left ? l : r, height: y1 - y0)
+            case .top: return CGRect(x: topCorners ? 0 : l, y: 0, width: s.width - (topCorners ? 0 : l + r), height: t)
+            case .bottom: return CGRect(x: bottomCorners ? 0 : l, y: s.height - b, width: s.width - (bottomCorners ? 0 : l + r), height: b)
+            case .middle: return CGRect(x: l, y: t, width: s.width - l - r, height: s.height - t - b)
             }
-            .overlay { ForEach(free, id: \.self) { strip($0, CGSize(width: w, height: h), aspect) } }
-            .overlay { if on { FingerDot() } }
-            .frame(width: w, height: h)
-            .clipShape(.rect(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.5)))
-            HStack(spacing: 16) {
-                Label { Text("With a key: \(millimetres(width, mm)) mm") } icon: {
-                    RoundedRectangle(cornerRadius: 3).fill(.tint.opacity(0.18)).strokeBorder(.tint.opacity(0.6)).frame(width: 14, height: 10)
+        }
+    }
+
+    var body: some View {
+        let mm = PadReader.shared.size, aspect = mm.width / mm.height, s = CGSize(width: 330, height: 330 / aspect)
+        let what: [PadZone: String] = [.left: left, .right: right, .top: top, .bottom: bottom]
+        let keyed = plan(s, aspect, width, sizes, [.left: left != "off", .right: right != "off", .top: top != "off" || buttons, .bottom: bottom != "off"])
+        let slides = what.mapValues { $0 != "off" && PadShot(rawValue: $0) == nil }
+        let on2: [PadZone: Bool] = [.left: freeLeft, .right: freeRight, .top: freeTop, .bottom: freeBottom]
+        let free = plan(s, aspect, freeWidth, freeSizes, slides.reduce(into: [:]) { $0[$1.key] = $1.value && on2[$1.key] == true })
+        let edges = PadSizes.zones.filter { keyed.has[$0] == true }, loose = PadSizes.zones.filter { free.has[$0] == true }
+        VStack(spacing: 8) {
+            ZStack(alignment: .topLeading) {
+                cell(.middle, "scribble.variable", keyed.rect(.middle))
+                ForEach(edges, id: \.self) { z in cell(z, z == .top && buttons ? "" : icon(what[z] ?? "off"), keyed.rect(z)) }
+                if buttons {
+                    let r = keyed.rect(.top)
+                    HStack(spacing: 30) { ForEach(PadControl.buttons.indices, id: \.self) { Image(systemName: PadControl.buttons[$0].1) } }
+                        .font(.caption).foregroundStyle(.secondary).position(x: r.midX, y: r.midY)
                 }
-                if !free.isEmpty {
-                    Label { Text("Without a key: \(millimetres(freeWidth, mm)) mm") } icon: {
+                ForEach(loose, id: \.self) { z in Path(free.rect(z)).fill(.orange.opacity(hud.touched == z ? 0.5 : 0.22)) }
+                if on { FingerDot() }
+                ForEach(edges, id: \.self) { z in EdgeHandle(zone: z, rect: keyed.rect(z), size: s, color: .accentColor, dashed: false, at: 0.36) { set(z, $0, aspect, free: false) } }
+                ForEach(loose, id: \.self) { z in EdgeHandle(zone: z, rect: free.rect(z), size: s, color: .orange, dashed: true, at: 0.64) { set(z, $0, aspect, free: true) } }
+            }
+            .frame(width: s.width, height: s.height)
+            .coordinateSpace(.named("pad"))
+            .clipShape(.rect(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.5)).allowsHitTesting(false))
+            HStack(spacing: 16) {
+                if !edges.isEmpty {
+                    Label { Text("With a key: \(millimetres(keyed, edges, mm)) mm") } icon: {
+                        RoundedRectangle(cornerRadius: 3).fill(.tint.opacity(0.18)).strokeBorder(.tint.opacity(0.6)).frame(width: 14, height: 10)
+                    }
+                }
+                if !loose.isEmpty {
+                    Label { Text("Without a key: \(millimetres(free, loose, mm)) mm") } icon: {
                         RoundedRectangle(cornerRadius: 3).fill(.orange.opacity(0.3)).strokeBorder(.orange, style: StrokeStyle(lineWidth: 1.2, dash: [3, 2])).frame(width: 14, height: 10)
                     }
                 }
@@ -500,45 +635,99 @@ private struct PadPicture: View {
         .accessibilityHidden(true)
     }
 
-    private func millimetres(_ percent: Double, _ mm: CGSize) -> Int { Int((percent / 100 * mm.width).rounded()) }
-    private func icon(_ what: String) -> String { (PadSlide(rawValue: what) ?? .off).icon }
-
-    /// Strook die ook zonder toets werkt, met een streepjeslijn op de grens.
-    private func strip(_ z: PadZone, _ s: CGSize, _ aspect: Double) -> some View {
-        let d = z == .left || z == .right ? s.width * freeWidth / 100 : s.height * PadGesture.height(freeWidth / 100, aspect: aspect)
-        let r = switch z {
-        case .left: CGRect(x: 0, y: 0, width: d, height: s.height)
-        case .right: CGRect(x: s.width - d, y: 0, width: d, height: s.height)
-        case .top: CGRect(x: 0, y: 0, width: s.width, height: d)
-        default: CGRect(x: 0, y: s.height - d, width: s.width, height: d)
-        }
-        let from = CGPoint(x: z == .left ? r.maxX : r.minX, y: z == .top ? r.maxY : r.minY)
-        let to = CGPoint(x: z == .right ? r.minX : r.maxX, y: z == .bottom ? r.minY : r.maxY)
-        return ZStack {
-            Path(r).fill(.orange.opacity(hud.touched == z ? 0.5 : 0.22))
-            Path { $0.move(to: from); $0.addLine(to: to) }.stroke(.orange, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
-        }
+    private func plan(_ s: CGSize, _ aspect: Double, _ width: Double, _ own: String, _ has: [PadZone: Bool]) -> Plan {
+        let p = PadGesture.Parts(width: width / 100, depth: PadSizes.depth(own, aspect: aspect))
+        var depth: [PadZone: CGFloat] = [:]
+        for z in PadSizes.zones { depth[z] = p.size(z, aspect: aspect) * (z == .left || z == .right ? s.width : s.height) }
+        return Plan(s: s, has: has, depth: depth, topCorners: cornerTop, bottomCorners: cornerBottom)
     }
 
-    private func cell(_ icon: String, _ z: PadZone) -> some View {
+    /// Eén rand versleept naar `part` van de breedte. De andere randen houden de maat die ze hadden.
+    private func set(_ z: PadZone, _ part: Double, _ aspect: Double, free: Bool) {
+        let p = PadGesture.Parts(width: (free ? freeWidth : width) / 100, depth: PadSizes.depth(free ? freeSizes : sizes, aspect: aspect))
+        var l: [PadZone: Double] = [:]
+        for e in PadSizes.zones { l[e] = p.size(e, aspect: aspect) * 100 / (e == .left || e == .right ? 1 : aspect) }
+        l[z] = min(PadSizes.range.upperBound, max(PadSizes.range.lowerBound, part * 100))
+        if free { freeSizes = PadSizes.raw(l) } else { sizes = PadSizes.raw(l) }
+    }
+
+    /// "14", of "6–14" als de randen verschillen.
+    private func millimetres(_ p: Plan, _ zones: [PadZone], _ mm: CGSize) -> String {
+        let v = zones.map { Int((p.size($0) / p.s.width * mm.width).rounded()) }
+        guard let a = v.min(), let b = v.max() else { return "0" }
+        return a == b ? "\(a)" : "\(a)–\(b)"
+    }
+    private func icon(_ what: String) -> String { (PadSlide(rawValue: what) ?? .off).icon }
+
+    private func cell(_ z: PadZone, _ icon: String, _ r: CGRect) -> some View {
         let lit = hud.touched == z, edge = z != .middle
         return ZStack {
             Rectangle().fill(lit ? AnyShapeStyle(.tint.opacity(0.5)) : edge ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.4)))
             if !icon.isEmpty { Image(systemName: icon).font(.system(size: 10)).foregroundStyle(lit ? .primary : .secondary) }
         }
-        .border(edge ? AnyShapeStyle(.tint.opacity(0.45)) : AnyShapeStyle(.clear), width: 1)
+        .frame(width: max(0, r.width), height: max(0, r.height))
+        .position(x: r.midX, y: r.midY)
+    }
+}
+
+/// De grens van één rand, met een greepje om hem te verslepen.
+private struct EdgeHandle: View {
+    let zone: PadZone, rect: CGRect, size: CGSize, color: Color, dashed: Bool
+    let at: CGFloat   // waar op de lijn het greepje zit; met en zonder toets naast elkaar
+    let set: (Double) -> Void
+
+    var body: some View {
+        let side = zone == .left || zone == .right
+        let x = zone == .left ? rect.maxX : rect.minX, y = zone == .top ? rect.maxY : rect.minY
+        ZStack {
+            Path { p in
+                if side { p.move(to: CGPoint(x: x, y: rect.minY)); p.addLine(to: CGPoint(x: x, y: rect.maxY)) } else { p.move(to: CGPoint(x: rect.minX, y: y)); p.addLine(to: CGPoint(x: rect.maxX, y: y)) }
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, dash: dashed ? [5, 3] : []))
+            .allowsHitTesting(false)
+            Capsule().fill(color).stroke(.white.opacity(0.8), lineWidth: 1)
+                .frame(width: side ? 6 : 26, height: side ? 26 : 6)
+                .padding(6).contentShape(.rect)   // ruimer te pakken dan je ziet
+                .pointerStyle(side ? .columnResize : .rowResize)
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("pad")).onChanged { g in
+                    let d = switch zone {
+                    case .left: g.location.x
+                    case .right: size.width - g.location.x
+                    case .top: g.location.y
+                    default: size.height - g.location.y
+                    }
+                    set(Double(d / size.width))
+                })
+                .position(x: side ? x : rect.minX + rect.width * at, y: side ? rect.minY + rect.height * at : y)
+        }
+        .frame(width: size.width, height: size.height)
     }
 }
 
 /// Je vinger op het plaatje. Eigen klok, zodat alleen de stip opnieuw getekend wordt; stopt met de pagina.
+/// Druk je het trackpad in, dan wordt de stip groter; elke klik geeft een kring die uitdijt.
 private struct FingerDot: View {
+    /// Laatste plek: bij een snelle tik is je vinger al weg voordat de klik komt.
+    private final class Last { var spot: PadReader.Spot?, at = Date.distantPast }
+    @State private var last = Last()
+
+    private func state(_ now: Date) -> (spot: PadReader.Spot, touching: Bool, down: Bool, age: Double)? {
+        let f = PadReader.shared.finger, age = PadReader.sinceClick
+        if let f { last.spot = f; last.at = now }
+        guard let spot = f ?? last.spot, f != nil || now.timeIntervalSince(last.at) < 0.6 && age < 0.4 else { return nil }
+        return (spot, f != nil, f != nil && PadReader.buttonDown, age)
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+            let now = state(t.date)   // hier lezen: een Canvas zonder nieuwe waarde tekent SwiftUI niet opnieuw
             Canvas { c, s in
-                guard let f = PadReader.shared.finger else { return }
-                let r = CGRect(x: f.x * s.width - 8, y: (1 - f.y) * s.height - 8, width: 16, height: 16)
-                c.fill(Path(ellipseIn: r), with: .color(f.works ? .green : .gray.opacity(0.7)))
-                c.stroke(Path(ellipseIn: r), with: .color(.white), lineWidth: 2)
+                guard let (f, touching, down, age) = now else { return }
+                func circle(_ r: CGFloat) -> Path { Path(ellipseIn: CGRect(x: f.x * s.width - r, y: (1 - f.y) * s.height - r, width: 2 * r, height: 2 * r)) }
+                if age < 0.4 { c.stroke(circle(10 + 60 * age), with: .color(.white.opacity(1 - age / 0.4)), lineWidth: 3) }
+                guard touching else { return }
+                c.fill(circle(down ? 12 : 8), with: .color(f.works ? .green : down ? .white : .gray.opacity(0.7)))
+                c.stroke(circle(down ? 12 : 8), with: .color(down ? .accentColor : .white), lineWidth: down ? 4 : 2)
             }
         }
         .allowsHitTesting(false)

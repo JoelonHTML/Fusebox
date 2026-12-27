@@ -9,9 +9,22 @@ enum PadShape: String, CaseIterable {
     case circle, tick, roof, zed
     case ess, ell, em, wave, before, after      // S, L, M, W, < en >
     case toRight, toLeft, up, down              // rechte strepen, op richting
+    case scribble                               // heen en weer krassen, elke keer anders mag
     case own1, own2, own3                       // zelf bedacht: alleen te herkennen aan je eigen voorbeelden
     static let basic: [PadShape] = [.circle, .tick, .roof, .zed], own: [PadShape] = [.own1, .own2, .own3]
     static let more = allCases.filter { !basic.contains($0) && !own.contains($0) }
+
+    /// Welke in Instellingen staan: alles wat iets doet, plus wat je zelf hebt toegevoegd.
+    static let shownKey = "padShapes"
+    static func shown(_ list: String) -> [PadShape] {
+        let mine = Set(list.split(separator: ",").compactMap { PadShape(rawValue: String($0)) })
+        return allCases.filter { mine.contains($0) || $0.action != .off }
+    }
+    static func show(_ s: PadShape, _ on: Bool, _ d: UserDefaults = .standard) {
+        var now = (d.string(forKey: shownKey) ?? "").split(separator: ",").map(String.init).filter { $0 != s.rawValue }
+        if on { now.append(s.rawValue) }
+        d.set(now.joined(separator: ","), forKey: shownKey)
+    }
     var isOwn: Bool { Self.own.contains(self) }
 
     /// Tekening voor in Instellingen, 0–1 vanaf linksboven; leeg = rond of eigen vorm.
@@ -27,6 +40,7 @@ enum PadShape: String, CaseIterable {
         case .wave: [(0, 0.05), (0.2, 0.95), (0.5, 0.3), (0.8, 0.95), (1, 0.05)]
         case .before: [(0.8, 0.05), (0.2, 0.5), (0.8, 0.95)]
         case .after: [(0.2, 0.05), (0.8, 0.5), (0.2, 0.95)]
+        case .scribble: [(0, 0.55), (0.2, 0.05), (0.2, 0.95), (0.42, 0.05), (0.42, 0.95), (0.64, 0.05), (0.64, 0.95), (0.86, 0.05), (1, 0.6)]
         case .toRight: [(0, 0.5), (1, 0.5), (0.7, 0.2), (1, 0.5), (0.7, 0.8)]
         case .toLeft: [(1, 0.5), (0, 0.5), (0.3, 0.2), (0, 0.5), (0.3, 0.8)]
         case .up: [(0.5, 1), (0.5, 0), (0.2, 0.3), (0.5, 0), (0.8, 0.3)]
@@ -66,22 +80,49 @@ enum PadShape: String, CaseIterable {
         return max(x1 - x0, y1 - y0) > 0.07
     }
 
-    /// `own`: eigen voorbeelden, al door `normal` gehaald.
-    static func match(_ points: [CGPoint], own: [(PadShape, [CGPoint])] = []) -> PadShape? {
+    /// `own`: eigen voorbeelden, al door `normal` gehaald. `used`: vormen die iets doen; van de andere wint je eigen tekening.
+    static func match(_ points: [CGPoint], own: [(PadShape, [CGPoint])] = [], used: Set<PadShape>? = nil) -> PadShape? {
         guard points.count > 3, points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }), bigEnough(points) else { return nil }
         let p = normal(points)
         guard p.count == n else { return nil }
-        return learned(p, own) ?? round(p) ?? straight(p, points) ?? cornered(p) ?? curved(p)
+        let mine = learned(p, own)
+        if let mine, mine.sure { return mine.shape }
+        if let s = round(p) ?? straight(p, points) ?? cornered(p), mine == nil || used?.contains(s) != false { return s }
+        return mine?.shape ?? curved(p) ?? (scribbled(p) ? .scribble : nil)
     }
 
-    private static func learned(_ p: [CGPoint], _ own: [(PadShape, [CGPoint])]) -> PadShape? {
-        var best: [PadShape: Double] = [:]
-        for (s, t) in own where t.count == n {
-            for q in [t, t.reversed()] { best[s] = min(best[s] ?? .infinity, zip(p, q).reduce(0) { $0 + dist($1.0, $1.1) } / Double(n)) }
+    /// Hoe ver twee tekeningen uit elkaar liggen als je ze rekbaar over elkaar legt: even sneller of langzamer, of een
+    /// uithaal die wat langer is, telt zo nauwelijks mee (dynamic time warping).
+    static func apart(_ a: [CGPoint], _ b: [CGPoint]) -> Double {
+        let band = 9
+        var row = [Double](repeating: .infinity, count: n + 1)
+        row[0] = 0
+        for i in 1...n {
+            var next = [Double](repeating: .infinity, count: n + 1)
+            for j in max(1, i - band)...min(n, i + band) { next[j] = dist(a[i - 1], b[j - 1]) + min(row[j], row[j - 1], next[j - 1]) }
+            row = next
         }
-        let order = best.sorted { $0.value < $1.value }
-        guard let first = order.first, first.value < 0.1, order.count == 1 || order[1].value > first.value * 1.2 else { return nil }
-        return first.key
+        return row[n] / Double(n)
+    }
+
+    /// Zoveel lijn op zo'n klein stuk is krabbelen. Een M is ongeveer 3,5 keer zo lang als hij groot is.
+    private static func scribbled(_ p: [CGPoint]) -> Bool { length(p) > 3.75 }
+
+    private static func learned(_ p: [CGPoint], _ own: [(PadShape, [CGPoint])]) -> (shape: PadShape, sure: Bool)? {
+        func gap(_ a: [CGPoint], _ b: [CGPoint]) -> Double { min(apart(a, b), apart(a, b.reversed())) }
+        var order: [(shape: PadShape, gap: Double, limit: Double, messy: Bool)] = []
+        for (s, list) in Dictionary(grouping: own.filter { $0.1.count == n }, by: \.0) {
+            let t = list.map(\.1)
+            // Zo slordig als je voorbeelden onderling zijn, mag een nieuwe ook zijn. Echt andere vormen beginnen rond 0,28.
+            var spread = 0.0
+            for i in t.indices { for j in t.indices where j > i { spread = max(spread, gap(t[i], t[j])) } }
+            order.append((s, t.map { gap(p, $0) }.min() ?? .infinity, min(0.2, max(0.12, spread * 1.15)), t.contains(where: scribbled)))
+        }
+        order.sort { $0.gap < $1.gap }
+        if let first = order.first, first.gap < first.limit, order.count == 1 || order[1].gap > first.gap * 1.2 { return (first.shape, first.gap < 0.085) }
+        // Een krabbel is elke keer anders: dan telt dát je krabbelt. Meer dan één geleerd: de best passende.
+        guard scribbled(p) else { return nil }
+        return order.first(where: \.messy).map { ($0.shape, false) }
     }
 
     /// Rond: de lijn loopt bijna helemaal om het midden heen, steeds dezelfde kant op en nergens dicht bij het midden.
@@ -243,14 +284,27 @@ extension PadShape {
             precondition(match(draw(line, size: 0.4)) == s && match(draw(line, size: 0.12)) == nil, "streep \(s); een kort veegje niet")
         }
         precondition(match(draw([(0, 0), (1, 1)], size: 0.4)) == nil, "schuine streep is niets")
-        for s in more where !s.outline.isEmpty && ![PadShape.toRight, .toLeft, .up, .down].contains(s) {
+        for s in more where !s.outline.isEmpty && ![PadShape.toRight, .toLeft, .up, .down, .scribble].contains(s) {
             for tilt in [-0.12, 0, 0.12] {
                 let c = s.outline.map { ($0.0, 1 - $0.1) }
                 precondition(match(draw(c, tilt: tilt)) == s && match(draw(c.reversed(), tilt: tilt)) == s, "\(s) \(tilt)")
             }
         }
         precondition(match(draw(ring(12), size: 0.05)) == nil && match([]) == nil && match(Array(repeating: CGPoint(x: 0, y: 0), count: 9)) == nil, "te klein")
-        precondition(match(draw([(0, 0), (1, 0), (1, 1), (0.5, 0.2), (0, 1), (0.2, 0.5)])) == nil, "gekrabbel")
+        precondition([nil, .scribble].contains(match(draw([(0, 0), (1, 0), (1, 1), (0.5, 0.2), (0, 1), (0.2, 0.5)]))), "gekrabbel is geen gewone vorm")
+        // Krabbels: elke keer een ander aantal halen, een andere hoogte en scheef
+        func scratch(_ strokes: Int, _ low: Double) -> [(Double, Double)] {
+            (0...strokes).map { i in
+                let y: Double = i % 2 == 0 ? low * Double(i % 3) : 1 - low * Double(i % 4)
+                return (Double(i) / Double(strokes), y)
+            }
+        }
+        let taught = [8, 9, 10].map { (PadShape.own2, normal(draw(scratch($0, 0.1)))) }
+        for k in 7...14 { for tilt in [-0.4, 0, 0.4] {
+            let c = draw(scratch(k, 0.12), tilt: tilt)
+            precondition(match(c) == .scribble && match(c, own: taught) == .own2, "krabbel \(k) \(tilt)")
+        } }
+        precondition(match(draw(ring(12)), own: taught) == .circle && match(draw([(0, 0.4), (0.35, 0), (1, 0.95)]), own: taught) == .tick, "krabbel geleerd, rest blijft")
         precondition(match(draw([(1, 1), (0, 1), (1, 0), (0, 0)])) == .ess, "een hoekige S is geen Z")
         // Eigen voorbeeld: een trap hoort nergens bij, tot je hem leert
         let stairs = [(0.0, 0.0), (0.33, 0.0), (0.33, 0.5), (0.66, 0.5), (0.66, 1.0), (1.0, 1.0)]
