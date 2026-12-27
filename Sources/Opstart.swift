@@ -301,7 +301,7 @@ enum DiskScan {
     /// Opgeven of annuleren (pagina verlaten) stopt ook het werk zelf; alleen een draad die op macOS wacht blijft hangen.
     static func watched<T: Sendable>(within: Double, _ work: @escaping @Sendable (_ tick: () -> Void) -> T) async -> T? {
         let (stream, out) = AsyncStream.makeStream(of: T?.self, bufferingPolicy: .bufferingOldest(1))
-        let last = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+        let last = OSAllocatedUnfairLock(initialState: SuspendingClock.now)   // telt slaapstand van de Mac niet mee
         let job = Task.detached(priority: .utility) {
             out.yield(work { last.withLock { $0 = .now } })
             out.finish()
