@@ -190,6 +190,14 @@ public class CheckupAnalysisTests
             Assert.Equal(2, d.Files.Count);
             Assert.Same(DayLoader.Load(Day, dir).Minutes, d.Minutes);   // unchanged file: same parsed list
             Assert.Empty(DayLoader.Load(Day.AddDays(-1), dir).Minutes);
+            // A one-off period stores nothing, minutes only leaves the apps alone, and a week later the apps have left the cache
+            File.Copy(CsvLog.FileFor(Day, "apps", dir), CsvLog.FileFor(Day.AddDays(7), "apps", dir));
+            Assert.NotSame(DayLoader.Load(Day.AddDays(7), dir, keep: false).Apps, DayLoader.Load(Day.AddDays(7), dir, keep: false).Apps);
+            Assert.Empty(DayLoader.Load(Day, dir, minutesOnly: true).Apps);
+            Assert.Same(d.Apps, DayLoader.Load(Day, dir).Apps);
+            DayLoader.Load(Day.AddDays(7), dir);
+            Assert.NotSame(d.Apps, DayLoader.Load(Day, dir).Apps);
+            Assert.Same(d.Minutes, DayLoader.Load(Day, dir).Minutes);
         }
         finally { Directory.Delete(dir, true); }
     }

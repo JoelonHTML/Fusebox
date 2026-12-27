@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Fusebox.Core.Checkup;
 using static Fusebox.Core.Strings;
 
 namespace Fusebox.Core.Logbook;
@@ -56,7 +57,7 @@ public static class LogCsv
     public const string Header = "tijd,niveau,soort,programma,detail\n";
     static readonly CultureInfo C = CultureInfo.InvariantCulture;
 
-    static string Clean(string s) => s.Replace(',', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+    static string Clean(string s, char sep = ',') => s.Replace(',', ' ').Replace(sep, ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
 
     public static string Line(LogEvent e) =>
         $"{CsvLog.Stamp(e.Time)},{e.Level.ToString(C)},{Clean(e.Kind)},{Clean(e.Program)},{Clean(e.Detail)}\n";
@@ -83,7 +84,27 @@ public static class LogCsv
         return list;
     }
 
-    /// <summary>The log lines of the days from <paramref name="from"/> to <paramref name="to"/>, oldest first.</summary>
+    /// <summary>
+    /// One power loss = one line: at the next start Windows writes both Kernel-Power 41 and EventLog 6008, seconds apart. An unexpected restart
+    /// within 5 minutes of the one before is left out. <paramref name="events"/> oldest first.
+    /// </summary>
+    public static List<LogEvent> OneRestart(IEnumerable<LogEvent> events)
+    {
+        var list = new List<LogEvent>();
+        DateTime? last = null;
+        foreach (var e in events)
+        {
+            if (e.Kind == LogKinds.Unexpected)
+            {
+                if (last is { } l && (e.Time - l).TotalMinutes <= 5) continue;
+                last = e.Time;
+            }
+            list.Add(e);
+        }
+        return list;
+    }
+
+    /// <summary>The log lines of the days from <paramref name="from"/> to <paramref name="to"/>, oldest first, one line per unexpected restart.</summary>
     public static List<LogEvent> Read(DateTime from, DateTime to, string? dir = null)
     {
         var all = new List<LogEvent>();
@@ -92,22 +113,30 @@ public static class LogCsv
             try
             {
                 var f = CsvLog.FileFor(d, Prefix, dir);
-                if (File.Exists(f)) all.AddRange(Parse(File.ReadAllText(f)));
+                CsvLog.WritePending(f);
+                if (File.Exists(f)) all.AddRange(Parse(DayLoader.ReadShared(f)));
             }
             catch { }
         }
-        return all.Where(e => e.Time >= from && e.Time <= to).OrderBy(e => e.Time).ToList();
+        return OneRestart(all.Where(e => e.Time >= from && e.Time <= to).OrderBy(e => e.Time));
     }
 
     /// <summary>The export: the log lines with readable text in the language of the app, plus the fixed id for spreadsheets.</summary>
     public const string ExportHeader = "tijd,niveau,soort,wat,programma,detail\n";
 
-    public static string Export(IEnumerable<LogEvent> events)
+    public static string Export(IEnumerable<LogEvent> events, char sep = ',')
     {
-        var sb = new StringBuilder(ExportHeader);
+        var sb = new StringBuilder(ExportHeader.Replace(',', sep));
         foreach (var e in events)
-            sb.Append(CsvLog.Stamp(e.Time)).Append(',').Append(e.Level switch { >= 2 => "probleem", 1 => "let op", _ => "info" }).Append(',')
-              .Append(Clean(e.Kind)).Append(',').Append(Clean(LogKinds.Text(e.Kind))).Append(',').Append(Clean(e.Program)).Append(',').Append(Clean(e.Detail)).Append('\n');
+            sb.Append(CsvLog.Stamp(e.Time)).Append(sep).Append(e.Level switch { >= 2 => "probleem", 1 => "let op", _ => "info" }).Append(sep)
+              .Append(Clean(e.Kind, sep)).Append(sep).Append(Clean(LogKinds.Text(e.Kind), sep)).Append(sep).Append(Clean(e.Program, sep)).Append(sep).Append(Clean(e.Detail, sep)).Append('\n');
         return sb.ToString();
     }
+
+    /// <summary>What Excel expects in this Windows region when a CSV is double-clicked: ';' with the region's decimal sign (nl, de, fr, es), or ',' with a dot.</summary>
+    public static (char Sep, string Dec) Excel(CultureInfo region) =>
+        region.TextInfo.ListSeparator.Trim() == ";" ? (';', region.NumberFormat.NumberDecimalSeparator) : (',', ".");
+
+    /// <summary>An exported CSV as bytes: UTF-8 with a BOM, otherwise Excel shows accents and arrows wrong.</summary>
+    public static byte[] ExcelBytes(string csv) => [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(csv)];
 }

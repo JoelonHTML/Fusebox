@@ -268,7 +268,8 @@ public sealed class ReportPdf
         return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * exp;
     }
 
-    /// <summary>X ticks for a time axis in minutes since <paramref name="from"/>: every 3 hours ("15:00") up to 1.5 days, else every midnight ("Tue 17").</summary>
+    /// <summary>X ticks for a time axis in minutes since <paramref name="from"/>: every 3 hours ("15:00") up to 1.5 days, else midnights ("Tue 17"), at most
+    /// about ten so the labels don't run into each other.</summary>
     public static List<(double X, string Label)> TimeTicks(DateTime from, DateTime to)
     {
         var list = new List<(double, string)>();
@@ -279,8 +280,23 @@ public sealed class ReportPdf
                 if (t >= from) list.Add(((t - from).TotalMinutes, t.ToString("HH:mm", CultureInfo.InvariantCulture)));
         }
         else
-            for (var t = from.Date; t <= to; t = t.AddDays(1))
+        {
+            int step = Math.Max(1, (int)Math.Ceiling((to - from).TotalDays / 10));
+            for (var t = from.Date; t <= to; t = t.AddDays(step))
                 if (t >= from) list.Add(((t - from).TotalMinutes, t.ToString("ddd d", c)));
+        }
+        return list;
+    }
+
+    /// <summary>Points per minute, oldest first: a NaN where nothing was measured for more than <paramref name="maxGap"/> minutes (PC off or asleep), so the graph shows a gap.</summary>
+    public static List<(double X, double Y)> Gaps(IEnumerable<(double X, double Y)> pts, double maxGap = 5)
+    {
+        var list = new List<(double X, double Y)>();
+        foreach (var p in pts)
+        {
+            if (list.Count > 0 && p.X - list[^1].X > maxGap) list.Add(((p.X + list[^1].X) / 2, double.NaN));
+            list.Add(p);
+        }
         return list;
     }
 

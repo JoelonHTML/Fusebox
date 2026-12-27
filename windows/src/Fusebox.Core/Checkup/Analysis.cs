@@ -9,12 +9,24 @@ public sealed record DayData(DateTime Day, List<CsvLog.Minute> Minutes, List<App
     public static DayData Empty(DateTime day) => new(day, [], [], [], []);
 }
 
-/// <summary>Reads the day files of one folder; results are cached by file modification time and size (§5.3: normally only today is re-read).</summary>
+/// <summary>
+/// Reads the day files of one folder; results are cached by file modification time and size (§5.3: normally only today is re-read). The cache
+/// holds what the Checkup periods need, counted back from the day being read: two weeks of minutes, one week of apps and peaks.
+/// </summary>
 public static class DayLoader
 {
     static readonly Dictionary<string, (DateTime Stamp, long Len, object Value)> cache = [];
 
-    public static DayData Load(DateTime day, string? dir = null)
+    static void Forget(string prefix, DateTime before)
+    {
+        lock (cache)
+            foreach (var p in cache.Keys)
+                if (Path.GetFileName(p) is var name && name.StartsWith(prefix + "-", StringComparison.Ordinal) && CsvLog.DayOf(name) < before) cache.Remove(p);
+    }
+
+    /// <param name="keep">False for a one-off long period (the program log report): nothing new stays in memory.</param>
+    /// <param name="minutesOnly">Leaves the apps and peaks files alone (their lists stay empty).</param>
+    public static DayData Load(DateTime day, string? dir = null, bool keep = true, bool minutesOnly = false)
     {
         var files = new List<LogFile>();
         List<T> Read<T>(string prefix, Func<string, List<T>> parse)
@@ -29,14 +41,16 @@ public static class DayLoader
                 lock (cache)
                     if (cache.TryGetValue(path, out var c) && c.Stamp == fi.LastWriteTimeUtc && c.Len == fi.Length) return (List<T>)c.Value;
                 var value = parse(ReadShared(path));
+                if (!keep) return value;
                 lock (cache) cache[path] = (fi.LastWriteTimeUtc, fi.Length, value);
+                Forget(prefix, day.Date.AddDays(prefix == "meterkast" ? -13 : -6));
                 return value;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
         }
         var minutes = Read("meterkast", CsvLog.ReadMinutes);
-        var apps = Read("apps", AppsLog.Parse);
-        var peaks = Read("peaks", PeakWatch.Parse);
+        var apps = minutesOnly ? [] : Read("apps", AppsLog.Parse);
+        var peaks = minutesOnly ? [] : Read("peaks", PeakWatch.Parse);
         return new(day.Date, minutes, apps, peaks, files);
     }
 
@@ -50,7 +64,8 @@ public static class DayLoader
     }
 
     public static List<DayData> LoadDays(Period p, DateTime now, string? dir = null) => Periods.Days(p).Select(d => Load(now.Date.AddDays(-d), dir)).ToList();
-    public static List<DayData> LoadPrevious(Period p, DateTime now, string? dir = null) => Periods.PrevDays(p).Select(d => Load(now.Date.AddDays(-d), dir)).ToList();
+    /// <summary>The period before it, for the score only: minutes, no apps or peaks.</summary>
+    public static List<DayData> LoadPrevious(Period p, DateTime now, string? dir = null) => Periods.PrevDays(p).Select(d => Load(now.Date.AddDays(-d), dir, minutesOnly: true)).ToList();
 }
 
 /// <summary>Counts of the main log (§5.4 constants) and the score formula (§5.5).</summary>

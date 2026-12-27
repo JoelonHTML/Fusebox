@@ -46,12 +46,15 @@ public static class AppsLog
     {
         var t = CsvTable.Parse(csv, Header);
         var rows = new List<Row>(t.Rows.Count);
+        // The same few names every minute: one string each, not one per row
+        var names = new Dictionary<string, string>();
+        string One(string s) => names.TryGetValue(s, out var known) ? known : names[s] = s;
         foreach (var r in t.Rows)
         {
             if (!t.Time(r, out var time)) continue;
             double cpu = t.Num(r, "cpu_pct");
             if (!double.IsFinite(cpu)) continue;
-            rows.Add(new Row(time, t.Text(r, "app"), t.Text(r, "soort"), cpu, Z(t.Num(r, "geheugen_gb")), Z(t.Num(r, "energie_w")),
+            rows.Add(new Row(time, One(t.Text(r, "app")), One(t.Text(r, "soort")), cpu, Z(t.Num(r, "geheugen_gb")), Z(t.Num(r, "energie_w")),
                 Z(t.Num(r, "gpu_pct")), Z(t.Num(r, "mac_energie_w"))));
         }
         return rows;
