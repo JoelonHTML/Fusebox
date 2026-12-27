@@ -50,10 +50,16 @@ enum SpeedCurve {
         return Double(min(max(i, 1), r.count / 2)) * step
     }
 
-    /// Vlak: de laatste twee seconden schelen minder dan `within`.
-    static func isFlat(_ s: [SpeedSample], within: Double) -> Bool {
-        guard let end = s.last?.t, end >= 2, let a = rate(s, end - 2, end - 1), let b = rate(s, end - 1, end), max(a, b) > 0 else { return false }
-        return abs(a - b) / max(a, b) < within
+    /// Vlak: de laatste twee seconden schelen minder dan `within`, en er zat sinds de aanloop geen hapering in.
+    static func isFlat(_ s: [SpeedSample], within: Double, nic: Bool = false) -> Bool {
+        guard let end = s.last?.t, end >= 2, let a = rate(s, end - 2, end - 1, nic: nic), let b = rate(s, end - 1, end, nic: nic), max(a, b) > 0 else { return false }
+        return abs(a - b) / max(a, b) < within && (SpeedMath.variation(rates(s, from: rampEnd(s, nic: nic), nic: nic)) ?? 0) < 0.1
+    }
+
+    /// Gemiddelde van de middelste helft: één hapering of piek bepaalt de uitslag niet.
+    static func typical(_ v: [Double]) -> Double? {
+        let s = v.sorted(), cut = s.count / 4
+        return SpeedMath.mean(Array(s.dropFirst(cut).dropLast(cut)))
     }
 
     /// Aandeel nuttige bytes in wat de kaart telt (kopregels eraf): gemeten tijdens de download, waar de app-telling precies is.
@@ -72,10 +78,10 @@ enum SpeedCurve {
         let from = rampEnd(s, nic: useNic)
         let scale = useNic ? payload : 1
         guard let raw = rate(s, from, end, nic: useNic) else { return nil }
-        let mbit = raw * scale
+        let steps = rates(s, from: from, nic: useNic).map { $0 * scale }
+        let mbit = typical(steps) ?? raw * scale
         // Stilgevallen: de laatste twee seconden nog geen twintigste van wat het was
         guard mbit > 0.05, let tail = rate(s, max(from, end - 2), end), tail > first / 20 else { return nil }
-        let steps = rates(s, from: from, nic: useNic).map { $0 * scale }
         let seconds = zip(steps, steps.dropFirst()).map { ($0 + $1) / 2 }
         let during = rate(s, from, end, nic: true).map { max(0, $0 * payload - first) } ?? 0
         // Tijdens een upload is het verschil deels buffer: dan telt alleen wat er vooraf al liep
@@ -99,6 +105,9 @@ enum SpeedCurve {
         // Upload: de app springt (buffers), de kaart is vlak
         let up = result(line(6, { Int($0 * 10) % 10 < 5 ? 150 : 50 }, nic: { _ in 100 / 0.95 }), upload: true, payload: 0.95, background: 0, busy: [])!
         precondition(abs(up.mbit - 100) < 1 && up.peak < 102 && up.busy == nil, "upload volgens de kaart \(up)")
+        // Eén hapering van een halve seconde: nog niet klaar, en de uitslag blijft de gewone snelheid
+        let hiccup = line(6, { (3.0...3.5).contains($0) ? 10 : 100 }, nic: { _ in 0 })
+        precondition(!isFlat(hiccup, within: 0.03) && abs(result(hiccup, upload: false, payload: 0.95, background: 0, busy: [])!.mbit - 100) < 0.5, "hapering")
         // Kaart telt niet mee of telt veel ander verkeer: dan de app
         precondition(abs(result(line(6, { _ in 100 }, nic: { _ in 0 }), upload: true, payload: 0.95, background: 0, busy: [])!.mbit - 100) < 0.1, "kaart doet niet mee")
         precondition(abs(result(line(6, { _ in 100 }, nic: { _ in 300 }), upload: true, payload: 0.95, background: 0, busy: [])!.mbit - 100) < 0.1, "ander verkeer")
@@ -300,7 +309,7 @@ enum SpeedTest {
                 shown = t
                 await report(upload, SpeedCurve.rate(samples, max(0, t - 1), t, nic: upload && s.nic != nil), 0.5 * min(1, t / kind.maxSecs) + (upload ? 0.5 : 0), meter.count)
             }
-            if meter.finished || t >= kind.maxSecs || (t >= kind.minSecs && t - lastAdd >= 2 && SpeedCurve.isFlat(samples, within: 0.03)) { break }
+            if meter.finished || t >= kind.maxSecs || (t >= kind.minSecs && t - lastAdd >= 2 && SpeedCurve.isFlat(samples, within: 0.03, nic: upload && s.nic != nil)) { break }
         }
         pinger.cancel(); meter.shutdown()
         return (samples, await pinger.value, meter.error)
