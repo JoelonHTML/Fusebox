@@ -8,7 +8,7 @@ import IOKit
 struct AppUsage: Identifiable {
     enum Kind: String { case app = "app", background = "achtergrond", macos = "macos" }
     let id: String            // app-bundelpad of procesnaam
-    let name: String          // wat de gebruiker ziet: "Chrome", "Spotlight (zoeken)"
+    let name: String          // vaste (Engelse) naam: "Chrome", "Spotlight (search)"; logs, vergelijkingen en AppRef gebruiken deze
     let explanation: String   // korte uitleg in gewone taal (leeg voor gewone apps)
     let kind: Kind
     var pids: [pid_t]
@@ -23,7 +23,25 @@ struct AppUsage: Identifiable {
     var started: Date?                    // vroegste start van de processen in deze groep
     var efficient = false                 // efficiëntiemodus: alle processen in de achtergrondstand
     var canStop: Bool { kind != .macos && pids.first.map { $0 > 0 } == true && id != AppUsage.selfID }
-    var runningApp: NSRunningApplication? { pids.lazy.compactMap { NSRunningApplication(processIdentifier: $0) }.first { $0.activationPolicy == .regular } }
+    /// Naam op het scherm: vertaald voor onderdelen van macOS, anders gelijk aan `name`.
+    var title: String { kind == .app ? name : AppMonitor.title(name) }
+
+    /// De app zelf, niet een andere app die in dezelfde groep valt (door deze app gestart): die mag "Stop" nooit raken.
+    /// Een groep zonder herkenbaar hoofdprogramma: de gewone app die het eerst startte.
+    var runningApp: NSRunningApplication? {
+        let mains = pids.lazy.filter { Self.isMain(AppMonitor.path($0), of: id) }.compactMap { NSRunningApplication(processIdentifier: $0) }
+        if let m = mains.first(where: { $0.activationPolicy == .regular }) { return m }
+        let regular = pids.compactMap { NSRunningApplication(processIdentifier: $0) }.filter { $0.activationPolicy == .regular }
+        // Menubalk-app die een gewone app startte: dan de menubalk-app zelf
+        if !regular.isEmpty, let m = mains.first(where: { $0.activationPolicy == .accessory }) { return m }
+        return regular.min { ($0.launchDate ?? .distantFuture) < ($1.launchDate ?? .distantFuture) }
+    }
+
+    /// Is dit het hoofdprogramma van app-bundel `id` (direct in Contents/MacOS), en geen hulpje of andere app?
+    static func isMain(_ path: String, of id: String) -> Bool {
+        let dir = id + "/Contents/MacOS/"
+        return id.hasSuffix(".app") && path.hasPrefix(dir) && !path.dropFirst(dir.count).contains("/")
+    }
 
     static let selfID = Bundle.main.bundlePath
     /// gpu_pct en mac_energie_w (som van alle processen die minuut) sinds de app-pagina; oudere logs missen ze.
@@ -40,12 +58,12 @@ enum Efficiency {
     /// geeft voor andere processen altijd 0 (gemeten op macOS 26), en de prioriteit zelf (4) haalt App Nap ook: dus deze vlag.
     private static let extBG: UInt32 = 0x10000
 
-    private static func info(_ pid: pid_t) -> proc_bsdinfo? {
+    static func info(_ pid: pid_t) -> proc_bsdinfo? {
         var bi = proc_bsdinfo()
         return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bi, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 ? bi : nil
     }
 
-    static func isOn(_ pid: pid_t) -> Bool { info(pid).map { $0.pbi_flags & extBG != 0 } ?? false }
+    static func isOn(_ bi: proc_bsdinfo?) -> Bool { bi.map { $0.pbi_flags & extBG != 0 } ?? false }
 
     static func allowed(_ app: AppUsage) -> Bool { allowed(id: app.id, name: app.name, canStop: app.canStop) }
 
@@ -57,7 +75,8 @@ enum Efficiency {
     /// Zet of wist de achtergrondstand voor de processen van deze gebruiker (andere slaat het over). true = allemaal gelukt.
     static func set(_ pids: [pid_t], on: Bool) -> Bool {
         let own = pids.filter { info($0)?.pbi_uid == getuid() }
-        return !own.isEmpty && own.allSatisfy { setpriority(PRIO_DARWIN_PROCESS, id_t($0), on ? PRIO_DARWIN_BG : 0) == 0 }
+        // Eerst allemaal, dan pas oordelen; een proces dat net gestopt is (ESRCH) is geen fout
+        return !own.isEmpty && own.map { setpriority(PRIO_DARWIN_PROCESS, id_t($0), on ? PRIO_DARWIN_BG : 0) == 0 || errno == ESRCH }.allSatisfy { $0 }
     }
 
     static func selfTest() {
@@ -75,8 +94,12 @@ enum Efficiency {
 /// `measure` (en alles wat het bijhoudt) draait op `Meter.work`; alleen `apps` is van de hoofdthread.
 final class AppMonitor: ObservableObject {
     @Published var apps: [AppUsage] = []      // hoogste processor eerst; gezet door Meter
-    private var last: [pid_t: (cpu: UInt64, energy: UInt64, rd: UInt64, wr: UInt64, gpu: UInt64)] = [:]
+    /// Tellers van een proces sinds zijn start.
+    struct Counters: Equatable { var cpu: UInt64 = 0, energy: UInt64 = 0, rd: UInt64 = 0, wr: UInt64 = 0, gpu: UInt64 = 0 }
+    private var last: [pid_t: Counters] = [:]
     private var lastTime = DispatchTime.now()
+    private var lastAbs: UInt64?              // mach_absolute_time van de vorige meting (nil = nog geen meting)
+    private var lastTicks: [UInt32] = []      // processortellers van de hele Mac bij de vorige meting
     private var info: [pid_t: (key: String, own: String, owner: pid_t, ownerPath: String)] = [:]
     private var names: [String: (name: String, explanation: String, kind: AppUsage.Kind, icon: NSImage?)] = [:]
     private let cores = Double(ProcessInfo.processInfo.activeProcessorCount)
@@ -96,7 +119,8 @@ final class AppMonitor: ObservableObject {
     init(network: Bool = false, netMaxAge: Double = 10) { self.network = network; self.netMaxAge = netMaxAge }
 
     /// Eén meting; percentages gelden voor de tijd sinds de vorige aanroep.
-    /// `totalCPU`/`totalMemGB` (van de hele Mac) bepalen de restpost "macOS zelf".
+    /// De restpost "macOS zelf" = de hele Mac min de som. De processor van de hele Mac telt deze meter zelf, over precies
+    /// dezelfde tijd als de apps; `totalCPU` geldt alleen bij de eerste meting.
     func measure(totalCPU: Double, totalMemGB: Double) -> [AppUsage] {
         let now = DispatchTime.now()
         let dt = Double(now.uptimeNanoseconds - lastTime.uptimeNanoseconds) / 1e9
@@ -107,8 +131,11 @@ final class AppMonitor: ObservableObject {
         pids = Array(pids.prefix(Int(max(count, 0))))
 
         var groups: [String: AppUsage] = [:]
-        var seen: [pid_t: (cpu: UInt64, energy: UInt64, rd: UInt64, wr: UInt64, gpu: UInt64)] = [:]
-        let nowAbs = mach_absolute_time(), nowDate = Date()
+        var seen: [pid_t: Counters] = [:], mainEfficient: [String: Bool] = [:]
+        let nowAbs = mach_absolute_time(), nowDate = Date()   // na proc_listallpids: elk proces in de lijst startte ervoor
+        let ticks = Self.cpuTicks(), wholeCPU = Self.busyPct(lastTicks, ticks) ?? totalCPU
+        let prevAbs = lastAbs
+        lastTicks = ticks; lastAbs = nowAbs
         if network { pollNet() }
         let gpuNs = Self.gpuTimes()
         for pid in pids where pid > 0 {
@@ -119,10 +146,10 @@ final class AppMonitor: ObservableObject {
             guard ok == 0 else { continue } // niet van ons: telt mee in "macOS zelf"
             let cpuNs = UInt64(Double(ri.ri_user_time + ri.ri_system_time) * tick)
             let gpuTotal = gpuNs[pid] ?? 0
-            seen[pid] = (cpuNs, ri.ri_energy_nj, ri.ri_diskio_bytesread, ri.ri_diskio_byteswritten, gpuTotal)
+            seen[pid] = Counters(cpu: cpuNs, energy: ri.ri_energy_nj, rd: ri.ri_diskio_bytesread, wr: ri.ri_diskio_byteswritten, gpu: gpuTotal)
             let key = identity(pid)
             let meta = describe(key: key, pid: pid)
-            let prev = last[pid]
+            let prev = Self.previous(last[pid], started: ri.ri_proc_start_abstime, lastMeasure: prevAbs)
             // Teller lager dan vorige keer (pid hergebruikt / exec): als nieuw proces behandelen, niet laten omslaan
             func delta(_ a: UInt64, _ b: UInt64) -> Double { a >= b ? Double(a - b) : 0 }
             let cpu = prev.map { dt > 0 ? delta(cpuNs, $0.cpu) / 1e9 / dt / cores * 100 : 0 } ?? 0
@@ -132,10 +159,14 @@ final class AppMonitor: ObservableObject {
             let gpu = prev.map { dt > 0 ? delta(gpuTotal, $0.gpu) / 1e9 / dt * 100 : 0 } ?? 0
             var ti = proc_taskinfo()
             let threads = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, Int32(MemoryLayout<proc_taskinfo>.size)) > 0 ? Int(ti.pti_threadnum) : 0
-            let start = nowDate.addingTimeInterval(-Double(nowAbs &- ri.ri_proc_start_abstime) * tick / 1e9)
+            // Starttijd van de kernel; mach-tijd staat stil in slaapstand (dan leek een app dagen korter open) en is alleen terugval
+            let bi = Efficiency.info(pid)
+            let start = bi.map { Date(timeIntervalSince1970: Double($0.pbi_start_tvsec) + Double($0.pbi_start_tvusec) / 1e6) }
+                ?? nowDate.addingTimeInterval(-Double(nowAbs &- ri.ri_proc_start_abstime) * tick / 1e9)
             let mem = Double(ri.ri_phys_footprint) / 1_073_741_824
             let net = netRate[pid] ?? (0, 0)
-            let bg = Efficiency.isOn(pid)
+            let bg = Efficiency.isOn(bi)
+            if let own = info[pid]?.own, AppUsage.isMain(own, of: key) { mainEfficient[key] = (mainEfficient[key] ?? true) && bg }
             if var g = groups[key] {
                 g.pids.append(pid); g.efficient = g.efficient && bg; g.cpu += cpu; g.memGB += mem; g.energyW += watt
                 g.diskRead += rd; g.diskWrite += wr; g.netIn += net.0; g.netOut += net.1; g.gpu += gpu
@@ -149,15 +180,48 @@ final class AppMonitor: ObservableObject {
         }
         last = seen
         info = info.filter { seen[$0.key] != nil }
+        // Namen en iconen van gestopte programma's opruimen; met wat ruimte, zodat kortlevende hulpjes niet steeds opnieuw worden opgezocht
+        if names.count > groups.count + 100 { names = names.filter { groups[$0.key] != nil } }
+        // Het hoofdprogramma bepaalt of de efficiëntiemodus aan staat: een nieuw hulpproces van macOS (tabblad) heeft hem nog niet
+        for (key, on) in mainEfficient { groups[key]?.efficient = on }
 
         // Wat we niet zelf konden meten (WindowServer, kernel, root-processen) = totaal min de som
         let measuredCPU = groups.values.reduce(0) { $0 + $1.cpu }, measuredMem = groups.values.reduce(0) { $0 + $1.memGB }
         groups["macos"] = AppUsage(id: "macos", name: "macOS itself", explanation: L("Drawing the screen, the kernel and system services only macOS is allowed to measure"),
-                                   kind: .macos, pids: [], cpu: max(totalCPU - measuredCPU, 0), memGB: max(totalMemGB - measuredMem, 0),
-                                   energyW: 0, icon: NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil))
+                                   kind: .macos, pids: [], cpu: max(wholeCPU - measuredCPU, 0), memGB: max(totalMemGB - measuredMem, 0),
+                                   energyW: 0, icon: Self.appleIcon)
         // nettop ziet ook root-processen: dat verkeer hoort bij "macOS zelf"
         for (pid, n) in netRate where seen[pid] == nil { groups["macos"]?.netIn += n.0; groups["macos"]?.netOut += n.1 }
         return groups.values.sorted { $0.cpu == $1.cpu ? $0.memGB > $1.memGB : $0.cpu > $1.cpu }
+    }
+
+    // Eén keer gemaakt en gedeeld: elke NSImage per proces kost geheugen (getekend ~6 kB)
+    private static let appleIcon = NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil)
+    private static let gearIcon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+    private static let terminalIcon = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+
+    /// Tellers om vanaf te rekenen. Gestart na de vorige meting: vanaf nul, dan telt alles wat het sindsdien deed mee.
+    /// Al eerder gestart maar niet eerder gezien: nil (we weten niet wanneer het dat verbruikte).
+    static func previous(_ prev: Counters?, started: UInt64, lastMeasure: UInt64?) -> Counters? {
+        if let l = lastMeasure, started > l { return Counters() }
+        return prev
+    }
+
+    /// Processortellers van de hele Mac: user, system, idle, nice.
+    private static let host = mach_host_self()
+    private static func cpuTicks() -> [UInt32] {
+        var load = host_cpu_load_info()
+        var n = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.stride / MemoryLayout<integer_t>.stride)
+        let ok = withUnsafeMutablePointer(to: &load) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &n) } }
+        let t = load.cpu_ticks
+        return ok == KERN_SUCCESS ? [t.0, t.1, t.2, t.3] : []
+    }
+
+    /// % bezig tussen twee tellerstanden (ze mogen rondlopen); nil zonder vorige stand.
+    static func busyPct(_ a: [UInt32], _ b: [UInt32]) -> Double? {
+        guard a.count == 4, b.count == 4 else { return nil }
+        let d = zip(b, a).map { Double($0 &- $1) }, total = d.reduce(0, +)
+        return total > 0 ? (total - d[2]) / total * 100 : nil
     }
 
     /// GPU-tijd (ns) per pid: elke GPU-client in de IORegistry (kind van een IOAccelerator) heeft "AppUsage"
@@ -239,17 +303,27 @@ final class AppMonitor: ObservableObject {
     /// Stopt een programma netjes (zoals ⌘Q); achtergrondprocessen krijgen SIGTERM. Geeft false als het niet mag.
     @discardableResult
     func stop(_ app: AppUsage) -> Bool {
+        let app = current(app)
         guard app.canStop else { return false }
         if let r = app.runningApp { return r.terminate() }
-        return app.pids.allSatisfy { kill($0, SIGTERM) == 0 }
+        return Self.signal(app.pids, SIGTERM)
     }
 
     /// Geforceerd stoppen (zoals Forceer stoppen in macOS): de app krijgt geen kans om te bewaren.
     @discardableResult
     func forceStop(_ app: AppUsage) -> Bool {
+        let app = current(app)
         guard app.canStop else { return false }
         if let r = app.runningApp { return r.forceTerminate() }
-        return app.pids.allSatisfy { kill($0, SIGKILL) == 0 }
+        return Self.signal(app.pids, SIGKILL)
+    }
+
+    /// De processen van nu: `app` kan van voor het bevestigingsvenster zijn.
+    private func current(_ app: AppUsage) -> AppUsage { apps.first { $0.id == app.id } ?? app }
+
+    /// Signaal naar alle processen, ook als er een mislukt. Een proces dat al weg is (ESRCH) telt als gelukt.
+    static func signal(_ pids: [pid_t], _ sig: Int32) -> Bool {
+        pids.map { kill($0, sig) == 0 || errno == ESRCH }.allSatisfy { $0 }
     }
 
     /// Efficiëntiemodus aan/uit voor alle eigen processen van de app; de lijst toont het meteen (niet pas bij de volgende meting).
@@ -271,21 +345,30 @@ final class AppMonitor: ObservableObject {
         let r = ownerOf(pid), owner = r > 0 ? r : pid
         let ownerPath = owner == pid ? own : pathOf(owner)
         let path = ownerPath.isEmpty ? own : ownerPath
-        let key: String
-        if let r = path.range(of: ".app/") { key = String(path[..<r.lowerBound]) + ".app" }
-        else { key = path.isEmpty ? "pid\(pid)" : path }
+        let key = path.isEmpty ? "pid\(pid)" : Self.groupKey(path)
         info[pid] = (key, own, owner, ownerPath)
         return key
     }
 
-    private static func path(_ pid: pid_t) -> String {
+    /// De eerste .app in het pad, zodat hulpjes bij hun app horen. Uitzondering: losse apps in de bundel van een andere app
+    /// (Simulator en Instruments in Xcode) zijn hun eigen app.
+    static func groupKey(_ path: String) -> String {
+        guard let r = path.range(of: ".app/") else { return path }
+        for dir in ["Contents/Applications/", "Contents/Developer/Applications/"] where path[r.upperBound...].hasPrefix(dir) {
+            if let n = path[r.upperBound...].range(of: ".app/") { return String(path[..<n.lowerBound]) + ".app" }
+        }
+        return String(path[..<r.lowerBound]) + ".app"
+    }
+
+    static func path(_ pid: pid_t) -> String {
         var buf = [CChar](repeating: 0, count: 4096)
         return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
     }
 
     private func describe(key: String, pid: pid_t) -> (name: String, explanation: String, kind: AppUsage.Kind, icon: NSImage?) {
         if let n = names[key] { return n }
-        let system = ["/System/", "/usr/", "/sbin/", "/bin/", "/Library/Apple/"].contains { key.hasPrefix($0) }
+        // /usr/local is van andere makers (Homebrew op Intel), niet van macOS
+        let system = !key.hasPrefix("/usr/local/") && ["/System/", "/usr/", "/sbin/", "/bin/", "/Library/Apple/"].contains { key.hasPrefix($0) }
         let r: (String, String, AppUsage.Kind, NSImage?)
         if key.hasSuffix(".app") {
             let name = FileManager.default.displayName(atPath: key).replacingOccurrences(of: ".app", with: "")
@@ -299,11 +382,24 @@ final class AppMonitor: ObservableObject {
             let proc = isSelf && proc_name(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : (key as NSString).lastPathComponent
             let friendly = Self.friendly.first { proc.hasPrefix($0.key) }?.value
             r = (friendly?.0 ?? proc, friendly?.1 ?? (system ? L("Part of macOS") : L("Background process")), system ? .macos : .background,
-                 NSImage(systemSymbolName: system ? "gearshape" : "terminal", accessibilityDescription: nil))
+                 system ? Self.gearIcon : Self.terminalIcon)
         }
         names[key] = r
         return r
     }
+
+    /// Vertaling van de vaste namen hieronder, alleen voor op het scherm (niet voor logs of vergelijkingen).
+    /// Wat er niet in staat (Finder, iCloud, gewone apps) houdt zijn eigen naam.
+    static func title(_ name: String) -> String { titles[name] ?? name }
+    private static let titles: [String: String] = [
+        "macOS itself": L("macOS itself"), "Spotlight (search)": L("Spotlight (search)"), "Photo analysis": L("Photo analysis"),
+        "Photo library": L("Photo library"), "Media analysis": L("Media analysis"), "Software update": L("Software update"),
+        "Sound": L("Sound"), "Background downloads": L("Background downloads"), "Security": L("Security"), "Virus scanner": L("Virus scanner"),
+        "Window management": L("Window management"), "AirDrop and sharing": L("AirDrop and sharing"), "Location": L("Location services"),
+        "Siri suggestions": L("Siri suggestions"), "Logging": L("Logging"), "Hang analysis": L("Hang analysis"), "Crash report": L("Crash report"),
+        "Menu bar": L("Menu bar"), "Control Center": L("Control Center"), "Notification Center": L("Notification Center"),
+        "iPhone Simulator": L("iPhone Simulator"),
+    ]
 
     /// Gewone namen voor bekende macOS-processen.
     static let friendly: [String: (String, String)] = [
@@ -354,6 +450,25 @@ final class AppMonitor: ObservableObject {
         precondition(m.identity(21) == key, "eigenaar gestopt: zelfde groep")
         paths[20] = "/Applications/Ander.app/Contents/MacOS/Ander"
         precondition(m.identity(21) == "/Applications/Ander.app", "eigenaar werd een ander programma")
+        // Losse apps in een bundel zijn hun eigen app; hulpjes blijven bij hun app
+        precondition(groupKey("/A/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator") == "/A/Xcode.app/Contents/Developer/Applications/Simulator.app"
+                     && groupKey("/A/Web.app/Contents/Frameworks/Web Helper.app/Contents/MacOS/Web Helper") == "/A/Web.app" && groupKey("/usr/bin/x") == "/usr/bin/x", "groep per app")
+        precondition(AppUsage.isMain("/A/Web.app/Contents/MacOS/Web", of: "/A/Web.app") && !AppUsage.isMain("/A/Web.app/Contents/MacOS/x.app/Contents/MacOS/x", of: "/A/Web.app")
+                     && !AppUsage.isMain("/A/Dev.app/Contents/MacOS/Dev", of: "/A/Web.app") && !AppUsage.isMain("/usr/bin/x", of: "/usr/bin/x"), "hoofdprogramma")
+        precondition(m.describe(key: "/usr/local/bin/syncer", pid: 98).kind == .background && m.describe(key: "/usr/libexec/iets", pid: 99).kind == .macos, "/usr/local is niet van macOS")
+        let c = Counters(cpu: 5)
+        precondition(previous(nil, started: 20, lastMeasure: 10) == Counters() && previous(nil, started: 5, lastMeasure: 10) == nil
+                     && previous(nil, started: 20, lastMeasure: nil) == nil && previous(c, started: 5, lastMeasure: 10) == c, "nieuw proces telt vanaf nul")
+        precondition(busyPct([UInt32.max, 0, 0, 0], [9, 10, 80, 0]) == 20 && busyPct([], [1, 2, 3, 4]) == nil && busyPct([1, 1, 1, 1], [1, 1, 1, 1]) == nil, "hele Mac")
+        // Een eigen proces dat al weg is telt als gestopt, en de rest krijgt het signaal toch
+        func sleeper() -> Process { let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sleep"); p.arguments = ["30"]; try? p.run(); return p }
+        let gone = sleeper(), alive = sleeper()
+        gone.terminate(); gone.waitUntilExit()
+        precondition(signal([gone.processIdentifier, alive.processIdentifier], SIGTERM), "al gestopt is geen fout")
+        alive.waitUntilExit()
+        // Iedere vertaalde naam bestaat echt
+        let known = Set(friendly.values.map(\.0)).union(["macOS itself"])
+        precondition(titles.keys.allSatisfy(known.contains) && title("Quillo") == "Quillo", "vertaalde namen")
         print("programmanamen: ok")
     }
 }

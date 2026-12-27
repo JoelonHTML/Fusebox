@@ -47,7 +47,7 @@ struct Peak: Identifiable, Equatable, Sendable {
     var appValue = ""                  // "61%", "3.2 GB"
     var id: String { "\(kind.rawValue)\(start.timeIntervalSince1970)" }
     var seconds: Int { Int(end.timeIntervalSince(start).rounded()) }
-    var cause: String? { app.map { appValue.isEmpty ? $0 : "\($0) \(appValue)" } }
+    var cause: String? { app.map { appValue.isEmpty ? AppMonitor.title($0) : "\(AppMonitor.title($0)) \(appValue)" } }   // voor op het scherm
 }
 
 /// Eén app in een momentopname.
@@ -85,6 +85,12 @@ struct PeakTracker {
 
     /// `started`: eerste meting boven de grens (moment voor een momentopname); `closed`: zojuist afgelopen piek.
     mutating func feed(_ t: Date, _ v: Double, level: Double, step: TimeInterval = 2) -> (started: Bool, closed: Peak?) {
+        // Gat in de metingen (slaapstand): de piek eindigde bij de laatste meting, wat nu hoog staat is een nieuwe
+        if let p = open, t.timeIntervalSince(p.end) > max(3 * step, 30) {
+            let done = current == nil ? nil : p
+            open = nil; count = 0; below = 0
+            return (feed(t, v, level: level, step: step).started, done)
+        }
         if v >= level {
             below = 0
             guard var p = open else {
@@ -102,6 +108,20 @@ struct PeakTracker {
         defer { open = nil; count = 0; below = 0 }
         return (false, count >= minLength ? p : nil)
     }
+}
+
+/// Grens voor schijfpieken: volgt het afgelopen uur, maar niet tijdens een piek of vlak erna. Anders klimt de grens met
+/// een lange kopie mee en valt die in stukjes uiteen.
+struct DiskLevel {
+    private(set) var value = Peaks.ioFloor
+    private var at: Date?, closed = Date.distantPast
+    mutating func update(_ t: Date, open: Bool, _ recent: () -> [Double]) {
+        guard let last = at else { at = t; return }   // eerste minuut: nog te weinig metingen, de ondergrens geldt
+        guard !open, abs(t.timeIntervalSince(last)) >= 60, abs(t.timeIntervalSince(closed)) >= 60 else { return }
+        at = t
+        value = Peaks.level(.io, warnTemp: 0, io: recent())
+    }
+    mutating func peakClosed(_ t: Date) { closed = t }
 }
 
 enum Peaks {
@@ -147,6 +167,20 @@ enum Peaks {
         return minutes.filter { d($0) <= 90 }.min { d($0) < d($1) }
     }
 
+    /// Grootste app in `s`, als die de piek ook echt kan verklaren. Anders kwam het van macOS zelf en noemen we niemand.
+    /// Een minuutgemiddelde is bij een korte piek veel lager dan de piek zelf: daar telt de grens naar rato.
+    static func cause(_ p: Peak, in s: Snapshot) -> (String, String)? {
+        guard let c = s.top(p.kind.dim) else { return nil }
+        let v = c.value(p.kind.dim), share = s.minute ? min(1, Double(max(p.seconds, 2)) / 60) : 1
+        let need: Double = switch p.kind {
+        case .cpu, .io: p.top * 0.25 * share
+        case .gpu: p.top * 0.15 * share      // GPU per app en van het hele apparaat worden anders gemeten
+        case .temp: 10 * share               // % processor
+        case .mem: 0
+        }
+        return v >= need ? (c.name, Culprit.format(v, p.kind.dim)) : nil
+    }
+
     /// Plek van tijdstip `t` in een oplopende reeks tijden (dichtstbijzijnde index).
     static func index(of t: Date, in times: [Date]) -> Int? {
         guard !times.isEmpty else { return nil }
@@ -188,7 +222,7 @@ enum Peaks {
 
     /// "Peak 14:32 · 94% · Xcode"
     static func line(_ p: Peak) -> String {
-        L("Peak \(clock.string(from: p.at)) · \(p.kind.format(p.top))") + (p.app.map { " · \($0)" } ?? "")
+        L("Peak \(clock.string(from: p.at)) · \(p.kind.format(p.top))") + (p.app.map { " · \(AppMonitor.title($0))" } ?? "")
     }
 
     /// Per soort: "Xcode caused 4 of 6 CPU peaks today" (of "6 CPU peaks today" zonder bekende oorzaak).
@@ -202,9 +236,10 @@ enum Peaks {
             guard let top = by.max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }), top.value >= 2 || n == 1 else {
                 return n == 1 ? L("1 \(t) peak \(when)") : L("\(n) \(t) peaks \(when)")
             }
+            let app = AppMonitor.title(top.key)
             // hele zinnen (één per vorm), zodat ze te vertalen zijn
-            if top.value < n { return L("\(top.key) caused \(top.value) of \(n) \(t) peaks \(when)") }
-            return n == 1 ? L("\(top.key) caused the \(t) peak \(when)") : L("\(top.key) caused all \(n) \(t) peaks \(when)")
+            if top.value < n { return L("\(app) caused \(top.value) of \(n) \(t) peaks \(when)") }
+            return n == 1 ? L("\(app) caused the \(t) peak \(when)") : L("\(app) caused all \(n) \(t) peaks \(when)")
         }
     }
 
@@ -229,6 +264,22 @@ enum Peaks {
         precondition(a.open?.start == t0 + 20 && a.open?.top == 84, "lopende piek")
         precondition(run([10, 79.9, 79, 10, 10]).starts == 0, "onder de grens")
         precondition(run([1, 2, 1, 1], .mem, level: 2).peaks.count == 1, "geheugendruk: 1 meting is genoeg")
+        // Slaapstand: de piek eindigt bij de laatste meting ervoor, de eerste meting erna begint een nieuwe
+        var nap = PeakTracker(.cpu)
+        _ = nap.feed(t0, 90, level: busy); _ = nap.feed(t0 + 2, 91, level: busy)
+        let wake = nap.feed(t0 + 3600, 95, level: busy)
+        precondition(wake.started && wake.closed?.end == t0 + 4 && nap.open?.start == t0 + 3600 && nap.current == nil, "gat \(wake)")
+        // Kopie van 20 min op 400 MB/s (±20%) na 10 rustige minuten, met halverwege een dip: hooguit twee pieken, geen snippers
+        var disk = DiskLevel(), tr = PeakTracker(.io), past: [Double] = [], copies: [Peak] = [], seed: UInt64 = 42
+        for i in 0..<1000 {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let copying = (300..<900).contains(i) && !(600..<603).contains(i)
+            let v = copying ? 400e6 * (0.8 + 0.4 * Double(seed >> 40) / Double(1 << 24)) : 1e6, t = t0 + Double(i) * 2
+            past.append(v)
+            disk.update(t, open: tr.open != nil) { past }
+            if let c = tr.feed(t, v, level: disk.value).closed { copies.append(c); disk.peakClosed(t) }
+        }
+        precondition(copies.map(\.seconds) == [600, 594], "lange kopie \(copies.map(\.seconds))")
         // Schijf: 95e percentiel, maar nooit onder 50 MB/s
         precondition(level(.io, warnTemp: 95, io: Array(repeating: 1e6, count: 100)) == ioFloor, "io-vloer")
         let busyDisk = (0..<100).map { Double($0) * 1e6 + 60e6 }
@@ -241,6 +292,13 @@ enum Peaks {
         precondition(snapshot(at: t0 + 90, in: snaps)?.time == t0 + 120, "minuut die het dekt")
         precondition(snapshot(at: t0 + 500, in: snaps) == nil, "te ver weg")
         precondition(snaps[1].top(.cpu)?.name == "DemoApp" && snaps[1].top(.mem)?.name == "Sketchpad" && snaps[1].top(.gpu) == nil, "top")
+        // Alleen een app noemen die de piek kan verklaren; een minuutgemiddelde mag bij een korte piek veel lager zijn
+        func who(_ k: PeakKind, _ top: Double, _ secs: Double, _ c: Culprit, minute: Bool) -> String? {
+            cause(Peak(kind: k, start: t0, end: t0 + secs, top: top, at: t0), in: Snapshot(time: t0, minute: minute, apps: [c]))?.0
+        }
+        precondition(who(.cpu, 95, 120, Culprit(name: "A", cpu: 3), minute: false) == nil && who(.cpu, 95, 120, Culprit(name: "A", cpu: 30), minute: false) == "A", "aandeel opname")
+        precondition(who(.cpu, 95, 6, Culprit(name: "A", cpu: 8), minute: true) == "A" && who(.cpu, 95, 120, Culprit(name: "A", cpu: 8), minute: true) == nil, "aandeel minuut")
+        precondition(who(.temp, 99, 60, Culprit(name: "A", cpu: 4), minute: false) == nil && who(.mem, 2, 60, Culprit(name: "A", mem: 1), minute: false) == "A", "aandeel warmte/geheugen")
         let apps = [AppUsage(id: "macos", name: "macOS itself", explanation: "", kind: .macos, pids: [], cpu: 90, memGB: 12, energyW: 0, icon: nil),
                     AppUsage(id: "/a.app", name: "DemoApp", explanation: "", kind: .app, pids: [1], cpu: 40, memGB: 1, energyW: 2, icon: nil)]
         precondition(compact(apps).map(\.name) == ["DemoApp"], "zonder restpost")
@@ -271,7 +329,9 @@ final class PeakWatch {
     private var trackers = Dictionary(uniqueKeysWithValues: PeakKind.allCases.map { ($0, PeakTracker($0)) })
     private var lastSnap: [PeakKind: Date] = [:]
     private var pending = false
-    private var ioLevel = Peaks.ioFloor, fed = 0
+    private var disk = DiskLevel()
+    /// Oorzaak van een lopende piek, voor als hij langer dan een uur duurt (de momentopname is dan al opgeruimd).
+    private var held: [PeakKind: (start: Date, cause: (String, String))] = [:]
     private let monitor = AppMonitor()         // eigen teller: de minuutmeting blijft een echt minuutgemiddelde
     private let file: (Date) -> URL
 
@@ -286,30 +346,31 @@ final class PeakWatch {
 
     /// Elke meting (Meter.publish). Kost niets zolang er niets piekt.
     func feed(_ s: Sample, recent: [Sample]) {
-        fed += 1
-        if fed % 30 == 1 { ioLevel = Peaks.level(.io, warnTemp: 0, io: recent.map { $0.diskRead + $0.diskWrite }) }
+        disk.update(s.time, open: trackers[.io]!.open != nil) { recent.map { $0.diskRead + $0.diskWrite } }
         let warnTemp = UserDefaults.standard.double(forKey: "warnTemp")
         for k in PeakKind.allCases {
             guard let v = k.value(s) else { continue }
-            let r = trackers[k]!.feed(s.time, v, level: k == .io ? ioLevel : Peaks.level(k, warnTemp: warnTemp), step: LowImpact.interval)   // 2 s, of 5 s in low impact
+            let r = trackers[k]!.feed(s.time, v, level: k == .io ? disk.value : Peaks.level(k, warnTemp: warnTemp), step: LowImpact.interval)   // 2 s, of 5 s in low impact
             if r.started, s.time.timeIntervalSince(lastSnap[k] ?? .distantPast) >= 30 {
                 lastSnap[k] = s.time
                 snap(s)
             }
             if var p = r.closed {
+                if k == .io { disk.peakClosed(s.time) }
                 if let c = cause(p) { (p.app, p.appValue) = c }
                 log.append(p)
                 write(p)
             }
         }
-        let cal = Calendar.current, hour = s.time - 3600
-        log.removeAll { !cal.isDate($0.start, inSameDayAs: s.time) && $0.start < hour }
+        let hour = s.time - 3600, cut = min(Calendar.current.startOfDay(for: s.time), hour)   // één keer rekenen, niet per piek
+        log.removeAll { $0.start < cut }
         if snaps.first.map({ $0.time < hour }) == true { snaps.removeAll { $0.time < hour } }
     }
 
     /// Elke minuut: de apps die net gemeten zijn (terugval als er geen momentopname is).
     func minute(_ apps: [AppUsage], at t: Date) {
         snaps.append(Snapshot(time: t, minute: true, apps: Peaks.compact(apps)))
+        for p in trackers.values.compactMap(\.current) { if let c = cause(p) { held[p.kind] = (p.start, c) } }
     }
 
     /// Twee metingen 1 s na elkaar op `work`: de apps tijdens de piek zelf.
@@ -335,8 +396,8 @@ final class PeakWatch {
     // MARK: Opvragen (views)
 
     private func cause(_ p: Peak) -> (String, String)? {
-        guard let c = Peaks.snapshot(at: p.at, in: snaps)?.top(p.kind.dim) else { return nil }
-        return (c.name, Culprit.format(c.value(p.kind.dim), p.kind.dim))
+        if let s = Peaks.snapshot(at: p.at, in: snaps) { return Peaks.cause(p, in: s) }
+        return held[p.kind].flatMap { $0.start == p.start ? $0.cause : nil }
     }
 
     /// Pieken van deze meting sinds `since`, oudste eerst, inclusief een lopende piek.
@@ -363,7 +424,7 @@ final class PeakWatch {
     /// "Xcode 61%" op tijdstip `t` (alleen het laatste uur).
     func cause(at t: Date, _ m: Metric) -> String? {
         guard let d = m.dim, let c = Peaks.snapshot(at: t, in: snaps)?.top(d) else { return nil }
-        return "\(c.name) \(Culprit.format(c.value(d), d))"
+        return "\(AppMonitor.title(c.name)) \(Culprit.format(c.value(d), d))"
     }
 }
 
@@ -590,7 +651,7 @@ struct PeakPopover: View {
             if top.isEmpty { Text("–").font(theme.label(12)).foregroundStyle(.secondary) }
             ForEach(top.indices, id: \.self) { i in
                 HStack(spacing: 6) {
-                    Text(top[i].name).lineLimit(1).truncationMode(.middle)
+                    Text(AppMonitor.title(top[i].name)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     Text(Culprit.format(top[i].value(d), d)).font(theme.number(12)).foregroundStyle(theme.accent)
                 }
@@ -688,7 +749,7 @@ enum PeakAlert {
     static let stopAction = "stop", showAction = "show"
     static let openPage = Notification.Name("fusebox.openAppPage")
     static func key(_ field: String) -> String { "alert.peak.\(field)" }
-    /// De minuutmeting die de melding gaf: daar zoeken de knoppen de app terug (verse pids, canStop opnieuw bekeken).
+    /// De minuutmeting (gezet bij de start van Meter): daar zoeken de knoppen de app terug (verse pids, canStop opnieuw bekeken).
     @MainActor static weak var monitor: AppMonitor?
     /// App-pagina die Processes moet openen (gezet door "Show", opgehaald door ProgramsList).
     @MainActor static var pendingPage: AppRef?
@@ -707,7 +768,7 @@ enum PeakAlert {
         case .mem: L("\(app) is filling your memory")
         case .io: L("\(app) is keeping your disk busy")
         }
-        let m = p.seconds / 60, t = p.kind.title, v = p.kind.format(p.top)
+        let m = max(1, (p.seconds + 10) / 60), t = p.kind.title, v = p.kind.format(p.top)
         return (title, m == 1 ? L("\(t) \(v) for 1 minute") : L("\(t) \(v) for \(m) minutes"))
     }
 
@@ -720,11 +781,9 @@ enum PeakAlert {
     }
 
     /// Knop of klik op de melding. "Stop app" = netjes stoppen (zoals ⌘Q, AppMonitor.stop); de knop zelf is de bevestiging.
+    /// Lukt stoppen niet (al gestopt, of Fusebox is net herstart en heeft nog niets gemeten), dan de app-pagina openen.
     @MainActor static func handle(_ action: String, id: String, name: String) {
-        if action == stopAction {
-            if let app = monitor?.apps.first(where: { $0.id == id && $0.canStop }) { monitor?.stop(app) }
-            return
-        }
+        if action == stopAction, let m = monitor, let app = m.apps.first(where: { $0.id == id && $0.canStop }), m.stop(app) { return }
         UserDefaults.standard.set(Page.programs.rawValue, forKey: "page")
         pendingPage = AppRef(id: id, name: name)
         NSApp.unhide(nil)
@@ -742,6 +801,8 @@ enum PeakAlert {
         precondition(due(p, app: "DemoApp", now: t0 + 185, minutes: 2, cooldown: 1800, last: ["DemoApp": t0 - 1700, "Other": t0]), "na 30 min weer, per app")
         let t = text(p, app: "DemoApp")
         precondition(t.title == "DemoApp is keeping your CPU busy" && t.body == "CPU 92% for 3 minutes", "tekst \(t)")
+        let short = Peak(kind: .cpu, start: t0, end: t0 + 50, top: 92, at: t0)
+        precondition(due(short, app: "DemoApp", now: t0 + 50, minutes: 1, cooldown: 1800, last: [:]) && text(short, app: "DemoApp").body == "CPU 92% for 1 minute", "nooit 0 minuten")
         print("piekmelding ok")
     }
 }

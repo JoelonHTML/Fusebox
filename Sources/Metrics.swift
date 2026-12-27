@@ -110,7 +110,7 @@ extension Metric {
             return Fact(label: L("Low · avg · high"), value: "\(f(lo)) · \(f(v.reduce(0, +) / Double(v.count))) · \(f(hi))\(unit)")
         }
         func top(_ by: (AppUsage) -> Double, n: Int = 3, _ f: (AppUsage) -> String) -> [Fact?] {
-            apps.sorted { by($0) > by($1) }.prefix(n).filter { by($0) > 0 }.map { Fact(label: $0.name, value: f($0), icon: $0.icon, app: AppRef(id: $0.id, name: $0.name)) }
+            apps.sorted { by($0) > by($1) }.prefix(n).filter { by($0) > 0 }.map { Fact(label: $0.title, value: f($0), icon: $0.icon, app: AppRef(id: $0.id, name: $0.name)) }
         }
         let gb = { (v: Double) in "\(one(v)) GB" }
         let rate = { (v: Double) in short(v, bits: bits) }

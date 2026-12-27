@@ -508,11 +508,11 @@ Layout: `ScrollView` → `VStack(alignment leading, spacing 12)`, padding 14 h /
 | `gpu` | "GPU" | GPU | GPU % | ≥ 80 % |
 | `temp` | "Heat" | CPU | hottest core °C | ≥ warnTemp (default 95; 95 if unset) |
 | `mem` | "Memory" | RAM | memory pressure level | ≥ 2 (high); shown as "high"/"critical" |
-| `io` | "Disk" | I/O | read + write B/s | ≥ max(50 MB/s, 95th percentile of the last hour), recomputed every 30 samples |
+| `io` | "Disk" | I/O | read + write B/s | ≥ max(50 MB/s, 95th percentile of the last hour), recomputed every 60 s, but not during a disk peak or within 60 s after one (50 MB/s in the first minute) |
 
-* A peak needs **≥ 2 consecutive samples** above the threshold (1 for memory). A single sample below does not end it (gap 1); the 2nd sample below closes it. Lone 1-sample spikes are discarded.
+* A peak needs **≥ 2 consecutive samples** above the threshold (1 for memory). A single sample below does not end it (gap 1); the 2nd sample below closes it. Lone 1-sample spikes are discarded. A gap in the samples (sleep; more than 30 s or 3 samples) closes the peak at its last sample.
 * Peak records: start, end (= last above-sample + interval), top value and when.
-* Cause: on the first sample above the threshold (max once per 30 s per kind) Fusebox takes an **app snapshot** (two process measurements 1 s apart). Cause = biggest app in that dimension (CPU → CPU %, Heat → CPU %, GPU → GPU %, Memory → GB, Disk → disk B/s) from the snapshot within 20 s of the peak's top moment; fallback the per-minute app measurement covering that time (next one within 70 s), else nearest minute within 90 s. "macOS itself" is never a cause. Cause text "Xcode 61%".
+* Cause: on the first sample above the threshold (max once per 30 s per kind) Fusebox takes an **app snapshot** (two process measurements 1 s apart). Cause = biggest app in that dimension (CPU → CPU %, Heat → CPU %, GPU → GPU %, Memory → GB, Disk → disk B/s) from the snapshot within 20 s of the peak's top moment; fallback the per-minute app measurement covering that time (next one within 70 s), else nearest minute within 90 s. "macOS itself" is never a cause. The app must also be able to explain the peak, otherwise no name is given: ≥ 25 % of the peak value (CPU, Disk), ≥ 15 % (GPU) or ≥ 10 % CPU (Heat); with a minute measurement these limits scale with peak length ÷ 60 s. For a peak longer than an hour the cause found earlier is kept. Cause text "Xcode 61%".
 * Kept in memory: today + last hour; snapshots last hour. Closed peaks appended to `peaks-YYYY-MM-DD.csv` with header `tijd,eind,soort,hoogte,app,app_waarde` (start, end, kind id, top with 1 decimal, app name with commas → spaces, app value). Parsed by column name.
 * Text helpers: "Peak 14:32 · 94% · Xcode"; length "8 s" / "5 min"; Checkup summaries "Xcode caused 2 of 4 CPU peaks today", "Xcode caused the GPU peak today", "Xcode caused all 3 CPU peaks today", "1 Heat peak yesterday", "6 CPU peaks today" (a name only when one app caused ≥2 or it was the only peak).
 
@@ -535,8 +535,8 @@ Layout: `ScrollView` → `VStack(alignment leading, spacing 12)`, padding 14 h /
 * Prefs: `alert.peak.on` default **true**, `alert.peak.min` default **2** minutes; master switch `notify` (default true); per-app cooldown `alertCooldown` default **30** minutes.
 * Checked once per minute (with the minute app measurement). For every running peak whose cause app is still running (not "macOS itself"): notify when `peak.seconds ≥ minutes × 60 − 10` (10 s slack) and that app wasn't notified within the cooldown.
 * Title by kind: "‹App› is keeping your CPU busy" / "… your GPU busy" / "‹App› is heating up your Mac" / "‹App› is filling your memory" / "‹App› is keeping your disk busy".
-* Body: "CPU 92% for 1 minute" / "CPU 92% for 3 minutes" (kind title, formatted top value, whole minutes).
-* Actions: **"Stop app"** (destructive; graceful quit like ⌘Q, only offered when the app can be stopped — system processes never) and **"Show"** (foreground). Two categories: with both buttons, or "Show" only.
+* Body: "CPU 92% for 1 minute" / "CPU 92% for 3 minutes" (kind title, formatted top value, whole minutes, at least 1).
+* Actions: **"Stop app"** (destructive; graceful quit like ⌘Q, only offered when the app can be stopped — system processes never; if stopping fails, or Fusebox has not measured yet after a restart, the app page opens instead) and **"Show"** (foreground). Two categories: with both buttons, or "Show" only.
 * "Show" or clicking the notification: switch to the Processes tab, open that app's page, unhide/activate the main window. Notifications also show as banners with sound while Fusebox is frontmost.
 * Windows hint: Toast notification with two buttons (`ToastButton` with activation args `action=stop|show&app=…`).
 
@@ -638,8 +638,8 @@ Keyboard: **⌘F** focuses the search field (a hidden button carries the shortcu
 
 | Chip text | Stored id | Shows |
 |---|---|---|
-| "All" | `all` (default) | every group |
-| "Apps" | `apps` | kind `app` (regular apps with a Dock icon) |
+| "All" | `all` | every group |
+| "Apps" | `apps` (default) | kind `app` (regular apps with a Dock icon) |
 | "Background" | `background` | kind `background` (helpers, agents, command-line processes, menu bar apps) |
 | "macOS" (never translated) | `macos` | kind `macos` (system parts and the "macOS itself" remainder row) |
 
@@ -654,9 +654,9 @@ Keyboard: **⌘F** focuses the search field (a hidden button carries the shortcu
 - Layout: `HStack(spacing: 4)` with SF `magnifyingglass` (Segoe `Search` E721) in `theme.secondary`, then a plain text field with the placeholder **"Search apps"** in `theme.text`.
 - While the field has text, a clear button appears: SF `xmark.circle.fill` (Segoe `Clear` E894, or a filled circle with `Cancel` E711) in secondary, tooltip **"Clear search"**.
 - Font `theme.label(12)`. Padding 7 pt left and right, 3 pt top and bottom. Background `theme.line` at **50%** opacity, radius **6**. There is no border and no focus ring styling beyond the system's.
-- **Matching:** case-insensitive "contains", on the group **name OR its explanation**.
+- **Matching:** case-insensitive "contains", on the group **name (translated or English) OR its explanation**.
 - **While a search is active:**
-  - The small-items filter (§4.8) is off: everything that matches is shown.
+  - The filter chips (§4.4) and the small-items filter (§4.8) are off: everything that matches is shown.
   - The list is split into two sections with headers (`theme.label(11).semibold`, secondary, leading-aligned, 4 pt top padding):
     - **"Running"**: only shown if there are running matches; these are the running groups.
     - **"Apps"**: **installed apps that are not running**, up to **30** results. Apps whose name starts with the search text come first, then apps that merely contain it. Apps that are already running (matched by name) are excluded.
@@ -820,7 +820,7 @@ The details are a `VStack(leading, spacing 5)` in font `theme.label(11)` and col
 | Confirm | "Stop {name}?" | "Unsaved work in {name} may be lost." | "Stop" (destructive), "Cancel" |
 | Failure | "{name} couldn't be stopped" | "macOS doesn't allow it, or the app isn't responding." | "OK" |
 
-- **How "Stop" works:** for a regular app (an `NSRunningApplication` with a regular activation policy), a polite terminate, like ⌘Q. Otherwise every pid in the group gets SIGTERM.
+- **How "Stop" works:** for a regular app (an `NSRunningApplication` with a regular activation policy), a polite terminate, like ⌘Q. It must be the app itself (its executable sits directly in `{id}/Contents/MacOS`), not another app that it started; without such a process, the regular app that launched first. Otherwise every pid in the group gets SIGTERM; a process that is already gone counts as stopped.
 - **`canStop`:** false for the macOS kind, for groups without a positive pid, and for Fusebox itself.
 - **Windows:**
   - Stop: `CloseMainWindow` / WM_CLOSE to the main windows first. For windowless processes, `TerminateProcess`, or tell the user a service can't be stopped.
@@ -949,7 +949,7 @@ Both confirmations share the message "Unsaved work in {name} may be lost.". On f
 
 #### 4.11.4 "About" (only when a file path is known)
 
-- While loading, a card shows "Looking it up…". The data is loaded in the background and cached per path for the session.
+- While loading, a card shows "Looking it up…". The data is loaded in the background and cached per path. A cached entry shows at once and is read again if the app was updated or the entry is older than 10 minutes.
 - The Facts card rows:
 
 | Label | Value | Windows equivalent |
@@ -963,7 +963,7 @@ Both confirmations share the message "Unsaved work in {name} may be lost.". On f
 | "Sandboxed" | "Yes" / "No" | AppContainer: Yes/No |
 | "Installed" | Spotlight date added (abbreviated date) | `InstallDate` under the Uninstall registry key |
 | "Last opened" | Spotlight last-used date | Prefetch or UserAssist if available, else "–" |
-| "Opens at login" | "Yes (launch agent)" if any LaunchAgent or LaunchDaemon plist mentions the path or bundle id; otherwise "Unknown" | Windows *can* read the Run keys, the Startup folder and scheduled tasks, so show "Yes" or "No" |
+| "Opens at login" | "Yes (launch agent)" if a LaunchAgent with RunAtLoad or KeepAlive starts the app itself (directly or through `/usr/bin/open`); an updater or helper does not count; otherwise "Unknown" | Windows *can* read the Run keys, the Startup folder and scheduled tasks, so show "Yes" or "No" |
 
 - For non-`.app` paths, Bundle ID, Version, Architecture and Sandboxed are omitted.
 - Tooltip on the card: "“Opens at login”: Fusebox can see launch agents, but not the Login Items list in System Settings."
@@ -972,9 +972,9 @@ Both confirmations share the message "Unsaved work in {name} may be lost.". On f
 
 **Cadence:**
 
-- One measurement per meter tick (**2 s**) while the Processes tab is shown and the window is visible.
+- One measurement per meter tick (**2 s**) while the Processes tab is shown and the main window is visible (a menu bar item alone does not count).
 - In **Low impact** mode, every **10 s** instead.
-- A measurement also runs immediately when the tab opens, so the list is never empty for 2 s.
+- A measurement also runs immediately when the tab opens or its window comes back into view, so the list is never empty for 2 s.
 - A separate per-minute monitor (`minuteApps`) always runs. It feeds the log, Checkup, the peaks feature, the menu "heaviest" list, and Live top apps.
 
 **Per process (macOS):**
@@ -986,10 +986,10 @@ Both confirmations share the message "Unsaved work in {name} may be lost.". On f
 | Energy | delta of `ri_energy_nj` ÷ elapsed time, giving W |
 | Disk | delta of the bytes read and written |
 | Threads | thread count |
-| Start time | process start time |
+| Start time | process start time (wall clock, so sleep counts) |
 | GPU | `accumulatedGPUTime` per client in the `IOAccelerator` registry |
 
-If a counter is lower than last time (a reused pid), the process is treated as new and gets a delta of 0.
+If a counter is lower than last time (a reused pid), it gets a delta of 0. A process that started after the previous measurement counts from zero, so its use since its start is included.
 
 **Windows equivalents:**
 
@@ -1004,14 +1004,14 @@ If a counter is lower than last time (a reused pid), the process is treated as n
 
 **Group key ("responsible app"):**
 
-- The macOS responsible pid is resolved, and then its executable path. If the path contains `.app/`, the key is the path up to and including the first `.app`, so helpers inside the bundle join the app. Otherwise the key is the executable path, or `pid{N}`.
+- The macOS responsible pid is resolved, and then its executable path. If the path contains `.app/`, the key is the path up to and including the first `.app`, so helpers inside the bundle join the app. Exception: apps in `Contents/Applications/` or `Contents/Developer/Applications/` (Simulator, Instruments) are their own group. Otherwise the key is the executable path, or `pid{N}`.
 - The result is cached per pid, but only while the executable path of the pid (and of its responsible pid) stays the same. macOS launches apps through `xpcproxy`, which then becomes the app under the same pid.
 - Windows: walk the parent chain to the process that owns the top-level window. Alternatively, group by AppX package or by the install folder of the exe, so that browser children, Electron helpers and WebView2 fold into their app.
 
 **Kinds:**
 
 - An `.app` bundle is "regular" (kind **app**) unless its Info.plist has `LSUIElement`, or its path contains `/CoreServices/` or `/Library/Frameworks/`.
-- A bundle under a system prefix (`/System/`, `/usr/`, `/sbin/`, `/bin/`, `/Library/Apple/`) that isn't regular becomes **macos**. Any other non-regular bundle becomes **background**.
+- A bundle under a system prefix (`/System/`, `/usr/` except `/usr/local/`, `/sbin/`, `/bin/`, `/Library/Apple/`) that isn't regular becomes **macos**. Any other non-regular bundle becomes **background**.
 - **Non-bundle processes** are named by the process name of the responsible program (not of whichever helper is measured first), with friendly names where known (table below). Their explanation is "Part of macOS" for system paths and "Background process" otherwise.
 
 **Remainder row "macOS itself":**
@@ -1019,11 +1019,11 @@ If a counter is lower than last time (a reused pid), the process is treated as n
 - Processes that can't be read (other users, root) are skipped. Instead, one synthetic row is added:
   - id `macos`, name **"macOS itself"**
   - explanation "Drawing the screen, the kernel and system services only macOS is allowed to measure"
-  - CPU = total CPU minus the measured sum; memory = used RAM minus the measured sum; energy 0; icon `apple.logo`
+  - CPU = total CPU over the same interval as the apps, minus the measured sum; memory = used RAM minus the measured sum; energy 0; icon `apple.logo`
 - Network traffic of pids not measured themselves is added to this row.
 - Windows: use "Windows itself" with the same remainder logic. Typical contents are the System and Idle processes and protected services.
 
-**Friendly names** (process-name prefix → display name, explanation). Show the explanation text as given; map the Windows analogues where they exist.
+**Friendly names** (process-name prefix → display name, explanation). The English name is the fixed key in logs; the screen shows its translation. Show the explanation text as given; map the Windows analogues where they exist.
 
 | Prefix | Name | Explanation |
 |---|---|---|

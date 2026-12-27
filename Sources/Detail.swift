@@ -276,7 +276,7 @@ struct MetricDetail: View {
                 ForEach(apps) { a in
                     HStack(spacing: 6) {
                         if let i = a.icon { Image(nsImage: i).resizable().frame(width: 16, height: 16) }
-                        Text(a.name).font(theme.label(12)).foregroundStyle(theme.onRow()).lineLimit(1)
+                        Text(a.title).font(theme.label(12)).foregroundStyle(theme.onRow()).lineLimit(1)
                         Spacer()
                         Text(value(a)).font(theme.number(12)).foregroundStyle(theme.onRow(true))
                     }

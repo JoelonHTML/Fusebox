@@ -281,7 +281,7 @@ struct MetricView: View {
                     Text(f.value).font(theme.number(size)).foregroundStyle(theme.onRow()).lineLimit(1).fixedSize()
                 }
                 if let app = f.app, let openApp {   // top-app: klik = zijn app-pagina (de knop wint van de tik op de kaart)
-                    Button { openApp(app) } label: { line.contentShape(.rect) }.buttonStyle(.plain).pointerStyle(.link).help("Open \(app.name)")
+                    Button { openApp(app) } label: { line.contentShape(.rect) }.buttonStyle(.plain).pointerStyle(.link).help("Open \(app.title)")
                 } else { line }
             }
         }

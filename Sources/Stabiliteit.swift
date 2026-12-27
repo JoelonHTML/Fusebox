@@ -9,6 +9,7 @@ import SwiftUI
 struct StabilityStrip: View {
     @Environment(\.theme) private var theme
     let index: Int
+    let reload: Int            // Reload in Checkup: opnieuw lezen (de oude telling blijft zolang staan)
     static let days = 30
     @MainActor private static var cache: [Int]?
     @State private var counts: [Int]? = MainActor.assumeIsolated { StabilityStrip.cache }
@@ -30,7 +31,7 @@ struct StabilityStrip: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .themedRow(theme, index: index)
-        .task {
+        .task(id: reload) {
             let days = Self.days
             let r = await Task.detached(priority: .utility) { () -> [Int] in
                 let now = Date()

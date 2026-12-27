@@ -48,14 +48,20 @@ final class Meter: ObservableObject {
     /// Bij openen van de Programs-pagina meteen meten, zodat de lijst niet 2 s leeg is.
     var programsVisible = false {
         didSet {
-            guard programsVisible && !oldValue else { return }
-            let s = latest
-            Self.work.async { [self] in
-                let apps = ui.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB)
-                DispatchQueue.main.async { self.ui.apps = apps }
-            }
+            if programsVisible && !oldValue { measurePrograms() }
         }
     }
+    private func measurePrograms() {
+        programsAt = Date()
+        let s = latest
+        Self.work.async { [self] in
+            let apps = ui.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB)
+            DispatchQueue.main.async { self.ui.apps = apps }
+        }
+    }
+    /// Is het hoofdvenster te zien? `looking` is ook waar door alleen een menubalk-plekje.
+    private static func isMain(_ w: NSWindow) -> Bool { w.identifier?.rawValue.hasPrefix("main") == true }
+    private var mainVisible: Bool { NSApp.windows.contains { Self.isMain($0) && $0.isVisible && $0.occlusionState.contains(.visible) } }
     /// Meten gebeurt hier (één tegelijk), niet op de hoofdthread: de SMC-sensoren (~11 ms per 10 s), de schijf
     /// (~6 ms per minuut) en de programmalijst (~120 ms de eerste keer) lieten anders animaties en tabwissels haperen.
     static let work = DispatchQueue(label: "fusebox.meten", qos: .utility)
@@ -118,8 +124,12 @@ final class Meter: ObservableObject {
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = true }
         ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = false; self?.refresh() }
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] n in
-            if (n.object as? NSWindow)?.occlusionState.contains(.visible) == true { self?.refresh() }
+            guard let self, let w = n.object as? NSWindow, w.occlusionState.contains(.visible) else { return }
+            self.refresh()
+            // Processes stond open achter een dicht of bedekt venster en werd dus niet gemeten: meteen bijwerken
+            if self.programsVisible, Self.isMain(w), Date().timeIntervalSince(self.programsAt) > (LowImpact.on ? 10 : 2.5) { self.measurePrograms() }
         }
+        Task { @MainActor [minuteApps] in PeakAlert.monitor = minuteApps }   // "Stop app" op een melding werkt ook na een herstart
     }
 
     /// Low impact opnieuw bepalen; bij een wissel (en bij de start) de meetklok op het tempo van nu zetten.
@@ -139,8 +149,8 @@ final class Meter: ObservableObject {
     func tick() {
         ticks += 1
         let now = Date(), watched = looking
-        // Programmalijst: elke meting, in low impact om de 10 s; niemand kijkt: niet meten
-        let programs = programsVisible && watched && (!LowImpact.on || now.timeIntervalSince(programsAt) >= 9.5)
+        // Programmalijst: elke meting, in low impact om de 10 s; hoofdvenster dicht of bedekt: niet meten
+        let programs = programsVisible && watched && mainVisible && (!LowImpact.on || now.timeIntervalSince(programsAt) >= 9.5)
         if programs { programsAt = now }
         let minute = now.timeIntervalSince(minuteAt) >= 59   // één keer per minuut, bij elk meettempo
         if minute { minuteAt = now }
@@ -256,12 +266,12 @@ final class Meter: ObservableObject {
         guard d.bool(forKey: "notify"), d.bool(forKey: PeakAlert.key("on")) else { return }
         let minutes = d.integer(forKey: PeakAlert.key("min")), cooldown = Double(max(1, d.integer(forKey: "alertCooldown"))) * 60
         for p in peaks.running() {
-            // Oorzaak moet nog draaien (anders is hij het niet meer); de restpost "macOS itself" is nooit een oorzaak
-            guard let name = p.app, let app = apps.first(where: { $0.name == name && $0.kind != .macos }),
+            // Oorzaak moet nog draaien (anders is hij het niet meer); de restpost "macOS itself" is nooit een oorzaak,
+            // een dienst van macOS (foto-analyse) wel: die melding heeft geen knop "Stop app"
+            guard let name = p.app, let app = apps.first(where: { $0.name == name && $0.id != "macos" }),
                   PeakAlert.due(p, app: app.id, now: s.time, minutes: minutes, cooldown: cooldown, last: lastPeakAlert) else { continue }
             lastPeakAlert[app.id] = s.time
-            let t = PeakAlert.text(p, app: name)
-            Task { @MainActor [minuteApps] in PeakAlert.monitor = minuteApps }
+            let t = PeakAlert.text(p, app: app.title)
             Notify.send(title: t.title, body: t.body, category: app.canStop ? PeakAlert.category : PeakAlert.categoryShow,
                         userInfo: ["app": app.id, "name": name])
         }
@@ -507,7 +517,7 @@ enum Alert: String, CaseIterable, Identifiable {
             if pings.isEmpty { return L("No internet for \(minutes) min") }
             return avg(pings) >= limit ? L("Internet has been slow for \(minutes) min (\(Int(avg(pings))) ms)") : nil
         case .battery:
-            guard let b = s.battery, !s.charging, b <= limit else { return nil }
+            guard let b = s.battery, !s.charging, !s.onAC, b <= limit else { return nil }
             return L("Battery at \(Int(b))% — plug in the charger")
         case .app:
             guard let top, top.cpu >= limit else { return nil }
@@ -524,6 +534,8 @@ enum Alert: String, CaseIterable, Identifiable {
         precondition(Alert.disk.check(hot, top: nil, limit: 10, minutes: 1, pingOn: true) != nil, "schijf-melding")
         precondition(Alert.mem.check(hot, top: nil, limit: 4, minutes: 2, pingOn: true) == nil, "geheugen hoog ≠ kritiek")
         precondition(Alert.battery.check(hot, top: nil, limit: 20, minutes: 1, pingOn: true) != nil, "batterij")
+        var plugged = s; plugged.onAC = true   // laden gepauzeerd (accu warm): de lader zit er al aan
+        precondition(Alert.battery.check([plugged], top: nil, limit: 20, minutes: 1, pingOn: true) == nil, "al aan de lader")
         precondition(Alert.net.check(hot, top: nil, limit: 300, minutes: 3, pingOn: false) == nil, "ping uit = geen melding")
         precondition(Alert.net.check(hot, top: nil, limit: 300, minutes: 3, pingOn: true) != nil, "offline")
         print("meldingen: ok")

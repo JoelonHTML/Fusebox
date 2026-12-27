@@ -9,7 +9,10 @@ import CoreServices
 // "over" worden pas bij openen gelezen, op de achtergrond, en bewaard.
 
 /// Wat de pagina toont: een groep uit de lijst (id = bundelpad of procesnaam) of een geïnstalleerde app (id = pad).
-struct AppRef: Hashable { let id: String, name: String }
+struct AppRef: Hashable {
+    let id: String, name: String
+    var title: String { AppMonitor.title(name) }   // vertaald voor op het scherm; `name` blijft de naam in de logs
+}
 
 // MARK: - Geïnstalleerde apps (zoeken)
 
@@ -106,18 +109,44 @@ struct AppAbout: Sendable {
         return summary
     }
 
-    /// Een LaunchAgent/-Daemon die naar deze app verwijst = start bij inloggen. Inlog-onderdelen uit Systeeminstellingen
+    /// Een LaunchAgent die deze app zelf start bij het inloggen. Inlog-onderdelen uit Systeeminstellingen
     /// zijn niet leesbaar voor andere apps; dan weten we het niet.
     private static func launchAgent(bundleID: String?, path: String) -> Bool {
         let fm = FileManager.default
-        for dir in [NSHomeDirectory() + "/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"] {
+        for dir in [NSHomeDirectory() + "/Library/LaunchAgents", "/Library/LaunchAgents"] {
             for n in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where n.hasSuffix(".plist") {
-                guard let d = NSDictionary(contentsOfFile: dir + "/" + n) else { continue }
-                let text = "\(d)"
-                if text.contains(path) || bundleID.map({ !$0.isEmpty && text.contains($0) }) == true { return true }
+                if let d = NSDictionary(contentsOfFile: dir + "/" + n) as? [String: Any], startsApp(d, bundleID: bundleID, path: path) { return true }
             }
         }
         return false
+    }
+
+    /// Start deze LaunchAgent bij het inloggen de app zelf (rechtstreeks of via /usr/bin/open)? Een updater of hulpje van de app telt niet.
+    static func startsApp(_ d: [String: Any], bundleID: String?, path: String) -> Bool {
+        let keep = (d["KeepAlive"] as? Bool) ?? (d["KeepAlive"] is [String: Any])
+        guard d["RunAtLoad"] as? Bool == true || keep, d["Disabled"] as? Bool != true else { return false }
+        let args = d["ProgramArguments"] as? [String] ?? []
+        guard let program = d["Program"] as? String ?? args.first else { return false }
+        if program == "/usr/bin/open" { return args.contains { $0 == path || $0 == path + "/" || $0 == bundleID } }
+        return AppUsage.isMain(program, of: path)
+    }
+
+    /// Verandert als de app is bijgewerkt.
+    static func modified(_ path: String) -> Date? {
+        let p = path.hasSuffix(".app") ? path + "/Contents/Info.plist" : path
+        return (try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date
+    }
+
+    static func selfTest() {
+        let app = "/Applications/Quillo.app", id = "com.quillo.app"
+        func starts(_ d: [String: Any]) -> Bool { startsApp(d, bundleID: id, path: app) }
+        precondition(starts(["RunAtLoad": true, "ProgramArguments": [app + "/Contents/MacOS/Quillo", "--hidden"]])
+                     && starts(["KeepAlive": ["SuccessfulExit": false], "Program": app + "/Contents/MacOS/Quillo"])
+                     && starts(["RunAtLoad": true, "ProgramArguments": ["/usr/bin/open", "-gb", id]]), "start bij inloggen")
+        precondition(!starts(["RunAtLoad": true, "ProgramArguments": [app + "/Contents/Updater.app/Contents/MacOS/Updater"]])
+                     && !starts(["RunAtLoad": false, "ProgramArguments": [app + "/Contents/MacOS/Quillo"]])
+                     && !starts(["RunAtLoad": true, "ProgramArguments": ["/usr/bin/open", "-b", id + ".helper"]]) && !starts(["Label": id]), "updater of hulpje")
+        print("app-info: ok")
     }
 
     private static func size(_ url: URL) -> Int64? {
@@ -146,11 +175,12 @@ struct AppPage: View {
     @State private var memLine: [Double] = []
     @State private var confirm: Bool?        // false = stoppen, true = geforceerd stoppen
     @State private var failed = false
-    @MainActor private static var aboutCache: [String: AppAbout] = [:]
+    @MainActor private static var aboutCache: [String: (about: AppAbout, at: Date, modified: Date?)] = [:]
 
     /// Draait hij? Op id, of op naam (een app uit /Applications draait soms vanuit een ander pad, zoals Safari).
-    private var app: AppUsage? {
-        monitor.apps.first { $0.id == ref.id } ?? monitor.apps.first { $0.name == ref.name && $0.kind == .app }
+    private var app: AppUsage? { find(monitor.apps) }
+    private func find(_ apps: [AppUsage]) -> AppUsage? {
+        apps.first { $0.id == ref.id } ?? apps.first { $0.name == ref.name && $0.kind == .app }
     }
     private var path: String? { [app?.id, ref.id].compactMap { $0 }.first { $0.hasPrefix("/") } }
     private var logName: String { ref.name.replacingOccurrences(of: ",", with: " ") }   // zoals in de apps-log
@@ -168,8 +198,8 @@ struct AppPage: View {
         }
         .clipped()
         .background { Button("", action: close).keyboardShortcut(.cancelAction).hidden() }   // Esc = terug
-        .onReceive(monitor.$apps) { _ in   // elke meting (2 s, alleen zolang Programs open is) een punt erbij
-            guard let a = self.app else { return }
+        .onReceive(monitor.$apps) { apps in   // elke meting (2 s, alleen zolang Programs open is) een punt erbij; monitor.apps is hier nog de vorige
+            guard let a = find(apps) else { return }
             cpuLine = Array((cpuLine + [a.cpu]).suffix(300)); memLine = Array((memLine + [a.memGB]).suffix(300))
         }
         .task(id: days) {
@@ -179,17 +209,22 @@ struct AppPage: View {
         }
         .task {
             guard let p = path else { return }
-            if let c = Self.aboutCache[p] { about = c; return }
+            // Bewaarde gegevens meteen tonen; opnieuw lezen als de app is bijgewerkt of ze ouder zijn dan 10 minuten
+            let modified = AppAbout.modified(p)
+            if let c = Self.aboutCache[p] {
+                about = c.about
+                if c.modified == modified, Date().timeIntervalSince(c.at) < 600 { return }
+            }
             let a = await Task.detached(priority: .utility) { AppAbout.load(p) }.value
-            Self.aboutCache[p] = a; about = a
+            Self.aboutCache[p] = (a, Date(), modified); about = a
         }
-        .alert(confirm == true ? "Force quit \(ref.name)?" : "Quit \(ref.name)?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { force in
+        .alert(confirm == true ? "Force quit \(ref.title)?" : "Quit \(ref.title)?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { force in
             Button(force ? "Force Quit" : "Quit", role: .destructive) {
                 if let app, !(force ? monitor.forceStop(app) : monitor.stop(app)) { failed = true }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("Unsaved work in \(ref.name) may be lost.") }
-        .alert("\(ref.name) couldn't be stopped", isPresented: $failed) {
+        } message: { _ in Text("Unsaved work in \(ref.title) may be lost.") }
+        .alert("\(ref.title) couldn't be stopped", isPresented: $failed) {
             Button("OK", role: .cancel) {}
         } message: { Text("macOS doesn't allow it, or the app isn't responding.") }
     }
@@ -209,7 +244,7 @@ struct AppPage: View {
                 }
                 .frame(width: 36, height: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(ref.name).font(theme.label(15).weight(.semibold)).foregroundStyle(theme.text).lineLimit(1)
+                    Text(ref.title).font(theme.label(15).weight(.semibold)).foregroundStyle(theme.text).lineLimit(1)
                     Text(status(app)).font(theme.label(11)).foregroundStyle(theme.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -336,7 +371,7 @@ struct AppPage: View {
         guard since > start.addingTimeInterval(3600) else { return nil }
         let f = DateFormatter()
         f.setLocalizedDateFormatFromTemplate(Calendar.current.isDateInToday(since) ? "HH:mm" : "d MMM")
-        return L("GPU, energy share and full open time: collecting since \(Calendar.current.isDateInToday(since) ? L("today ") : "")\(f.string(from: since)). Before that, only minutes when \(ref.name) was among the busiest apps count.")
+        return L("GPU, energy share and full open time: collecting since \(Calendar.current.isDateInToday(since) ? L("today ") : "")\(f.string(from: since)). Before that, only minutes when \(ref.title) was among the busiest apps count.")
     }
 
     // MARK: Over
