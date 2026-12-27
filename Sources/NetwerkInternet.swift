@@ -54,7 +54,7 @@ struct NetConnection {
             .compactMap { (SCDynamicStoreCopyValue(nil, $0 as CFString) as? [String: Any])?["InterfaceName"] as? String }
         let name = (SCNetworkInterfaceCopyAll() as? [SCNetworkInterface])?
             .first { SCNetworkInterfaceGetBSDName($0) as String? == iface }.flatMap { SCNetworkInterfaceGetLocalizedDisplayName($0) as String? }
-        let media = !wifi && iface.hasPrefix("en") ? EtherMedia.read(iface) : nil
+        let media = !wifi && iface.hasPrefix("en") ? EtherMedia.read(iface)?.capped(name: name) : nil
         // if_data.ifi_baudrate is 32 bits (loopt over boven 4 Gbit/s): de afgesproken snelheid uit het mediawoord gaat voor
         let link = media?.activeMbit.map(Double.init) ?? (baud > 0 ? Double(baud) / 1e6 : nil)
         return NetConnection(iface: iface, kind: isVPN(iface) ? "VPN" : wifi ? "Wi-Fi" : iface.hasPrefix("en") ? "Ethernet" : iface,
@@ -123,6 +123,15 @@ struct EtherMedia: Hashable {
         return parse(active: req.ifm_active, status: req.ifm_status, supported: list)
     }
 
+    /// Het standaardstuurprogramma van macOS noemt bij elke USB-adapter alles t/m 10 Gbit/s. Staat in de naam wat hij kan
+    /// ("USB 10/100/1G/2.5G LAN"), dan telt dat, als het niet onder de afgesproken snelheid ligt.
+    func capped(name: String?) -> EtherMedia {
+        guard let name, let top = maxMbit else { return self }
+        let named = name.matches(of: #/(?:^|[^0-9.])(10|5|2\.5|1)\s?G/#).compactMap { Double($0.1).map { Int($0 * 1000) } }.max()
+        guard let named, named < top, named >= activeMbit ?? 0 else { return self }
+        var m = self; m.maxMbit = named; return m
+    }
+
     /// "100 Mbit/s", "1 Gbit/s", "2.5 Gbit/s"
     static func speed(_ mbit: Int) -> String {
         mbit < 1000 ? "\(mbit) Mbit/s" : (mbit % 1000 == 0 ? "\(mbit / 1000)" : String(format: "%.1f", Double(mbit) / 1000)) + " Gbit/s"
@@ -154,6 +163,9 @@ struct EtherMedia: Hashable {
         let gig: [Int32] = [eth, eth | 3 | hdx, eth | 3 | fdx, eth | 6 | hdx, eth | 6 | fdx, eth | 16 | fdx, eth | 2]
         let slow = parse(active: eth | 6 | fdx, status: 3, supported: gig)
         precondition(slow.activeMbit == 100 && slow.maxMbit == 1000 && slow.linked && slow.duplex == "Full duplex", "100 op gigabit")
+        let ten = EtherMedia(activeMbit: 1000, maxMbit: 10_000, linked: true)
+        precondition(ten.capped(name: "USB 10/100/1G/2.5G LAN").maxMbit == 2500 && ten.capped(name: "Thunderbolt 10G Ethernet").maxMbit == 10_000
+                     && ten.capped(name: "USB 10/100/1000 LAN").maxMbit == 10_000 && ten.capped(name: nil).maxMbit == 10_000, "snelheid uit de naam")
         precondition(slow.note()?.serious == true && slow.note()?.text.hasPrefix("Runs at 100 Mbit/s, but this adapter can do 1 Gbit/s.") == true, "kabelwaarschuwing")
         precondition(parse(active: eth | 16 | fdx, status: 3, supported: gig).note() == nil, "gigabit op gigabit: goed")
         let half = parse(active: eth | 16 | hdx, status: 3, supported: gig)
