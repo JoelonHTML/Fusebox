@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using Fusebox.Core.Checkup;
+using Fusebox.Core.Processes;
 using Fusebox.Platform.Checkup;
 using Microsoft.Win32;
 
@@ -24,6 +25,7 @@ public static unsafe partial class AppInfo
         bool min = false;
         var folder = InstallFolder(exe);
         if (folder != null) { try { (size, min) = FolderSize(folder); } catch { } }
+        if (size == 0) size = null;   // a folder we may not list
         DateTime? installed = null;
         try { installed = InstalledOn(exe, folder); } catch { }
         bool login = false;
@@ -52,23 +54,16 @@ public static unsafe partial class AppInfo
         };
     }
 
-    /// <summary>The folder that belongs to the app: its own folder, or the app's folder under Program Files / WindowsApps. Null for Windows itself and shared roots.</summary>
+    /// <summary>The folder that belongs to the app: its own folder, or the app's folder under Program Files / WindowsApps. Null for Windows itself and shared folders.</summary>
     public static string? InstallFolder(string exe)
     {
-        var dir = Path.GetDirectoryName(exe);
-        if (string.IsNullOrEmpty(dir)) return null;
-        var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        if (dir.StartsWith(win, StringComparison.OrdinalIgnoreCase)) return null;
-        foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps") })
-        {
-            if (root.Length == 0 || !dir.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-            var first = dir[(root.Length + 1)..].Split(Path.DirectorySeparatorChar)[0];
-            return Path.Combine(root, first);
-        }
-        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (dir.TrimEnd('\\').Equals(profile.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) || Path.GetPathRoot(dir)?.TrimEnd('\\') == dir.TrimEnd('\\')) return null;
-        return dir;
+        static string Dir(Environment.SpecialFolder f) => Environment.GetFolderPath(f);
+        var programs = Dir(Environment.SpecialFolder.ProgramFiles);
+        var profile = Dir(Environment.SpecialFolder.UserProfile);
+        return InstallFolders.Of(exe, Dir(Environment.SpecialFolder.Windows),
+            [Path.Combine(programs, "WindowsApps"), programs, Dir(Environment.SpecialFolder.ProgramFilesX86)],   // WindowsApps lies inside Program Files: first
+            [profile, Path.Combine(profile, "Downloads"), Dir(Environment.SpecialFolder.DesktopDirectory), Dir(Environment.SpecialFolder.CommonDesktopDirectory),
+             Dir(Environment.SpecialFolder.MyDocuments)]);
     }
 
     // ponytail: capped at 30 000 files / 2 s; the page then says "at least". Upgrade path: a real allocated-size walk in the background.

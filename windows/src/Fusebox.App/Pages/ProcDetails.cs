@@ -141,8 +141,9 @@ sealed partial class ProcDetails
     {
         if (suppress || group is not { } g) return;
         bool want = eco.IsOn;
-        var pids = (ProcessMonitor.Find(g.Key)?.Pids ?? g.Pids).ToList();
         int ticket = ++ecoTicket;
+        var pids = AppGrouper.LivePids(g, (await ProcessMonitor.FreshAsync())?.Groups ?? []);
+        if (pids.Count == 0) return;   // closed meanwhile
         int ok = await Task.Run(() => ProcessControl.SetEfficiency(pids, want));
         bool now = await Task.Run(() => ProcessControl.IsEfficient(pids));
         if (ticket != ecoTicket) return;

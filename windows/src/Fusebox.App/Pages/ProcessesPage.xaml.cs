@@ -44,6 +44,7 @@ public sealed partial class ProcessesPage : Page
     string columnSignature = "";
     List<(Col Col, double Width)> columns = [];
     bool wasNarrow;
+    Theme? styledFor;   // the theme the rows were last styled for
 
     // split pane
     Border? paneCard;
@@ -90,6 +91,7 @@ public sealed partial class ProcessesPage : Page
             filter = Prefs.Str("procFilter");
             if (!ChipIds.Contains(filter)) filter = "all";
             sortId = Prefs.Str("procSort");
+            if (sortId == "energy") sortId = "cpu";   // a Mac choice (imported settings); Windows has no energy per app
             descending = sortId != "name";
             showAll = false;
             expandedKey = selectedKey = null;
@@ -313,6 +315,12 @@ public sealed partial class ProcessesPage : Page
     void Render(bool restyle = false)
     {
         if (!loaded || ProcessMonitor.Last is not { } snap) return;
+        if (!ReferenceEquals(styledFor, ThemeService.Current))   // also when it changed while another page was open
+        {
+            styledFor = ThemeService.Current;
+            UpdateHeaderPadding();
+            restyle = true;
+        }
         var now = snap.Time;
         double ramTotal = App.Live.Last?.RamTotal ?? 0;
         double cpu = App.Live.Last?.Cpu ?? double.NaN, used = App.Live.Last?.RamUsed ?? double.NaN;
@@ -346,10 +354,9 @@ public sealed partial class ProcessesPage : Page
                 r.SetColumns(columns);
                 r.Clicked += Row_Clicked;
                 r.StopClicked += Row_StopClicked;
-                restyle = true;
             }
             keep.Add(g.Key);
-            r.Update(g, now);
+            r.Update(g, now, snap.Warm);
             r.Restyle(index++, restyle);
             want.Add(r.Root);
         }
@@ -362,7 +369,7 @@ public sealed partial class ProcessesPage : Page
         var instKeep = new HashSet<string>();
         if (searching && installed != null && (filter == "all" || filter == "apps"))
         {
-            var hits = ProcessList.Installed(installed, snap.Groups.Select(ProcessText.NameOf), query);
+            var hits = ProcessList.Installed(installed, snap.Groups.Select(ProcessText.NameOf), query, runningPaths: snap.Groups.Select(g => g.ExePath).OfType<string>());
             if (hits.Count > 0) want.Add(appsHeader);
             foreach (var a in hits)
             {
@@ -370,11 +377,10 @@ public sealed partial class ProcessesPage : Page
                 {
                     installedRows[a.Name] = r = new InstalledRowView(a);
                     r.Clicked += Installed_Clicked;
-                    restyle = true;
                 }
                 instKeep.Add(a.Name);
                 r.TryIcon();
-                r.Restyle(index++);
+                r.Restyle(index++, restyle);
                 want.Add(r.Root);
             }
         }
@@ -417,14 +423,14 @@ public sealed partial class ProcessesPage : Page
         for (int i = 0; i < want.Count; i++)
         {
             if (i < children.Count && ReferenceEquals(children[i], want[i])) continue;
-            int cur = IndexOf(children, want[i]);
+            int cur = IndexOf(children, want[i], i + 1);   // everything before i is in place already
             if (cur >= 0) children.Move((uint)cur, (uint)i); else children.Insert(i, want[i]);
         }
     }
 
-    static int IndexOf(UIElementCollection c, UIElement e)
+    static int IndexOf(UIElementCollection c, UIElement e, int from)
     {
-        for (int i = 0; i < c.Count; i++) if (ReferenceEquals(c[i], e)) return i;
+        for (int i = from; i < c.Count; i++) if (ReferenceEquals(c[i], e)) return i;
         return -1;
     }
 
@@ -496,7 +502,9 @@ public sealed partial class ProcessesPage : Page
         if (args == null)
         {
             string s = (string)target;
-            var g = snap.Groups.FirstOrDefault(x => x.Key == s) ?? snap.Groups.FirstOrDefault(x => string.Equals(x.Name, s, StringComparison.CurrentCultureIgnoreCase));
+            // The snapshot can be older than the app: then the last minute's measurement knows its name and exe.
+            var g = snap.Groups.FirstOrDefault(x => x.Key == s) ?? App.Live.Apps?.FirstOrDefault(x => x.Key == s)
+                    ?? snap.Groups.FirstOrDefault(x => string.Equals(x.Name, s, StringComparison.CurrentCultureIgnoreCase));
             args = g != null ? new AppArgs(g.Key, g.Name, g.ExePath) : new AppArgs(s, s, null);
         }
         // Not inside OnNavigatedTo: MainWindow.Open clears the back stack right after navigating here.

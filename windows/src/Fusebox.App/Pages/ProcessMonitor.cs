@@ -18,9 +18,12 @@ public static class ProcessMonitor
     static readonly ProcessSampler Sampler = new();
     static readonly Dictionary<string, ImageSource?> Icons = [];
     static readonly Dictionary<string, IconPixels?> Pixels = [];   // filled on worker threads (lock)
-    static readonly HashSet<string> Pending = [];                  // icon reads in flight (lock on Pixels)
-    static long lastRun;
+    static readonly Queue<string> Wanted = new();                  // icons to read (lock on Pixels)
+    static readonly HashSet<string> Pending = [];                  // the same and the one being read (lock on Pixels)
+    static bool readingIcons;                                      // one reader at a time (lock on Pixels)
+    static long lastRun;                                           // start of the last sample
     static bool busy;
+    static Task<ProcessSnapshot?>? running;
     static DispatcherQueue? ui;
     static Task<List<InstalledApp>>? installed;
 
@@ -31,43 +34,62 @@ public static class ProcessMonitor
     public static event Action? Changed;
 
     /// <summary>Call from App.Live.Updated on the UI thread. Skips while the previous run is busy; Low impact = every 10 s.</summary>
-    public static async void Refresh(bool force = false)
+    public static void Refresh(bool force = false)
     {
         ui ??= DispatcherQueue.GetForCurrentThread();
         if (busy) return;
-        long now = Stopwatch.GetTimestamp();
-        if (!force && Last != null && LowImpact.On && Stopwatch.GetElapsedTime(lastRun, now).TotalSeconds < 10) return;
+        if (!force && Last != null && LowImpact.On && Stopwatch.GetElapsedTime(lastRun).TotalSeconds < 9) return;   // 9: the second 5 s tick can come a little early
+        running = RunAsync(settle: true);
+    }
+
+    /// <summary>What runs now, sampled after this call (waits for a running sample first): look here before acting on pids. Null when it failed. UI thread.</summary>
+    public static async Task<ProcessSnapshot?> FreshAsync()
+    {
+        ui ??= DispatcherQueue.GetForCurrentThread();
+        if (busy && running != null) await running;
+        if (!busy) running = RunAsync(settle: false);   // else one that started after this call: fresh enough
+        return running == null ? null : await running;
+    }
+
+    /// <summary>One sample. Rates (CPU, GPU, I/O) compare with the previous one; when that is missing or old (page just opened) they would be 0 or an
+    /// average over hours, so <paramref name="settle"/> samples again after 0.7 s. The first list ever is shown before that, without rates.</summary>
+    static async Task<ProcessSnapshot?> RunAsync(bool settle)
+    {
         busy = true;
         try
         {
-            var snap = await Task.Run(() =>
-            {
-                var s = Sampler.Sample();
-                int budget = 40;   // shell icon lookups per tick, so the first tick isn't slow
-                foreach (var g in s.Groups)
-                {
-                    if (g.ExePath is not { } p) continue;
-                    lock (Pixels) { if (Pixels.ContainsKey(p) || budget-- <= 0) continue; }
-                    var px = IconReader.Read(p);
-                    lock (Pixels) Pixels[p] = px;
-                }
-                return s;
-            });
+            bool cold = lastRun == 0 || Stopwatch.GetElapsedTime(lastRun).TotalSeconds > 15;
             lastRun = Stopwatch.GetTimestamp();
-            History.Record(snap.Groups, snap.Time);
-            Last = snap;
-            Changed?.Invoke();
+            var snap = await Task.Run(Sampler.Sample);
+            if (cold)
+            {
+                snap = snap with { Warm = false };
+                if (Last == null) Publish(snap);
+                if (!settle) return snap;
+                await Task.Delay(700);
+                lastRun = Stopwatch.GetTimestamp();
+                snap = await Task.Run(Sampler.Sample);
+            }
+            Publish(snap);
+            return snap;
         }
-        catch { /* a failed sample just skips this tick */ }
+        catch { return null; /* a failed sample just skips this tick */ }
         finally { busy = false; }
+    }
+
+    static void Publish(ProcessSnapshot snap)
+    {
+        if (snap.Warm) History.Record(snap.Groups, snap.Time);
+        Last = snap;
+        Changed?.Invoke();
     }
 
     public static AppGroup? Find(string key) => Last?.Groups.FirstOrDefault(g => g.Key == key);
 
-    /// <summary>A running group by key, else a running app with the same name (apps that run from another path), like the Mac.</summary>
-    public static AppGroup? FindRunning(string key, string? name)
+    /// <summary>A running group by key or exe, else a running app with the same name (apps that run from another path), like the Mac.</summary>
+    public static AppGroup? FindRunning(string key, string? name, string? path = null)
     {
-        var g = Find(key);
+        var g = Find(key) ?? (path == null ? null : Last?.Groups.FirstOrDefault(x => string.Equals(x.ExePath, path, StringComparison.OrdinalIgnoreCase)));
         if (g != null || string.IsNullOrEmpty(name)) return g;
         return Last?.Groups.FirstOrDefault(x => x.Kind == AppKind.App && string.Equals(x.Name, name, StringComparison.CurrentCultureIgnoreCase));
     }
@@ -87,13 +109,8 @@ public static class ProcessMonitor
         {
             if (!Pixels.TryGetValue(path, out px))
             {
-                if (Pending.Add(path))
-                    _ = Task.Run(() =>
-                    {
-                        var read = IconReader.Read(path);
-                        lock (Pixels) { Pixels[path] = read; Pending.Remove(path); }
-                        ui?.TryEnqueue(() => Changed?.Invoke());
-                    });
+                if (Pending.Add(path)) Wanted.Enqueue(path);
+                if (!readingIcons) { readingIcons = true; _ = Task.Run(ReadIcons); }
                 return null;
             }
         }
@@ -110,6 +127,24 @@ public static class ProcessMonitor
         }
         catch { }
         return Icons[path] = src;
+    }
+
+    /// <summary>Worker: reads the wanted icons one by one and tells the page at most 4× a second (each time is a full render), and at the end.</summary>
+    static void ReadIcons()
+    {
+        long told = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            string? path;
+            lock (Pixels) if (!Wanted.TryDequeue(out path)) { readingIcons = false; break; }
+            IconPixels? read = null;
+            try { read = IconReader.Read(path); } catch { }
+            lock (Pixels) { Pixels[path] = read; Pending.Remove(path); }
+            if (Stopwatch.GetElapsedTime(told).TotalMilliseconds < 250) continue;
+            told = Stopwatch.GetTimestamp();
+            ui?.TryEnqueue(() => Changed?.Invoke());
+        }
+        ui?.TryEnqueue(() => Changed?.Invoke());
     }
 
     /// <summary>Explorer with the file selected.</summary>

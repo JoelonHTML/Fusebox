@@ -67,6 +67,12 @@ internal static unsafe partial class Native
     [LibraryImport("user32.dll", EntryPoint = "GetWindowTextLengthW")]
     public static partial int GetWindowTextLength(IntPtr hwnd);
 
+    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW")]
+    public static partial int GetClassName(IntPtr hwnd, char* buffer, int max);
+
+    [LibraryImport("user32.dll", EntryPoint = "FindWindowExW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
+
     [LibraryImport("user32.dll", EntryPoint = "PostMessageW")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
@@ -86,7 +92,7 @@ internal static unsafe partial class Native
     [LibraryImport("dwmapi.dll")]
     public static partial int DwmGetWindowAttribute(IntPtr hwnd, uint attr, out int value, int size);
 
-    public const uint GW_OWNER = 4, WM_CLOSE = 0x0010, DWMWA_CLOAKED = 14;
+    public const uint ERROR_INVALID_PARAMETER = 87, GW_OWNER = 4, WM_CLOSE = 0x0010, DWMWA_CLOAKED = 14;
     public const int GWL_EXSTYLE = -20;
     public const long WS_EX_TOOLWINDOW = 0x80;
 

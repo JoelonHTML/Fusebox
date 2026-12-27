@@ -57,5 +57,43 @@ public static class AppsLog
         return rows;
     }
 
+    /// <summary>The rows of one app, read line by line: a month of logs of every app doesn't have to fit in memory. Same rules as <see cref="Parse"/>.</summary>
+    public static List<Row> Read(TextReader log, string app)
+    {
+        var keep = new System.Text.StringBuilder();
+        int col = 1;
+        bool first = true;
+        while (log.ReadLine() is { } line)
+        {
+            if (first)
+            {
+                first = false;
+                var h = line.TrimStart('\uFEFF');
+                if (h.Length > 0 && !char.IsDigit(h[0]))
+                {
+                    col = Array.IndexOf(h.TrimEnd('\r').Split(','), "app");
+                    if (col < 0) return [];
+                    keep.Append(h).Append('\n');
+                    continue;
+                }
+            }
+            if (Cell(line, col).Equals(app, StringComparison.CurrentCultureIgnoreCase)) keep.Append(line).Append('\n');
+        }
+        return Parse(keep.ToString());
+    }
+
+    static ReadOnlySpan<char> Cell(string line, int col)
+    {
+        var rest = line.AsSpan();
+        for (; col > 0; col--)
+        {
+            int comma = rest.IndexOf(',');
+            if (comma < 0) return default;
+            rest = rest[(comma + 1)..];
+        }
+        int end = rest.IndexOf(',');
+        return end < 0 ? rest : rest[..end];
+    }
+
     static double Z(double v) => double.IsFinite(v) ? v : 0;
 }

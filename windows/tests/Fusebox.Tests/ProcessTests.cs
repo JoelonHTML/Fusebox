@@ -244,6 +244,86 @@ public class ProcessTests
     }
 
     [Fact]
+    public void OnlyProcessesConfirmedByAFreshSampleAreActedOn()
+    {
+        var old = Run([P(20, 1, "app.exe", 100), P(21, 20, "helper.exe", 110), P(22, 20, "helper.exe", 120)], [20]).Single();
+        // Restarted as pid 40; 20 now belongs to another program; helper 21 lives on by itself; 22 is gone.
+        var fresh = Run([P(40, 1, "app.exe", 500), P(41, 40, "helper.exe", 510), P(20, 1, "other.exe", 600), P(21, 1, "helper.exe", 110)], [40, 20]);
+        Assert.Equal([21, 40, 41], AppGrouper.LivePids(old, fresh).Order());
+        Assert.Empty(AppGrouper.LivePids(old, Run([P(20, 1, "other.exe", 600)], [20])));
+        Assert.Empty(AppGrouper.LivePids(old, Run([P(20, 1, "app.exe", 100)], [20], self: 20)));   // never ourselves
+    }
+
+    [Fact]
+    public void WindowsOnAnotherDesktopCount_SuspendedStoreAppsDoNot()
+    {
+        Assert.True(AppGrouper.CountsAsWindow(0, "ApplicationFrameWindow"));
+        Assert.True(AppGrouper.CountsAsWindow(2, "OpusApp"));
+        Assert.False(AppGrouper.CountsAsWindow(2, "ApplicationFrameWindow"));
+        Assert.False(AppGrouper.CountsAsWindow(2, "Windows.UI.Core.CoreWindow"));
+        Assert.False(AppGrouper.CountsAsWindow(1, "OpusApp"));
+    }
+
+    [Fact]
+    public void InstallFolderIsTheAppsOwn()
+    {
+        string? Of(string exe) => InstallFolders.Of(exe, @"C:\Windows", [@"C:\Program Files\WindowsApps", @"C:\Program Files", @"C:\Program Files (x86)", ""], [@"C:\Users\a", @"C:\Users\a\Downloads"]);
+        Assert.Equal(@"C:\Program Files\WindowsApps\Notepad_1_x64", Of(@"C:\Program Files\WindowsApps\Notepad_1_x64\Notepad\Notepad.exe"));
+        Assert.Equal(@"C:\Program Files\Foo", Of(@"c:\program files\Foo\bin\foo.exe"), ignoreCase: true);
+        Assert.Equal(@"C:\Users\a\AppData\Local\Foo", Of(@"C:\Users\a\AppData\Local\Foo\foo.exe"));
+        foreach (var none in new[] { @"C:\Users\a\downloads\setup.exe", @"C:\Program Files\loose.exe", @"C:\Windows\explorer.exe", @"C:\tool.exe", "tool.exe" }) Assert.Null(Of(none));
+    }
+
+    /// <summary>A minimal .lnk: header, optional ID list, LinkInfo with an ANSI and (header 0x24) a Unicode path.</summary>
+    static byte[] Lnk(uint flags, string path, bool unicode)
+    {
+        var m = new MemoryStream();
+        var w = new BinaryWriter(m);
+        w.Write(0x4C); w.Write(new byte[16]); w.Write(flags); w.Write(new byte[0x4C - 24]);
+        if ((flags & 1) != 0) { w.Write((ushort)6); w.Write(new byte[6]); }
+        int header = unicode ? 0x24 : 0x1C;
+        var ansi = System.Text.Encoding.Latin1.GetBytes(path.Replace('ł', '?') + "\0");
+        var wide = unicode ? System.Text.Encoding.Unicode.GetBytes(path + "\0") : [];
+        int suffix = header + ansi.Length + wide.Length;   // an empty suffix: two zero bytes
+        w.Write(suffix + 2); w.Write(header); w.Write(1); w.Write(0); w.Write(header); w.Write(0); w.Write(suffix);
+        if (unicode) { w.Write(header + ansi.Length); w.Write(suffix); }
+        w.Write(ansi); w.Write(wide); w.Write((ushort)0);
+        return m.ToArray();
+    }
+
+    [Fact]
+    public void ReadsTheTargetOfAShortcut()
+    {
+        const string Exe = @"C:\Apps\Word\WINWORD.EXE";
+        Assert.Equal(Exe, ShellLink.Target(Lnk(3, Exe, false)));
+        Assert.Equal(Exe, ShellLink.Target(Lnk(2, Exe, true)));
+        Assert.Equal(@"C:\Złoty\a.exe", ShellLink.Target(Lnk(3, @"C:\Złoty\a.exe", true)));
+        Assert.Null(ShellLink.Target(Lnk(3 | 0x20, Exe, true)));   // with arguments
+        Assert.Null(ShellLink.Target(Lnk(1, Exe, true)));          // no LinkInfo
+        Assert.Null(ShellLink.Target([1, 2, 3]));
+        var whole = Lnk(3, Exe, true);
+        for (int n = 0; n < whole.Length; n++) Assert.Null(ShellLink.Target(whole.AsSpan(0, n)));   // cut off: no exception
+    }
+
+    [Fact]
+    public void InstalledListJoinsShortcutsAndRegistryExactly()
+    {
+        var l = InstalledList.Merge([new("Word", null), new("Excel", @"C:\o\excel.exe"), new("Sheets", @"c:\O\Excel.exe"), new("File Explorer", null), new("Foo", null)],
+            [new("WordWeb", @"C:\w\wordweb.exe"), new("foo", @"C:\f\foo.exe"), new("Bar", @"C:\b\bar.exe")]);
+        Assert.Equal([new("Bar", @"C:\b\bar.exe"), new("Excel", @"C:\o\excel.exe"), new("Foo", @"C:\f\foo.exe"), new("Word", null)], l);
+        Assert.Empty(ProcessList.Installed([new("Word", @"C:\o\winword.exe")], ["Microsoft Word"], "word", runningPaths: [@"c:\o\WINWORD.EXE"]));
+    }
+
+    [Fact]
+    public void ReadingOneAppGivesTheSameRowsAsParsingEverything()
+    {
+        const string Old = "2026-11-20 10:00:00,Edge,app,12.0,1.00,0.00\n2026-11-20 10:00:00,Edge Beta,app,1,1,0\r\n\nbroken\n2026-11-20 10:01:00,edge,app,3.0,1.00,0.00\r\n";
+        foreach (var csv in new[] { Old, AppsLog.Header + Old, "tijd,soort,app,cpu_pct\n2026-11-20 10:00:00,app,Edge,5\n2026-11-20 10:00:00,Edge,x,5\n", "tijd,naam\n2026-11-20 10:00:00,Edge\n", "" })
+            Assert.Equal(AppsLog.Parse(csv).Where(r => r.App.Equals("Edge", StringComparison.CurrentCultureIgnoreCase)), AppsLog.Read(new StringReader(csv), "Edge"));
+        Assert.Equal(2, AppsLog.Read(new StringReader(Old), "EDGE").Count);
+    }
+
+    [Fact]
     public void KnowsCommonProcesses() => Assert.NotNull(KnownProcesses.Explain("MsMpEng"));
 }
 

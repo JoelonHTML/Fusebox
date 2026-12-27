@@ -5,7 +5,6 @@
 "A thin bar per processor core. Large windows always show them." = "Een dun balkje per processorkern. Grote vensters tonen ze altijd.";
 "Battery alert" = "Batterijmelding";
 "Beta: how light is Fusebox on this PC?" = "Bèta: hoe licht is Fusebox op deze pc?";
-"Columns appear when the window is wide enough. Network: download and upload per app, read on this PC only while you look at Fusebox. Also shows the busiest app on the Live NET card." = "Kolommen verschijnen als het venster breed genoeg is. Netwerk: download en upload per app, alleen op deze pc gelezen terwijl je naar Fusebox kijkt. Toont ook de drukste app op de Live NET-kaart.";
 "Couldn't save the report." = "Kon het rapport niet opslaan.";
 "Couldn't update Fusebox: %@. Copy Fusebox into Programs yourself." = "Kon Fusebox niet bijwerken: %@. Kopieer Fusebox zelf naar Programma's.";
 "Esc cancels, Delete turns it off. Use Ctrl or Alt." = "Esc annuleert, Delete zet hem uit. Gebruik Ctrl of Alt.";

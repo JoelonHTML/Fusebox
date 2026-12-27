@@ -5,7 +5,6 @@
 "A thin bar per processor core. Large windows always show them." = "Une fine barre par cœur de processeur. Les grandes fenêtres les affichent toujours.";
 "Battery alert" = "Alerte de batterie";
 "Beta: how light is Fusebox on this PC?" = "Bêta : Fusebox est-il léger sur ce PC ?";
-"Columns appear when the window is wide enough. Network: download and upload per app, read on this PC only while you look at Fusebox. Also shows the busiest app on the Live NET card." = "Les colonnes apparaissent quand la fenêtre est assez large. Réseau : téléchargement et envoi par app, lus sur ce PC uniquement pendant que vous regardez Fusebox. Affiche aussi l’app la plus active sur la carte Live NET.";
 "Couldn't save the report." = "Impossible d’enregistrer le rapport.";
 "Couldn't update Fusebox: %@. Copy Fusebox into Programs yourself." = "Impossible de mettre à jour Fusebox : %@. Copiez Fusebox vous-même dans Programmes.";
 "Esc cancels, Delete turns it off. Use Ctrl or Alt." = "Échap annule, Suppr désactive. Utilisez Ctrl ou Alt.";
