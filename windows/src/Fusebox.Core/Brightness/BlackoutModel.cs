@@ -23,6 +23,10 @@ public static class BlackoutMath
 
     public static bool GoesBlack(string skip, string key) => !BrightnessMath.ParseKeys(skip).Contains(key);
 
+    /// <summary>Turned on with the mouse (sun panel, tray menu) while every screen goes black and no shortcut turns it off again: whoever sits at
+    /// this PC needs to see a way back.</summary>
+    public static bool NeedsWayBack(bool fromUi, int screens, int black, bool shortcutWorks) => fromUi && !shortcutWorks && black >= screens;
+
     /// <summary>
     /// "Fusebox.exe --black on|off|toggle" (also "--black=on"): what a Stream Deck "Open" action or a script asks. A second start hands it
     /// to the running Fusebox. Null when the arguments don't ask for the black screen; "--black" alone = toggle.

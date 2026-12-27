@@ -39,6 +39,15 @@ public class BlackoutTests
     }
 
     [Fact]
+    public void Way_back_only_after_a_click_with_everything_black_and_no_shortcut()
+    {
+        Assert.True(BlackoutMath.NeedsWayBack(fromUi: true, screens: 1, black: 1, shortcutWorks: false));
+        Assert.False(BlackoutMath.NeedsWayBack(fromUi: true, screens: 2, black: 1, shortcutWorks: false));   // one screen stays on
+        Assert.False(BlackoutMath.NeedsWayBack(fromUi: true, screens: 1, black: 1, shortcutWorks: true));
+        Assert.False(BlackoutMath.NeedsWayBack(fromUi: false, screens: 1, black: 1, shortcutWorks: false));  // shortcut or --black
+    }
+
+    [Fact]
     public void Command_line_for_a_stream_deck()
     {
         Assert.Equal("on", BlackoutMath.Command(["C:\\Fusebox\\Fusebox.exe", "--black", "on"]));
@@ -47,6 +56,7 @@ public class BlackoutTests
         Assert.Equal("toggle", BlackoutMath.Command(["--black"]));
         Assert.Equal("toggle", BlackoutMath.Command(["--black", "toggle"]));
         Assert.Null(BlackoutMath.Command(["--wait-pid", "12"]));
+        Assert.Equal("on", BlackoutMath.Command(["--wait-pid", "12", "--background", "--black", "on"]));   // after an update
         Assert.Null(BlackoutMath.Command([]));
     }
 }

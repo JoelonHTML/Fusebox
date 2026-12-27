@@ -11,7 +11,7 @@ public sealed record Display(nint Monitor, string Device, string Key, string Des
 /// <summary>One monitor that answers DDC/CI (dxva2). Keep it open while the screen list stays the same; Dispose closes the handle.</summary>
 public sealed unsafe partial class DdcPort : IDisposable
 {
-    readonly nint handle;
+    nint handle;   // 0 = closed
     public uint Min { get; }
     public uint Max { get; }
     public int Percent { get; }
@@ -39,9 +39,13 @@ public sealed unsafe partial class DdcPort : IDisposable
     }
 
     /// <summary>Set the monitor to <paramref name="pct"/> % of its own range. Slow; off the UI thread.</summary>
-    public bool Set(int pct) => Displays.SetMonitorBrightness(handle, BrightnessMath.DdcValue(pct, Min, Max));
+    public bool Set(int pct) => handle != 0 && Displays.SetMonitorBrightness(handle, BrightnessMath.DdcValue(pct, Min, Max));
 
-    public void Dispose() => Displays.DestroyPhysicalMonitor(handle);
+    public void Dispose()
+    {
+        var h = Interlocked.Exchange(ref handle, 0);
+        if (h != 0) Displays.DestroyPhysicalMonitor(h);
+    }
 }
 
 /// <summary>The screens of this PC and the laptop panel's own brightness. All LibraryImport (AOT); WMI only through PowerShell, on demand.</summary>
@@ -88,12 +92,14 @@ public static unsafe partial class Displays
 
     // ---- laptop panel (WmiMonitorBrightness: only internal panels have it) ----
 
-    /// <summary>Hardware id → current % of the laptop panel(s), e.g. "BOE0A1B" → 70. Empty on a desktop PC. Takes ~0.5 s (PowerShell).</summary>
+    /// <summary>Hardware id → current % of the laptop panel(s), e.g. "BOE0A1B" → 70. Empty on a desktop PC (known without
+    /// starting PowerShell). Takes ~0.5 s on a laptop (PowerShell).</summary>
     public static Dictionary<string, int> PanelLevels()
     {
         var d = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         try
         {
+            if (!Docked.Displays.HasBuiltIn()) return d;
             var text = Checkup.CheckupReader.PowerShell(
                 "Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | ForEach-Object { $_.InstanceName + '|' + $_.CurrentBrightness }", 8000);
             foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))

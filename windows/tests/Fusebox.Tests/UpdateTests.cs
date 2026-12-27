@@ -98,6 +98,20 @@ public class UpdateTests
         Assert.Equal(202611210900, UpdateLogic.PickUpdate(json, "x64", skipBuild: 202611211200)?.Build);
     }
 
+    [Fact]
+    public void FailedBuildIsShownButNotInstalled()
+    {
+        const long old = 202611210900, bad = 202611211200, next = 202611220000;
+        string Json(params long[] builds) => "[" + string.Join(",", builds.Select(b => Rel("win-v0.1-beta-" + b, Base + b + "/Fusebox-Windows-x64.zip"))) + "]";
+        (long?, bool) Pick(string? json, long failed) { var (o, i) = UpdateLogic.PickAutomatic(json, "x64", old, failed); return (o?.Build, i); }
+        Assert.Equal((bad, true), Pick(Json(old, bad), 0));
+        Assert.Equal((bad, false), Pick(Json(old, bad), bad));         // was "You're up to date"
+        Assert.Equal((bad, false), Pick(Json(bad), bad));
+        Assert.Equal((next, true), Pick(Json(old, bad, next), bad));   // a later release installs again
+        Assert.Equal((old, true), Pick(Json(old), bad));
+        Assert.Equal(((long?)null, true), Pick(null, bad));
+    }
+
     static byte[] Pe(ushort machine, int lfanew = 0x80)
     {
         var h = new byte[0x200];

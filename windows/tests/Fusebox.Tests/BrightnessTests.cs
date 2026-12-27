@@ -26,7 +26,29 @@ public class BrightnessTests
         // above master: master goes up, the other screen keeps its real level (60)
         Assert.Equal(90, BrightnessMath.SetScreen(all, b, 90, 60));
         Assert.Equal(100, b.Own);
-        Assert.InRange(BrightnessMath.Actual(a, 90), 59, 60);   // whole percents, as on the Mac
+        Assert.Equal(60, BrightnessMath.Actual(a, 90));
+    }
+
+    [Fact]
+    public void Slider_gives_the_asked_level_and_dragging_leaves_the_others()
+    {
+        for (int master = 1; master <= 100; master++)
+            for (int v = 0; v <= master; v++)
+            {
+                var s = new BrightScreen("s", "S", ScreenKind.Ddc, 100);
+                Assert.Equal(master, BrightnessMath.SetScreen([s], s, v, master));
+                Assert.Equal(v, BrightnessMath.Actual(s, master));
+                Assert.Equal(v, BrightnessMath.Actual(new BrightScreen("t", "T", ScreenKind.Ddc, BrightnessMath.OwnFromActual(v, master)), master));
+            }
+        foreach (int level in new[] { 60, 40, 7, 0 })
+        {
+            var a = new BrightScreen("a", "A", ScreenKind.Ddc, 100);
+            var b = new BrightScreen("b", "B", ScreenKind.Ddc, BrightnessMath.OwnFromActual(level, 60));
+            int m = 60;
+            for (int v = 61; v <= 100; v++) m = BrightnessMath.SetScreen([a, b], a, v, m);
+            Assert.Equal(100, m);
+            Assert.Equal(level, BrightnessMath.Actual(b, m));
+        }
     }
 
     [Fact]

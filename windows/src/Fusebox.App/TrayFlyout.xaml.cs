@@ -38,23 +38,19 @@ public sealed partial class TrayFlyout : Window
     long hiddenAt;
     bool built, builtRich;
 
+    // Made new at every build (BuildRich, BuildClassic): an element that still sits in the previous panel can't get a second parent.
     // rich panel
-    readonly Ellipse dot = new() { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center };
-    readonly StackPanel scoreBox = new() { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-    readonly TextBlock score = new(), scoreOf = new() { Text = "/10", VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) };
-    readonly TextBlock headline = new() { TextWrapping = TextWrapping.Wrap };
-    readonly TextBlock reason = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
-    readonly StackPanel lines = new() { Spacing = 5 };
+    Ellipse dot = null!;
+    StackPanel scoreBox = null!, lines = null!;
+    TextBlock score = null!, headline = null!, reason = null!, tipHead = null!, tipBody = null!;
+    FontIcon tipIcon = null!;
     readonly List<(Metric M, TextBlock Value, Sparkline Spark)> lineCells = [];
     ThemedRow? tipRow;
-    readonly FontIcon tipIcon = new() { FontSize = 12, Margin = new Thickness(0, 1, 0, 0) };
-    readonly TextBlock tipHead = new() { TextWrapping = TextWrapping.Wrap }, tipBody = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
 
     // classic panel
-    readonly Ellipse cDot = new() { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock cStatus = new() { TextWrapping = TextWrapping.Wrap };
-    readonly StackPanel cValues = new() { Spacing = 4 };
-    readonly StackPanel cTop = new() { Spacing = 4 };
+    Ellipse cDot = null!;
+    TextBlock cStatus = null!;
+    StackPanel cValues = null!, cTop = null!;
 
     public bool IsOpen { get; private set; }
 
@@ -120,7 +116,8 @@ public sealed partial class TrayFlyout : Window
     void Build()
     {
         Panel.Children.Clear();
-        lineCells.Clear(); lines.Children.Clear();
+        lineCells.Clear();
+        tipRow = null;
         Panel.Width = Wd;
         Panel.Spacing = Rich ? 10 : 8;
         if (Rich) BuildRich(); else BuildClassic();
@@ -128,6 +125,16 @@ public sealed partial class TrayFlyout : Window
 
     void BuildRich()
     {
+        dot = new() { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center };
+        scoreBox = new() { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        score = new();
+        var scoreOf = new TextBlock { Text = "/10", VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) };
+        headline = new() { TextWrapping = TextWrapping.Wrap };
+        reason = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+        lines = new() { Spacing = 5 };
+        tipIcon = new() { FontSize = 12, Margin = new Thickness(0, 1, 0, 0) };
+        tipHead = new() { TextWrapping = TextWrapping.Wrap };
+        tipBody = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
         // Row 0: score (or status dot) · "Health" + reason (or the status sentence) · Quit
         var head = new Grid { ColumnSpacing = 10 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -135,7 +142,7 @@ public sealed partial class TrayFlyout : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Look.Number(score, 32); Look.Number(scoreOf, 12);
         scoreOf.Foreground = B("FuseboxOnRowSecondary");
-        scoreBox.Children.Clear(); scoreBox.Children.Add(score); scoreBox.Children.Add(scoreOf);
+        scoreBox.Children.Add(score); scoreBox.Children.Add(scoreOf);
         var lead = new Grid();
         lead.Children.Add(scoreBox); lead.Children.Add(dot);
         headline.Foreground = B("FuseboxOnRow"); Look.Label(headline, 13); headline.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
@@ -191,6 +198,10 @@ public sealed partial class TrayFlyout : Window
 
     void BuildClassic()
     {
+        cDot = new() { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center };
+        cStatus = new() { TextWrapping = TextWrapping.Wrap };
+        cValues = new() { Spacing = 4 };
+        cTop = new() { Spacing = 4 };
         Panel.Spacing = 8;
         var parts = Prefs.List("menuParts");
         if (parts.Contains("status"))
@@ -239,7 +250,7 @@ public sealed partial class TrayFlyout : Window
     void Render()
     {
         if (!IsOpen) return;
-        if (Rich) RenderRich(); else RenderClassic();
+        if (builtRich) RenderRich(); else RenderClassic();   // what was built, not the setting: that may just have changed
     }
 
     static string TextOf(Metric m, LiveSample s, LiveOptions o) =>

@@ -52,10 +52,11 @@ public sealed partial class BlackoutBanner : Window
         ThemeService.Attach(this);
     }
 
-    /// <summary>The shortcut that turns it off: "Ctrl+Alt+B shows the picture again", or nothing when none is set.</summary>
-    public void Update()
+    /// <summary>The shortcut that turns it off: "Ctrl+Alt+B shows the picture again". Only one that works (another app may own it), or Esc while
+    /// <see cref="Blackout"/> caught that.</summary>
+    public void Update(bool escape)
     {
-        string label = Prefs.Int("blackToggleCode") > 0 ? Prefs.Str("blackToggleLabel") : Prefs.Int("blackOffCode") > 0 ? Prefs.Str("blackOffLabel") : "";
+        string label = Hotkey.Works("blackToggle") ? Prefs.Str("blackToggleLabel") : Hotkey.Works("blackOff") ? Prefs.Str("blackOffLabel") : escape ? "Esc" : "";
         hint.Text = label.Length > 0 ? L("%@ shows the picture again", label) : L("Also in the tray menu");
     }
 }

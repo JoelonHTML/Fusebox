@@ -5,13 +5,12 @@ using System.Text.RegularExpressions;
 using Fusebox.Core;
 using Fusebox.Core.Update;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml;
 
 namespace Fusebox.App;
 
 /// <summary>
 /// Updates from GitHub Releases (win- tags), mirroring the Mac Updater: check 15 s after start and every 15 min (hourly in low impact),
-/// verify ECDSA signature + build number, swap files (running files are renamed to *.old), restart.
+/// verify ECDSA signature + build number, swap files (running files are renamed to *.old), restart. Never while the black screen is on.
 /// Dev builds (build 0) only show that an update exists; a click on "Check for updates" still installs.
 /// </summary>
 public static partial class Updater
@@ -92,7 +91,7 @@ public static partial class Updater
         catch (Exception e) { why = e.Message; }
         LastCheck = DateTime.UtcNow;
         // A build that failed to install is skipped (unless the user clicks), so one bad release doesn't freeze updates.
-        var offer = UpdateLogic.PickUpdate(json, Arch, skipBuild: userInitiated ? 0 : Prefs.Long("failedUpdateBuild"));
+        var (offer, install) = UpdateLogic.PickAutomatic(json, Arch, CurrentBuild, userInitiated ? 0 : Prefs.Long("failedUpdateBuild"));
         if (offer == null)
         {
             if (json == null) Set(userInitiated ? State.Failed : State.Idle, userInitiated ? why : null);
@@ -102,10 +101,15 @@ public static partial class Updater
         if (offer.Build <= CurrentBuild) { Set(State.UpToDate); return; }
         latest = offer;
         Tag = offer.Tag;
+        if (Blackout.On) { Postpone(userInitiated); return; }   // the next check tries again
         Set(State.Available);
+        if (!install) return;
         if (!userInitiated) NotifyOnce(offer.Tag);
-        if (userInitiated || AutoInstall) await Install();
+        if (userInitiated || AutoInstall) await Install(userInitiated);
     }
+
+    /// <summary>Restarting would show the picture in the hall: not while the black screen is on.</summary>
+    static void Postpone(bool userInitiated) => Set(userInitiated ? State.Failed : State.Available, userInitiated ? Strings.L("Black screen is on") : null);
 
     static string AppDir => AppContext.BaseDirectory.TrimEnd('\\', '/');
     static string DataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fusebox");
@@ -145,7 +149,7 @@ public static partial class Updater
         catch { }
     }
 
-    static async Task Install()
+    static async Task Install(bool userInitiated)
     {
         if (latest is not { } o) return;
         Set(State.Installing);
@@ -164,7 +168,7 @@ public static partial class Updater
             }
             var zip = Path.Combine(tmp, "update.zip");
             await Fetch(o.Zip, zip);
-            string root = await Task.Run(() =>
+            bool swapped = await Task.Run(() =>
             {
                 // Same bytes GitHub stored for this release asset (its digest came from the API over https).
                 using (var f = File.OpenRead(zip))
@@ -187,36 +191,45 @@ public static partial class Updater
                 using (var fs = File.OpenRead(Path.Combine(r, "Fusebox.exe"))) head = head[..fs.Read(head)];
                 if (!UpdateSafety.MachineMatches(UpdateSafety.PeMachine(head), RuntimeInformation.ProcessArchitecture == Architecture.Arm64))
                     throw new InvalidDataException(Strings.L("Not a Fusebox update"));
+                if (Blackout.On) return false;   // turned on during the download
                 Swap(appDir, r);
                 Directory.CreateDirectory(DataDir);
                 File.WriteAllText(Marker, o.Build.ToString());   // deleted by Confirm() once this build has run for a while
-                return r;
+                return true;
             });
             try { Directory.Delete(staging, true); } catch { }
             try { Directory.Delete(tmp, true); } catch { }
-            Relaunch(appDir);
+            if (swapped) Relaunch(appDir, userInitiated);
+            else Postpone(userInitiated);
         }
         catch (Exception e)
         {
-            if (e is not (HttpRequestException or TaskCanceledException)) Prefs.Set("failedUpdateBuild", o.Build);   // a network hiccup isn't a bad release
+            if (e is not (HttpRequestException or OperationCanceledException)) Prefs.Set("failedUpdateBuild", o.Build);   // a network hiccup isn't a bad release
             try { Directory.Delete(staging, true); } catch { }
             try { Directory.Delete(tmp, true); } catch { }
-            Set(State.Failed, e.Message);
+            Set(State.Failed, e is OperationCanceledException ? Strings.L("Download failed") : e.Message);
         }
     }
 
+    /// <summary>Downloads to a file. HttpClient's timeout stops at the headers, so a connection that delivers nothing for a minute is cancelled here.</summary>
     static async Task Fetch(Uri url, string file, long max = UpdateLogic.MaxZipBytes)
     {
-        using var r = await Download.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        var quiet = TimeSpan.FromSeconds(60);
+        using var cts = new CancellationTokenSource(quiet);
+        using var r = await Download.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         r.EnsureSuccessStatusCode();
         if (r.Content.Headers.ContentLength > max) throw new InvalidDataException(Strings.L("Download failed"));
-        await using var src = await r.Content.ReadAsStreamAsync();
+        await using var src = await r.Content.ReadAsStreamAsync(cts.Token);
         await using var dst = File.Create(file);
         var buf = new byte[81920];
         long total = 0;
-        int n;
-        while ((n = await src.ReadAsync(buf)) > 0)
+        while (true)
         {
+            int n;
+            cts.CancelAfter(quiet);
+            try { n = await src.ReadAsync(buf, cts.Token); }
+            catch (IOException e) { throw new HttpRequestException(Strings.L("Download failed"), e); }   // connection lost: not a bad release
+            if (n == 0) break;
             total += n;
             if (total > max) throw new InvalidDataException(Strings.L("Download failed"));
             await dst.WriteAsync(buf.AsMemory(0, n));
@@ -283,16 +296,21 @@ public static partial class Updater
                 if (File.Exists(f)) File.Move(f, f + ".bad", true);   // the running exe can be renamed, not overwritten
                 File.Move(f + ".old", f, true);
             }
-            Process.Start(new ProcessStartInfo(Path.Combine(dir, "Fusebox.exe"), $"--wait-pid {Environment.ProcessId}") { UseShellExecute = false, WorkingDirectory = dir });
+            Process.Start(new ProcessStartInfo(Path.Combine(dir, "Fusebox.exe"), $"--wait-pid {Environment.ProcessId}{(Boot.Background ? " --background" : "")}") { UseShellExecute = false, WorkingDirectory = dir });
             return true;
         }
         catch { return false; }
     }
 
-    static void Relaunch(string appDir)
+    /// <summary>Starts the new version and quits. After an automatic update a window that wasn't on screen stays away; a black screen turned on
+    /// in the last second comes back.</summary>
+    static void Relaunch(string appDir, bool userInitiated)
     {
-        Process.Start(new ProcessStartInfo(Path.Combine(appDir, "Fusebox.exe"), $"--wait-pid {Environment.ProcessId}") { UseShellExecute = false, WorkingDirectory = appDir });
-        Application.Current.Exit();
+        string args = $"--wait-pid {Environment.ProcessId}";
+        if (!userInitiated && App.Main?.IsOnScreen != true) args += " --background";
+        if (Blackout.On) args += " --black on";
+        Process.Start(new ProcessStartInfo(Path.Combine(appDir, "Fusebox.exe"), args) { UseShellExecute = false, WorkingDirectory = appDir });
+        App.Quit();
     }
 
     /// <summary>The new build has run for a while: that's the proof it starts. Drop the rollback marker, then delete leftovers (*.old/*.bad next to a file that exists, *.new).</summary>

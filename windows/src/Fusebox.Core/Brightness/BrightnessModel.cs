@@ -27,8 +27,13 @@ public static class BrightnessMath
 
     public static int Actual(BrightScreen s, int master) => s.Own * Math.Clamp(master, 0, 100) / 100;
 
-    /// <summary>Own level from a real level read from the screen (backlight, DDC).</summary>
-    public static int OwnFromActual(int actual, int master) => Math.Min(100, Math.Clamp(actual, 0, 100) * 100 / Math.Max(master, 1));
+    /// <summary>Own level from a real level (read from the screen, or asked with its slider). Rounded up, because <see cref="Actual"/> rounds
+    /// down: together they give the same level back (rounding down twice lost a percent at every slider step).</summary>
+    public static int OwnFromActual(int actual, int master)
+    {
+        int m = Math.Max(master, 1);
+        return Math.Min(100, (Math.Clamp(actual, 0, 100) * 100 + m - 1) / m);
+    }
 
     /// <summary>Lowest real level for backlight and DDC (setting 1–50, default 5); dimming may go to 0 because it never goes fully black.</summary>
     public static int Floor(long setting) => (int)Math.Clamp(setting <= 0 ? 5 : setting, 1, 50);
@@ -37,8 +42,8 @@ public static class BrightnessMath
     public static int SetScreen(IReadOnlyList<BrightScreen> all, BrightScreen s, int v, int master)
     {
         v = Math.Clamp(v, 0, 100);
-        if (v <= master && master > 0) { s.Own = v * 100 / master; return master; }
-        foreach (var o in all) if (o != s) o.Own = Math.Min(100, Actual(o, master) * 100 / Math.Max(v, 1));
+        if (v <= master && master > 0) { s.Own = OwnFromActual(v, master); return master; }
+        foreach (var o in all) if (o != s) o.Own = OwnFromActual(Actual(o, master), v);
         s.Own = 100;
         return v;
     }
