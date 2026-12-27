@@ -47,12 +47,21 @@ enum Hotkey {
         guard !suspended, code >= 0, mods != 0, storable(code: code, mods: mods) else { return }   // toetscode 0 = A en dus geldig; alleen -1 is uit
         if handler == nil {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                guard Hotkey.id(of: event) == 1 else { return OSStatus(eventNotHandledErr) }   // van het trackpad (TrackpadToetsen.swift)
                 DispatchQueue.main.async { MainActor.assumeIsolated { Hotkey.toggle() } }
                 return noErr
             }, 1, &spec, nil, &handler)
         }
         status = RegisterEventHotKey(UInt32(code), UInt32(mods), EventHotKeyID(signature: 0x4642_4F58, id: 1), GetApplicationEventTarget(), 0, &ref)
+    }
+
+    /// Welke geregistreerde sneltoets dit is: 1 = Fusebox tonen, 100 en hoger = trackpad.
+    static func id(of event: EventRef?) -> UInt32 {
+        var id = EventHotKeyID()
+        guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr else { return 0 }
+        return id.id
     }
 
     /// Fusebox vooraan → wegzetten (verbergen, blijft meten). Anders → venster tonen en vooraan halen.
@@ -98,7 +107,7 @@ enum Hotkey {
     }
 
     enum Clash { case macOS, fusebox }
-    private static let modMask = cmdKey | optionKey | controlKey | shiftKey
+    static let modMask = cmdKey | optionKey | controlKey | shiftKey
 
     /// Botst de combinatie met een ingeschakelde macOS-toetscombinatie of met een eigen menu-item?
     /// Vergelijkt toetscodes (niet tekens: die hangen af van de toetsenbordindeling). Andere apps zijn niet op te vragen.
@@ -175,6 +184,7 @@ struct HotkeyRecorder: View {
 
     private func start() {
         recording = true; note = nil
+        PadHotkeys.suspended = true
         Hotkey.suspended = true; Hotkey.apply()   // nu niets geregistreerd: de huidige combinatie is gewoon op te nemen
         if let r = monitor { NSEvent.removeMonitor(r) }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
@@ -191,6 +201,9 @@ struct HotkeyRecorder: View {
                 case .fusebox: note = L("Fusebox already uses this shortcut."); NSSound.beep(); return nil
                 case nil: break
                 }
+                if PadLayer.list(UserDefaults.standard.string(forKey: "padKeys") ?? "").contains(where: { $0.key.code == Int(e.keyCode) && $0.key.mods == Hotkey.carbon(f) }) {
+                    note = L("Fusebox already uses this shortcut."); NSSound.beep(); return nil   // houd je vast voor het trackpad
+                }
                 code = Int(e.keyCode); mods = Hotkey.carbon(f); label = Hotkey.label(f, key: key)
                 stop()
             }
@@ -203,6 +216,7 @@ struct HotkeyRecorder: View {
         if let r = monitor { NSEvent.removeMonitor(r); monitor = nil }
         // Weer registreren met wat er nu staat. Lukt dat niet, dan blijft de keuze staan en komt er alleen een waarschuwing.
         Hotkey.suspended = false; Hotkey.apply()
+        PadHotkeys.suspended = false
         note = Hotkey.conflict ? L("macOS didn't accept this shortcut. Pick another one.") : nil
     }
 }

@@ -6,7 +6,7 @@ import ServiceManagement
 // De tab-views zijn niet privé: het stappenplan (Stappenplan.swift) gebruikt ze ook.
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case profile, look, live, processes, checkup, network, docked, menubar, brightness, alerts, fans, battery, data, about
+    case profile, look, live, processes, checkup, network, docked, menubar, brightness, trackpad, alerts, fans, battery, data, about
     /// "Fans" alleen op Macs met ventilatoren, "Battery" alleen met accu.
     static var shown: [SettingsTab] { allCases.filter { ($0 != .fans || Fans.count > 0) && ($0 != .battery || Power.hasBattery) } }
     var id: String { rawValue }
@@ -21,6 +21,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .docked: Page.ports.title
         case .menubar: L("Menu bar")
         case .brightness: L("Brightness")
+        case .trackpad: L("Trackpad")
         case .alerts: L("Notifications")
         case .fans: L("Fans")
         case .battery: L("Battery")
@@ -39,6 +40,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .docked: Page.ports.icon
         case .menubar: "menubar.rectangle"
         case .brightness: "sun.max"
+        case .trackpad: "rectangle.and.hand.point.up.left"
         case .alerts: "bell"
         case .fans: "fan"
         case .battery: "battery.75percent"
@@ -52,6 +54,7 @@ struct SettingsView: View {
     @State private var window: NSWindow?
     @AppStorage("settingsTab") private var tab: SettingsTab = .profile
     @AppStorage("appearanceMode") private var mode: AppearanceMode = .system
+    @AppStorage("onTop") private var onTop = false
 
     var body: some View {
         NavigationSplitView {
@@ -68,8 +71,9 @@ struct SettingsView: View {
         .frame(width: 740, height: 560)
         // Settings naast het Fusebox-venster, niet waar macOS hem toevallig neerzet. De grabber werkt alleen de eerste keer;
         // bij opnieuw openen alleen verplaatsen als hij eroverheen of op een ander scherm staat.
-        .background(WindowGrabber { window = $0; SettingsPlacement.place($0) })
-        .onAppear { if let window { SettingsPlacement.place(window, again: true) } }
+        .background(WindowGrabber { window = $0; SettingsPlacement.place($0); SettingsPlacement.float($0, onTop) })
+        .onChange(of: onTop) { if let window { SettingsPlacement.float(window, onTop) } }
+        .onAppear { if let window { SettingsPlacement.place(window, again: true); SettingsPlacement.float(window, onTop) } }
         .preferredColorScheme(mode.scheme)   // Settings volgt Licht/Donker van Fusebox, niet alleen van macOS
     }
 
@@ -84,6 +88,7 @@ struct SettingsView: View {
         case .docked: DockedSettings()
         case .menubar: MenubarSettings()
         case .brightness: BrightnessSettings()
+        case .trackpad: TrackpadSettings()
         case .alerts: AlertSettings()
         case .fans: FanSettings()
         case .battery: ChargeSettings()
@@ -822,6 +827,12 @@ enum SettingsPlacement {
               let screen = main.screen?.visibleFrame else { return }
         if again, stays(set: set.frame, main: main.frame, screen: main.screen?.frame ?? screen) { return }
         set.setFrameOrigin(origin(main: main.frame, size: set.frame.size, screen: screen))
+    }
+
+    /// Staat Fusebox altijd bovenop, dan Settings ook, één laag hoger: anders verdween het bij een klik achter Fusebox of een andere app.
+    @MainActor static func float(_ w: NSWindow, _ on: Bool) {
+        w.level = on ? NSWindow.Level(NSWindow.Level.floating.rawValue + 1) : .normal
+        if on { w.collectionBehavior.insert(.fullScreenAuxiliary) } else { w.collectionBehavior.remove(.fullScreenAuxiliary) }
     }
 
     /// Zelf neergezet, op hetzelfde scherm en niet over het hoofdvenster: laten staan.

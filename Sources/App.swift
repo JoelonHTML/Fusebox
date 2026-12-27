@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { BluetoothNudge.ask() } }
         MainActor.assumeIsolated { Updater.shared.start() }   // automatisch bijwerken via GitHub Releases
         MainActor.assumeIsolated { BrightnessMenu.shared.start() }   // zonnetje in de menubalk (instelling "brightnessMenu")
+        MainActor.assumeIsolated { PadControl.shared.start() }   // trackpad als bedieningspaneel (instelling "trackpad", standaard uit)
         MainActor.assumeIsolated { RefreshMax.start() }   // hoogste verversing bij aansluiten (instelling "refreshMax", standaard uit)
         let d = UserDefaults.standard
         guard !d.bool(forKey: "loginRefreshedFusebox") else { return }
@@ -162,6 +163,7 @@ struct MeterkastApp: App {
         DDC.selfTest()
         BrightnessMenu.Levels.selfTest()
         RefreshMax.selfTest()
+        PadGesture.selfTest()
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
         BringBack.selfTest()

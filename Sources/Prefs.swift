@@ -25,6 +25,10 @@ enum Prefs {
             // Menubalk
             "menubarMetrics": "cpu", "menubarMetricsHidden": "", "menubarStyle": "text", "menubarSplit": false,
             "menuStyle": "panel", "menuParts": "status,values,top,links", "richPanel": true,
+            // Trackpad als bedieningspaneel (standaard uit); randen: PadSlide-id's, vormen: PadAction-id's, toetsen: PadLayer (één per regel)
+            "trackpad": false, "padKeys": "", "padButtons": true, "padHaptic": true, "padStep": 1, "padPress": 3, "padSpan": 5, "padWidth": 10.0, "padFreeWidth": 4.0,
+            "padHud": true, "padHudPlace": "bottom", "padHudShape": "auto", "padHudSize": "normal", "padHudNumber": true, "padHudMusic": true, "padHudLine": true, "padHudAction": true,
+            "padShape.circle": "mission", "padShape.tick": "fusebox", "padShape.roof": "windows", "padShape.zed": "off",
             // Meldingen
             "notify": true, "smoothBig": true, "alertCooldown": 30, PeakAlert.key("on"): true, PeakAlert.key("min"): 2,
             // Gegevens en privacy
@@ -35,6 +39,11 @@ enum Prefs {
             "chargeLimitOn": false, "chargeLimit": 80, "chargeHeat": false,
             "setupDone": false,
         ]
+        for (z, what) in [(PadZone.left, "brightness"), (.right, "volume"), (.top, "scrub"), (.bottom, "off")] {
+            d[z.key] = what; d[z.modeKey] = "relative"; d[z.speedKey] = 1.0; d[z.flipKey] = false; d[z.freeKey] = false
+        }
+        for s in PadShape.more + PadShape.own { d[s.key] = "off" }
+        for k in PadSlide.allCases where k != .off { d[k.showKey] = k.hasApple ? "apple" : "own" }
         for a in Alert.allCases {
             d[a.key("on")] = a.start.on; d[a.key("limit")] = a.start.limit; d[a.key("min")] = a.start.minutes
         }
@@ -58,8 +67,9 @@ enum Prefs {
         var r: [String: ClosedRange<Double>] = [
             "textScale": 0.8...1.6, "shortMinutes": 1...60, "warnCPU": 50...100, "warnTemp": 70...110, "warnPing": 20...300,
             "restartDays": 0...3650, "keepDays": 0...36500, "alertCooldown": 5...240, PeakAlert.key("min"): 1...30,
-            "brightMin": 1...50, "chargeLimit": 1...100,
+            "brightMin": 1...50, "chargeLimit": 1...100, "padStep": 1...10, "padPress": 1...10, "padSpan": 0...60, "padWidth": 2...25, "padFreeWidth": 2...25,
         ]
+        for z in PadZone.allCases { r[z.speedKey] = 0.1...5 }
         for a in Alert.allCases { r[a.key("limit")] = a.range; r[a.key("min")] = 1...60 }
         return r
     }()
@@ -74,7 +84,7 @@ enum Prefs {
         let code = values["hotkeyCode"].map { coerce($0, like: 0) as? Int } ?? -1, mods = values["hotkeyMods"].map { coerce($0, like: 0) as? Int } ?? 0
         let hotkeyOK = if let code, let mods { Hotkey.storable(code: code, mods: mods) } else { false }
         for (key, raw) in values where !skipping.contains(key) && (hotkeyOK || !hotkeyKeys.contains(key)) {
-            guard let def = defaults[key], let v = coerce(raw, like: def) else { continue }
+            guard let def = defaults[key], let v = coerce(raw, like: def, longest: longest(key)) else { continue }
             if let r = ranges[key], let x = (v as? NSNumber)?.doubleValue, !r.contains(x) { continue }
             d.set(v, forKey: key)
             n += 1
@@ -87,13 +97,15 @@ enum Prefs {
         if let v = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { apply(v) }
     }
 
-    private static func coerce(_ v: Any, like def: Any) -> Any? {
+    static func longest(_ key: String) -> Int { key == "padKeys" ? 500 : 200 }   // vijf toetsen met elk een eigen indeling
+
+    private static func coerce(_ v: Any, like def: Any, longest: Int = 200) -> Any? {
         let num = v as? NSNumber, isBool = num.map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
         switch def {
         case is Bool: return isBool ? num!.boolValue : nil
         case is Int: return isBool ? nil : num.flatMap { Int(exactly: $0.doubleValue) }
         case is Double: return isBool ? nil : num.map(\.doubleValue).flatMap { $0.isFinite ? $0 : nil }
-        case is String: return (v as? String).flatMap { $0.count <= 200 ? $0 : nil }
+        case is String: return (v as? String).flatMap { $0.count <= longest ? $0 : nil }
         default: return nil
         }
     }

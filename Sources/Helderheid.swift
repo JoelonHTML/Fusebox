@@ -244,19 +244,20 @@ final class BrightnessMenu: NSObject {
     }
 
     /// `final`: losgelaten (DDC pas dan: een opdracht duurt ~100 ms). MacBook en dimmen volgen ook tijdens het slepen.
-    private func set(_ s: Screen, final: Bool) {
+    /// `live`: ook DDC tijdens het schuiven bijwerken (trackpad); wat intussen verouderd is, vervalt.
+    private func set(_ s: Screen, final: Bool, live: Bool = false) {
         let v = shown(s)
         s.valueLabel?.stringValue = "\(v)%"
         switch s.kind {
         case .builtin: Self.setBuiltin(s.id, max(v, minLevel))
         case .overlay: s.overlay?.alphaValue = Self.darkness(max(v, minLevel))
         case .ddc:
-            guard final, let port = s.port else { return }
+            guard final || live, let port = s.port else { return }
             let key = s.key, target = max(v, minLevel), raw = DDC.raw(target, max: s.ddcMax)
             ddcWanted[key] = target
             ddcQueue.async {
                 let still = DispatchQueue.main.sync { MainActor.assumeIsolated { BrightnessMenu.shared.ddcWanted[key] == target } }
-                if still { DDC.write(port, value: raw) }
+                if still { DDC.write(port, value: raw); if !final { usleep(50_000) } }   // monitors hebben ~50 ms nodig per opdracht
             }
         }
     }
@@ -279,6 +280,42 @@ final class BrightnessMenu: NSObject {
             set(screens[i], final: final)
         }
         masterLabel?.stringValue = "\(master)%"
+        if final { save() }
+    }
+
+    // MARK: Voor het trackpad (TrackpadActies.swift)
+
+    var lowest: Int { minLevel }
+
+    /// Stand van dit scherm nu; nil = niet te regelen (zonnetje uit en geen ingebouwd scherm).
+    func padLevel(_ id: CGDirectDisplayID) -> Double? {
+        let builtin = CGDisplayIsBuiltin(id) != 0 ? Brightness.readBuiltin() : nil
+        guard let i = screens.firstIndex(where: { $0.id == id }) else { return builtin }
+        if screens[i].kind == .builtin, let v = builtin { sync([i: Int(v.rounded())]); return v }
+        return actual(screens[i])
+    }
+
+    /// Eén scherm zetten, precies zoals met zijn regelaar in het menu.
+    func padSet(_ id: CGDirectDisplayID, _ v: Int, final: Bool) {
+        guard let i = screens.firstIndex(where: { $0.id == id }) else {
+            if CGDisplayIsBuiltin(id) != 0 { Self.setBuiltin(id, max(v, minLevel)) }
+            return
+        }
+        edits += 1
+        levels { $0.set(i, v) }
+        set(screens[i], final: final, live: true)
+        screens[i].slider?.integerValue = shown(screens[i])
+        masterSlider?.integerValue = master; masterLabel?.stringValue = "\(master)%"
+        if final { save() }
+    }
+
+    /// Alle schermen samen, zoals de bovenste regelaar in het menu; nil = zonnetje staat uit.
+    var padAll: Double? { screens.isEmpty ? nil : Double(master) }
+    func padSetAll(_ v: Int, final: Bool) {
+        edits += 1
+        master = v
+        for s in screens { set(s, final: final, live: true); s.slider?.integerValue = shown(s) }
+        masterSlider?.integerValue = master; masterLabel?.stringValue = "\(master)%"
         if final { save() }
     }
 

@@ -4856,6 +4856,16 @@ Notification plumbing (`Notify`):
 - UI (Settings, `HotkeyRecorder`): LabeledContent with title "Shortcut to show or hide Fusebox", caption "Works from any app." (while recording: "Esc cancels, ⌫ turns it off. Use ⌘, ⌥ or ⌃."). Button text = label (monospaced font), "Off" when code < 0, "Press keys…" while recording; click toggles recording. While recording: Esc cancels; Delete/Forward-Delete sets off; any key **without** at least one of ⌘/⌥/⌃ → system beep and keep recording; otherwise store code, mods (⇧ allowed in addition), label in fixed order ⌃⌥⇧⌘ + uppercased key; key is swallowed. Recording stops when the view disappears.
 - Windows: `RegisterHotKey` with default **Ctrl+Alt+Win+F**? — not recommended (Win-combos are often reserved). Suggest **Ctrl+Alt+F** (MOD_CONTROL|MOD_ALT|MOD_NOREPEAT) displayed "Ctrl+Alt+F"; require at least Ctrl, Alt or Win; Shift optional; label order Ctrl+Alt+Shift+Win+Key. Toggle = if foreground and visible → minimize/hide to tray; else show + `SetForegroundWindow`.
 
+### 11.3b Trackpad as a control pad (Mac only)
+
+Source: `Trackpad.swift` (reading, gestures), `TrackpadActies.swift` (what it does), `TrackpadVormen.swift` (drawings), `TrackpadToetsen.swift` (keys), `TrackpadBeeld.swift` (on-screen display), `TrackpadInstellingen.swift` (Settings › Trackpad). Off by default (`trackpad`); nothing reads the trackpad until it is switched on.
+
+- Hold a key and use one finger: slide along an edge, tap a music button at the top, or draw in the middle. The pointer stands still meanwhile. Up to five keys or combinations (`padKeys`), each with its own edges.
+- Edge functions: volume, microphone level, brightness of one or all screens, keyboard light, scrubbing. Per edge: relative or absolute, speed, direction. Pressing the trackpad in while sliding makes bigger steps (`padPress`).
+- Without a key (`padFree.*`, off by default): the finger must land on the edge and slide along it; dragging, clicking and typing are left alone. Width `padFreeWidth`.
+- Drawings: 14 built-in ones and three of your own, taught with three examples.
+- Display per function (`padShow.*`): macOS's own (volume and built-in brightness; needs Accessibility), Fusebox's, both or none.
+
 ## 11.4 Languages
 
 - Source language English; the English text **is** the key (`Resources/en.lproj/Localizable.strings` is intentionally empty). Translations: `nl`, `de`, `fr`, `es` (`Resources/<lang>.lproj/Localizable.strings`). Glossary `docs/translation-glossary.md` uses the OS vendor's own wording; forms of address: nl "je", de "du", fr "vous", es "tú"; path separator " › ".
