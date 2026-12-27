@@ -528,9 +528,11 @@ private struct PermissionsStep: View {
                 fda ? (L("Allowed"), .yes) : nil, L("Open Settings")) {
                 open("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
             }
-            row("fan", L("Fusebox helper"), helperNote ?? L("Optional: fan control and charge limit. Asks for your password once"),
-                helper ? (L("Installed"), .yes) : nil, L("Install")) {
-                helperNote = FanHelper.install(); helper = FanHelper.installed
+            if FanHelper.useful {   // zonder ventilatoren en laadsleutel (bv. nieuwere MacBook Air) kan hij niets
+                row("fan", L("Fusebox helper"), helperNote ?? L("Optional: fan control and charge limit. Asks for your password once"),
+                    helper ? (L("Installed"), .yes) : nil, L("Install")) {
+                    helperNote = FanHelper.install(); helper = FanHelper.installed
+                }
             }
         } footer: {
             Text("Full Disk Access: in the list, turn on Fusebox (or add it with +). Fusebox only measures; it never reads, sends or deletes your files.")

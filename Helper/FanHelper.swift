@@ -411,7 +411,8 @@ func main() -> Int32 {
     var lastTick = 0.0
     while stop == 0 {
         var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        if poll(&p, 1, 1000) > 0 {
+        // Niets te bewaken (alles bij macOS): alleen wakker worden voor een opdracht, en voor de zekerheid elke minuut
+        if poll(&p, 1, fans.forced || charge.held ? 1000 : 60_000) > 0 {
             let c = accept(fd, nil, nil)
             if c >= 0 { serve(c, fans, charge); close(c) }
         }

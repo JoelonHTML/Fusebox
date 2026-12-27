@@ -1972,3 +1972,7 @@
 "Control Center" = "Centro de control";
 "Notification Center" = "Centro de notificaciones";
 "iPhone Simulator" = "Simulador de iPhone";
+"Today · on battery" = "Hoy · con batería";
+"Fusebox couldn't hold the charge on this Mac." = "Fusebox no pudo mantener la carga en este Mac.";
+"The helper couldn't set the fans. macOS controls them now." = "El auxiliar no pudo controlar los ventiladores. Ahora los gestiona macOS.";
+"Not needed on this Mac" = "No hace falta en este Mac";

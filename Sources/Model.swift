@@ -181,6 +181,7 @@ final class Meter: ObservableObject {
         let pingEvery: TimeInterval = LowImpact.on ? 60 : watched ? 10 : 30
         if !pingHost.isEmpty && abs(s.time.timeIntervalSince(pingAt)) >= pingEvery - 0.5 { pingAt = s.time; pinger.ping(host: pingHost) }
         s.pingMs = pingHost.isEmpty ? nil : pinger.lastMs
+        s.pingOff = pingHost.isEmpty
         s.pingPending = !pingHost.isEmpty && !pinger.answered
         // Aan het laden maar macOS heeft (nog) geen schatting: zelf uitrekenen uit hoe snel het % de laatste minuten steeg
         if s.charging, s.batteryMinutes == nil, let b = s.battery { s.batteryMinutes = Self.timeToFull(now: b, at: s.time, history: recent) }
@@ -272,7 +273,9 @@ final class Meter: ObservableObject {
         }
         BatteryHealth.tick(s.time, dir: logDir)   // één regel per dag in battery-health.csv
         SSDHealth.refresh()                       // hooguit eens per uur, op de achtergrond
-        if Power.hasBattery, UserDefaults.standard.bool(forKey: "learnedBattery") { LearnedBattery.refresh(dir: logDir) }   // hooguit eens per 30 min
+        // Hooguit eens per 30 min; aan de lader is het tempo niet nodig (na het loskoppelen volgt het binnen een minuut)
+        if Power.hasBattery, !s.onAC || LearnedBattery.cached == nil, UserDefaults.standard.bool(forKey: "learnedBattery") { LearnedBattery.refresh(dir: logDir) }
+        Analysis.trimCache()
         checkAlerts(s, top: apps.first { $0.kind != .macos })
         checkPeakAlert(s, apps: apps)
     }
