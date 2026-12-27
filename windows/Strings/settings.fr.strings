@@ -50,7 +50,7 @@
 "Hides items under 1% CPU and under 200 MB memory. \"Show all\" brings them back." = "Masque les éléments sous 1 % de CPU et sous 200 MB de mémoire. « Tout afficher » les fait réapparaître.";
 "Minutes in a row" = "Minutes d’affilée";
 "%lld of %lld shown" = "%lld sur %lld affichés";
-"One short connection to this server every 10 to 60 s: port 443, or a ping if that doesn't answer." = "Une courte connexion à ce serveur toutes les 10 à 60 s : port 443, ou un ping s'il ne répond pas.";
+"One short connection to this server every 10 to 60 s: port 443, or a ping if that doesn't answer." = "Une courte connexion à ce serveur toutes les 10 à 60 s : port 443, ou un ping s’il ne répond pas.";
 "Off: no latency measurement." = "Désactivé : aucune mesure du temps de réponse.";
 "Fusebox also checks GitHub for updates. The Network page and a speed test use the internet when you open or start them." = "Fusebox vérifie aussi les mises à jour sur GitHub. La page Réseau et un test de débit utilisent Internet quand vous les ouvrez ou les lancez.";
-"Every 10 to 60 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent." = "Toutes les 10 à 60 secondes, Fusebox établit une toute petite connexion à 1.1.1.1 pour mesurer le temps. Rien sur vous n'est envoyé.";
+"Every 10 to 60 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent." = "Toutes les 10 à 60 secondes, Fusebox établit une toute petite connexion à 1.1.1.1 pour mesurer le temps. Rien sur vous n’est envoyé.";

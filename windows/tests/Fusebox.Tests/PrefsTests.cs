@@ -86,6 +86,7 @@ public class PrefsTests
         File.WriteAllText(f, "");
         var a = new PrefStore(f);
         Assert.False(a.IsSet("theme"));
+        Assert.Equal(0, a.Int("keepDays"));                      // unknown choice: never delete old history by default
         a.Set("theme", "minimal"); a.Flush();
         Assert.Equal("minimal", new PrefStore(f).String("theme"));
         Assert.True(File.Exists(f + ".corrupt"));
@@ -97,6 +98,7 @@ public class PrefsTests
     {
         var a = new PrefStore(f);
         Assert.False(File.Exists(f + ".corrupt"));
+        Assert.Equal(30, a.Int("keepDays"));
         a.Set("theme", "minimal"); a.Flush();
         Assert.Equal("minimal", new PrefStore(f).String("theme"));
     });
@@ -106,6 +108,7 @@ public class PrefsTests
     {
         Directory.CreateDirectory(f);                            // reading a folder as a file fails everywhere, like a locked file
         var a = new PrefStore(f);
+        Assert.Equal(0, a.Int("keepDays"));
         a.Set("theme", "minimal"); a.Flush();
         Assert.Equal("minimal", a.String("theme"));
         Assert.True(Directory.Exists(f));

@@ -30,7 +30,7 @@ public sealed class PrefStore
         this.path = path;
         saves = path != null;
         JsonObject? d = null;
-        bool restored = false;
+        bool restored = false, lost = false;
         if (path != null)
         {
             try
@@ -44,11 +44,13 @@ public sealed class PrefStore
                     try { File.Copy(path, path + ".corrupt", overwrite: true); } catch { }
                     try { d = TryParse(File.ReadAllText(path + ".bak")); } catch { }
                     restored = d != null;
+                    lost = d == null;
                 }
             }
-            catch { saves = false; }   // still locked or no access: defaults for this run, the user's file stays as it is
+            catch { saves = false; lost = true; }   // still locked or no access: defaults for this run, the user's file stays as it is
         }
         data = d ?? new JsonObject();
+        if (lost) data["keepDays"] = 0L;   // the user's choice is unknown: the default (30 days) would delete older history for good at this start
         if (Migrate(data) || restored) { dirty = true; Flush(); }
     }
 
