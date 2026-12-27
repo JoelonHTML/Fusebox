@@ -1,6 +1,7 @@
 # Fusebox — Feature and UI specification (for the Windows port)
 
-> Source of truth: `Sources/*.swift` of the macOS app (version 0.6 beta, SwiftUI, macOS 26+, Apple silicon).
+> Source of truth: `Sources/*.swift` of the macOS app (SwiftUI, macOS 26+, Apple silicon).
+> Written for version 0.6 beta. Checked against the code since: 6.4 and 6.5 (speed test, public IP), 7.9, 7.11 and 7.16 (Docked) and 11.8 (updater), version 0.16.11 beta. Where another section and the code differ, the code is right.
 > Audience: a developer rebuilding Fusebox in WinUI 3 / C# without access to a Mac.
 > English is the source language: every UI string in this document is quoted exactly as it appears in the
 > Swift code (`L("…")` / `Text("…")` literals). `Resources/en.lproj/Localizable.strings` is intentionally empty;
@@ -2786,72 +2787,93 @@ Band values: "2.4 GHz", "5 GHz", "6 GHz". Width values: "20 MHz" … "320 MHz". 
 
 Then pill **"Test again"** (icon `arrow.clockwise`; title "Testing…" and disabled while running).
 
-Initial quality test on tab open: 10 ICMP pings 0.2 s apart to router and the resolved `pingHost` (default **1.1.1.1**), 1 s linger; if the host gets 0 ICMP replies → 10 TCP connects to host:443 (`viaTCP`, affects the live graph too). `pingHost = ""` means the internet part is off (no automatic pings or lookups; the menu bar panel's Network button then only opens the page). Changing `pingHost` restarts the test.
+Initial quality test on tab open: 10 ICMP pings 0.2 s apart to router and the resolved `pingHost` (default **1.1.1.1**), 1 s linger; if the host gets 0 ICMP replies → 10 TCP connects to host:443 (`viaTCP`, affects the live graph too). `pingHost = ""` means the internet part is off entirely (this tab then sends nothing to the internet by itself). Changing `pingHost` restarts the test 0.8 s after the last typed character.
 
 **Speed test** — see 6.4. **Public IP** — see 6.5 (inside the Speed test section, after a 0.4-opacity divider with 2 pt vertical padding).
 
 ---
 
-### 6.4 Speed test (`SpeedKind`, `SpeedMeter`, `SpeedMath`)
+### 6.4 Speed test (`Snelheidstest.swift`: `SpeedTest`, `SpeedMeter`, `SpeedCurve`, `SpeedProbe`, `NicCounter`; history and texts in `NetwerkInternet.swift`)
 
-Server: **Cloudflare** — download `https://speed.cloudflare.com/__down?bytes=50000000` (50 MB chunks; Cloudflare refuses ≥ 100 MB per request), upload POST `https://speed.cloudflare.com/__up` with 10 MB zero-filled chunks (`application/octet-stream`), idle/loaded "ping" = `GET __down?bytes=0`. Each stream is its own ephemeral `URLSession` (own TCP connection; no HTTP/2 multiplexing, no cache). Chunks are requested back-to-back on the same stream until time, byte cap, or stop.
+The measuring engine has no UI and no storage. The Windows app uses the same method (`windows/src/Fusebox.Platform/Network/SpeedTest.cs`); keep the two in step.
+
+Servers (each stream is its own ephemeral `URLSession` = its own TCP connection, no cache, 15 s timeout; requests go back-to-back on the same connection):
+
+| Server | Download | Upload (POST, `application/octet-stream`) |
+|---|---|---|
+| **Cloudflare** (first 4 streams) | `https://speed.cloudflare.com/__down?bytes=50000000` (Cloudflare refuses ≥ 100 MB per request) | `https://speed.cloudflare.com/__up` |
+| **Apple** (every extra stream; same server as `networkQuality`) | `https://mensura.cdn-apple.com/api/v1/gm/large` | `https://mensura.cdn-apple.com/api/v1/gm/slurp` |
+
+Uploads send a 20 MB block of **random** bytes, so a compressing VPN or proxy gains nothing. A stream whose request fails or is not answered with HTTP 200 moves to the other server once; refused there too, it stops. Bytes of a non-200 download answer don't count.
 
 | | Quick | Full |
 |---|---|---|
 | Button | pill **"Quick"**, icon `hare` | pill **"Full"**, icon `gauge.with.dots.needle.67percent` |
-| Tooltip | "About 10 s, 4 connections at once. The first 2 s, while the line speeds up, don't count." | "About 30 s, 6 connections: typical and top speed, delay while the line is busy (bufferbloat) and how steady it is." |
-| Parallel streams | 4 | 6 |
-| Seconds per direction | 5 | 15 |
-| Warm-up seconds discarded | 2 | 3 |
-| Byte cap per direction | 600 MB | 2 GB |
-| Result speed | **mean** of per-second samples (after warm-up) | **median** of samples |
-| Extras | – | top speed (max sample), loaded ping (median of pings every 400 ms during transfer after warm-up, worst direction), variation (coefficient of variation, worst direction) |
+| Tooltip | "About 10 s. Stops as soon as the speed is steady; the start, while the line speeds up, doesn't count." | "About 20 to 30 s, with more connections and a longer look: best for fast or unsteady lines and for a report to your provider." |
+| Parallel streams | 4, growing to at most 8 | 4, growing to at most 16 |
+| Seconds per direction (min … max) | 4 … 8 | 8 … 14 |
+| Byte cap per direction | 1 GB | 3 GB |
+| Idle handshakes | 12 | 20 |
 
-Sequence: idle delay = median of 5 empty requests (6 sent, the first opens the connection and is discarded) → download → upload. Sampling: every 250 ms check; every ≥ 1 s (or ≥ 0.3 s at the end) record Mbit/s = Δbytes × 8 / Δt / 1e6. Error if no samples or < 1 MB moved ("Speed test failed: \<error\>").
+Both kinds produce the same set of results.
 
-Under the buttons: caption `label(10)`: **"Quick uses about 90.0 MB, Full about 270.0 MB (via Cloudflare)"** — estimate = min(cap, last result's max(avg, peak) × 1.2 × secs / 8) per direction, summed; without history: "at most 1.2 GB" (Quick) / "at most 4.0 GB" (Full).
+Sequence:
+1. **At rest.** Delay = the time of a bare TCP handshake with `speed.cloudflare.com:443` (no TLS, no server time; the first address that answers, 2 s timeout), 60 ms apart. `ping` = median, `jitter` = mean difference between consecutive handshakes. Meanwhile the adapter counters give the traffic that was already on the line (`background`).
+2. **Download, then upload.** Every 100 ms one sample: seconds, bytes according to the app, bytes according to the network adapter (64-bit counters, `NET_RT_IFLIST2`; nil on iPhone). From 1.5 s on, a handshake every 150 ms measures the delay while the line is busy.
+   - *More streams*: at least 1 s after the previous step, if the last 0.6 s is more than 10 % faster than at that step, add 4 Apple streams (up to the maximum); otherwise stop growing.
+   - *Stop*: at the maximum time, at the byte cap, when no stream is left, or earlier when the minimum time has passed, no stream was added in the last 2 s, and the last two seconds differ by less than 3 %.
+3. **Result per direction** (`SpeedCurve.result`):
+   - *Ramp-up is found, not fixed*: per half second, the first one at 90 % of the median of the second half; at least 0.5 s and at most half of the measurement is dropped.
+   - Speed = the average over everything after the ramp-up. Peak = the highest 1 s average. Variation = coefficient of variation of the 1 s averages. Busy delay = median of the handshakes under load.
+   - *Upload counts what the adapter sends*, because what the app hands over first disappears into buffers. Headers are taken off with the payload share measured during the download (accepted between 0.9 and 1, else 0.955). If adapter × share is not within 0.75–1.2 of the app's own count (other traffic, or an adapter that doesn't count), the app's count is used.
+   - `other` = other traffic: before the test, and for the download also what the adapter counted on top of the test.
+   - **Stalled**: nothing arrived, or the last 2 s ran at less than 1/20 of the average → no result, nothing saved: "The download stalled halfway, so there is no honest result. Nothing was saved; try again." (or "The upload …"). Other errors: "Speed test failed: \<error\>".
+
+Saved per test: down, up, ping, both peaks, the **worst** direction for busy delay and variation, jitter, `other` (only if ≥ 2 Mbit/s and more than 10 % of that direction), and the network it ran on (`place` = subnet + router).
+
+Behind the card's info button: **"Data use"** — "Quick uses about 108.0 MB, Full about 198.0 MB (via Cloudflare and Apple)" — estimate = min(cap, last result's max(avg, peak) × 1.2 × (min + max seconds) / 2 / 8) per direction, summed; without history: "at most 2.0 GB" (Quick) / "at most 6.0 GB" (Full).
 
 **Metered check**: before starting, `NWPathMonitor` checks `isExpensive || isConstrained` (cellular, iPhone hotspot, Low Data Mode). If metered, instead of running it shows (in `warn` colour): "This connection is metered (mobile data, iPhone hotspot or Low Data Mode). The \<quick/full\> test uses \<about X\> of data." with pills **"Run anyway"** (icon `speedometer`) and **"Not now"** (icon `xmark`). Windows: `NetworkInformation.GetInternetConnectionProfile().GetConnectionCost()` (`NetworkCostType != Unrestricted` or `ApproachingDataLimit/OverDataLimit/Roaming`).
 
-While running (replaces the buttons): `HStack(spacing 6)`: small spinner, phase text (`onRow()`), pill **"Cancel"** (icon `xmark`); below a small linear `ProgressView(value:)` (download = 0…0.5, upload = 0.5…1, by elapsed time); below `kv("Now", "<live Mbit/s>")`.
-Phase texts: "Measuring delay…", then "\<Quick|Full\> · \<Download|Upload\> · \<4|6\> connections · \<n\> s left".
+While running (replaces the buttons): the live speed (average of the last second, updated every 0.25 s; a small spinner until there is one) with pill **"Cancel"** (icon `xmark`) at the right; below a small linear `ProgressView(value:)` (download = 0…0.5, upload = 0.5…1, by elapsed time over the maximum time), and the phase text `label(10)`.
+Phase texts: "Measuring delay…", then "\<Quick|Full\> · \<Download|Upload\> · \<n\> connections".
 
-Result (latest of the stored history, shown whenever history exists):
+Result (newest stored test of this network, or of all networks with the menu toggle "All networks"; pref `speedAllNets`, default false). On the card: ↓ download and ↑ upload big, "Delay 11 ms · busy 38 ms", then "\<date, time\> · \<Quick test | Full test | single connection\>" ("single connection" = saved before there were two kinds). No result yet: "No speed test yet" / "No speed test on this network yet". Behind the disclosure:
 
 | Key | Value |
 |---|---|
-| Download | "412 Mbit/s" + " · top 480 Mbit/s" (Full) |
-| Upload | same |
-| Delay | "11 ms" + " · busy 38 ms" (Full) / "–" |
-| Stability | (Full) `stabilityText`: CV < 0.10 → "steady (±4%)"; < 0.25 → "varies a little (±12%)"; else "unsteady (±31%)" |
-| Tested | "21 Nov 2026 at 14:03 · Quick test" / "Full test" / "single connection" (legacy entries without kind) |
+| Download / Upload | "top 480 Mbit/s" |
+| Stability | `stabilityText`: CV < 0.10 → "steady (±4%)"; < 0.25 → "varies a little (±12%)"; else "unsteady (±31%)" |
+| Delay | "varies by 2 ms at rest" (jitter) |
 
-Then a bufferbloat line (Full only, when idle and loaded pings exist), same icon/colour scheme (ok true/nil/false), extra = loaded − idle:
+Then a bufferbloat line (when idle and loaded pings exist), same icon/colour scheme (ok true/nil/false), extra = loaded − idle:
 - < 30 ms: "Delay barely rises while the line is busy (+N ms) → fine for calls and games" (good)
 - < 100 ms: "Delay rises while the line is busy (+N ms) → calls may stutter during big downloads" (attention)
 - else: "Delay rises a lot while the line is busy (+N ms, "bufferbloat") → calls and games suffer during downloads; a router with smart queueing (SQM) helps" (warn)
 
-**History bars** (when ≥ 2 results): last up to **10** results, **oldest left**; `HStack(alignment: bottom, spacing 3)`, total height 26 pt, bottom-aligned. Each bar a **Capsule**, colour accent (white on blocks); newest at 100 % opacity, others **45 %**; width **9 pt for Full**, **5 pt for Quick**/legacy; height = max(3, 24 × down / max(down)). Tooltip per bar: "\<date\> · \<Quick test\>: ↓412 Mbit/s ↑38 Mbit/s". Trailing caption `label(9)`, 4 pt leading padding: **"last N · wide = Full"**.
+Then, when they apply:
+- `other` saved: "Something else on this Mac used about \<speed\> during the test. For a cleaner result, pause downloads and test again."
+- variation < 5 % and the fastest direction 90–96.5 Mbit/s: "This is the most a 100 Mbit/s port can carry. Do you pay for more? Then a cable, switch or router port on the way is stuck at 100 Mbit/s."; 900–965 Mbit/s: "This is the most a gigabit port can carry. A faster subscription needs 2.5 Gbit/s ports and cables all the way."
 
-Storage: `UserDefaults` key `speedHistory` (JSON array of `{date, down, up, ping, kind?, downPeak?, upPeak?, loadedPing?, variation?}`, Mbit/s and ms), newest first, max 10. Old entries without the optional fields must still decode.
+**History bars** (when ≥ 2 results): last up to **10** results, **oldest left**; `HStack(alignment: bottom, spacing 3)`, total height 26 pt, bottom-aligned. Each bar a **Capsule**, colour accent (white on blocks); newest at 100 % opacity, others **45 %**; width **9 pt for Full**, **5 pt for Quick**/legacy; height = max(3, 24 × down / max(down)). Tooltip per bar: "\<date\> · \<Quick test\>: ↓412 Mbit/s ↑38 Mbit/s". Trailing caption `label(9)`, 4 pt leading padding: **"last N · wide = Full"** ("last N, all networks · wide = Full" with "All networks" on).
+
+Storage: `UserDefaults` key `speedHistory` (JSON array of `{date, down, up, ping, kind?, downPeak?, upPeak?, loadedPing?, variation?, jitter?, other?, net?, place?}`, Mbit/s and ms), newest first, max 40 (so enough is left per network). Old entries without the optional fields must still decode.
 
 Unit formatting `mbitText`: setting **`speedMB`** (default **false**): false → `"\(Int(round(mbit))) Mbit/s"` e.g. "412 Mbit/s"; true → one decimal MB/s `"51.5 MB/s"` (mbit / 8, always "." decimal separator, en_US). Set in Settings › Network › Speed test › Unit (segmented "Mbit/s | MB/s"; caption "Mbit/s shows 412 Mbit/s · MB/s shows 51.5 MB/s").
-
-Windows equivalent: `HttpClient` with one `SocketsHttpHandler` per stream (`MaxConnectionsPerServer = 1`, `EnableMultipleHttp2Connections` irrelevant—force HTTP/1.1), count bytes via a custom stream/`ProgressMessageHandler`.
 
 ---
 
 ### 6.5 Public IP
 
-Pill **"Show public IP"** (icon `globe`, Segoe `` Globe); tooltip "Asks speed.cloudflare.com which address and provider you appear as". While loading the pill title becomes "Asking Cloudflare…"; on failure "Couldn't reach Cloudflare" (the pill stays clickable to retry). Request: `GET https://speed.cloudflare.com/meta`, 8 s timeout, ephemeral session, response must be < 100 KB JSON with `clientIp` (< 64 chars).
+Pill **"Show public IP"** (icon `globe`, Segoe `` Globe); tooltip "Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to". While loading the pill title becomes "Asking Cloudflare…"; on failure "Couldn't reach Cloudflare" (the pill stays clickable to retry). Two requests, 8 s timeout, ephemeral session: `GET https://speed.cloudflare.com/cdn-cgi/trace` (lines `ip=…`, `loc=…`; < 10 KB) and then `GET https://stat.ripe.net/data/prefix-overview/data.json?resource=<ip>&sourceapp=fusebox` (first `asns[].holder`, without the network's short name in capitals; < 200 KB). If only the second fails, the provider stays unknown.
 
 Result replaces the pill (not persisted, gone after leaving the tab):
 
 | Key | Value |
 |---|---|
-| Public IP | `clientIp` |
-| Provider | `asOrganization` (if present) |
-| Location | "\<city\>, \<country\> (Cloudflare \<colo\>)" e.g. "Utrecht, NL (Cloudflare AMS)" |
+| Provider | the holder's name, or "unknown provider" |
+| Public IP | `ip` |
+| Location | the country, in the language of the app (if known) |
 
 ---
 
@@ -3084,7 +3106,7 @@ Mobile uplink (`Uplink`): from `NWPathMonitor` (first non-VPN, non-loopback inte
 | Wi-Fi SSID / BSSID | Never read or shown |
 | Bluetooth device addresses and serial numbers (Docked) | **Never shown** — raw key/value lists drop any key containing "address" or "serial"; selftest asserts no "AA:BB" appears |
 | Public IP | Only after an explicit click; never stored |
-| Internet traffic | Only to `pingHost` (default 1.1.1.1; empty = none), 1.1.1.1 for "Find the problem" (click), Cloudflare (click) |
+| Internet traffic from this tab | Only to `pingHost` (default 1.1.1.1; empty = none), 1.1.1.1 for "Find the problem" (click), Cloudflare and Apple for the speed test (click), Cloudflare and RIPE for the public IP (click). The app itself also asks GitHub for updates (11.8) |
 | LAN probes | Only while the tab is visible or after Scan; HTTP fetches only to private-range LAN IPs that announced themselves |
 
 Note for the Windows port: if the product rule "never show MAC addresses" must apply globally, the Network tab's MAC column/detail is the one deliberate exception in the macOS source; keep it hideable and consider defaulting `netHide` to include `mac` only if the product owner decides so.
@@ -3099,7 +3121,7 @@ Note for the Windows port: if the product rule "never show MAC addresses" must a
 | `notifyNewDevice` | false | Toggle "Notify me about new devices" ("While Network scans. Same as the bell on the page.") | new-device notifications; same as bell |
 | `netHide` | "" | Chips "MAC", "Vendor", "Type" + table preview row "Living Room · 192.168.1.5 · B8:27:EB:01:02:03 · Raspberry Pi · Computer · 3"; footer "Columns appear when the window is wide enough." | hides columns |
 | `speedMB` | false | Segmented "Mbit/s / MB/s" | speed unit |
-| `pingHost` | "1.1.1.1" | Shown read-only in Network settings ("Ping" — "On, to 1.1.1.1" / "Off: no internet check", button "Change in Privacy"); edited in Settings › Data & privacy ("Measure to" field) | internet ping target; "" disables internet checks |
+| `pingHost` | "1.1.1.1" | Shown read-only in Network settings ("Ping" — "On, to 1.1.1.1" / "Off", button "Change in Privacy"); edited in Settings › Data & privacy ("Measure to" field) | internet ping target; "" disables internet checks |
 | `warnPing` | 100 ms | Settings › Alerts ("Latency", 20–300, step 10) | used by the Live page network ping colouring, **not** by this tab |
 | `netPanelOpen` | false (implicit) | chevron | internet panel expanded |
 | `netRecentRanges` | "" | – | recent scan ranges (≤ 5) |
@@ -3214,18 +3236,18 @@ Narrow window (anything below the 900 pt wide layout): one column, list max **60
 | Root | `ScrollView` (vertical), content padding horizontal **12**, bottom **12**; `.clipped()` so content never scrolls under the transparent toolbar |
 | Content stack | `VStack(alignment: .leading, spacing: 14)` |
 | Order top → bottom | 1. Header card ("into this Mac") with top padding 2 · 2. right-aligned "Show/Hide hubs & internals" button · 3. empty-state text (only if no ports) · 4. port list (`DockedList`) incl. empty-ports line and Wireless block · 5. "Other devices" disclosure |
-| Lifetime | Watchers start on appear, stop on disappear. Nothing is read while the tab is not visible. |
+| Lifetime | Watchers start on appear, stop on disappear, and also stop while the window cannot be seen (minimised or fully covered); back in view they read everything again at once. This follows the real visibility, not Low impact mode. |
 
 ### 7.3 Header card: "what goes into the Mac" (`IntoMac`)
 
 Card style: `.themedRow(theme)` (theme row style: lines/plain/cards/blocks/glass — see Themes section; e.g. cards = padding h10 v8, `theme.card` fill, 12 pt radius, 1 pt `theme.line` stroke; glass = 14 pt continuous radius gradient fill). Full width, leading aligned. Inner `VStack(spacing: 10)`.
 
-Row 1 (`HStack(alignment: .firstTextBaseline, spacing: 10)`):
+Row 1 (`HStack(alignment: .firstTextBaseline, spacing: 10)`), only on a Mac **with a battery** (a desktop Mac does not report what comes in; it keeps only the chips and sentences):
 
 | Element | Content | Style |
 |---|---|---|
-| Left big number | Watts in = `PowerNow.mW / 1000` **only when external power is connected** (`ExternalConnected`); else `"0"`. Unit `"W"`. | `BigNum` size **34**: value `theme.number(34)` (monospaced digits, theme weight/design), color `onRow()`; unit `theme.label(34×0.42 ≈ 14.3)` color `onRow(true)`, spacing 3, baseline aligned; `lineLimit(1)`, `minimumScaleFactor(0.6)` |
-| Caption under it | `"into this Mac"` if external power, else `"on battery"` | `theme.label(10)`, `onRow(true)` (secondary) |
+| Left big number | Watts in = `PowerNow.mW / 1000` **only when external power is connected** (`ExternalConnected`); on battery `"0"`; `"–"` before the first read, or when power is connected but no reading is available. Unit `"W"`. | `BigNum` size **34**: value `theme.number(34)` (monospaced digits, theme weight/design), color `onRow()`; unit `theme.label(34×0.42 ≈ 14.3)` color `onRow(true)`, spacing 3, baseline aligned; `lineLimit(1)`, `minimumScaleFactor(0.6)` |
+| Caption under it | `"into this Mac"` with a reading, `"plugged in"` with external power but no reading, `"on battery"` without; empty before the first read | `theme.label(10)`, `onRow(true)` (secondary) |
 | Spacer | min 8 | |
 | Right block (only if battery percent known) | `BigNum` size **24**: `"\(Int(percent.rounded()))"` + unit `"%"` | trailing aligned |
 | Caption under it | battery text, see below | `theme.label(10)`, secondary, 1 line |
@@ -3270,12 +3292,12 @@ Layout choice with `ViewThatFits(in: .horizontal)`:
 
 List = `VStack(alignment: .leading, spacing: 14)`:
 1. One card per group (`PortGroupList(...).themedRow(theme, index: i)` — the `index` matters for the Blocks theme, which cycles block colors per card).
-2. Empty-ports line (if pref `dockedEmpty`, default **true**): `Label` with icon `circle.dashed` (Segoe: `EA3A` CircleRing), text = titles of all unconnected ports + `"Headphone jack"` (only if the jack is empty), joined by `" · "`, followed by `" · empty"`. E.g. `USB-C port 2 · USB-C port 3 · Headphone jack · empty`. Font `theme.label(11)`, color secondary at **75 %** opacity, leading padding 4.
+2. Empty-ports line (if pref `dockedEmpty`, default **true**): `Label` with icon `circle.dashed` (Segoe: `EA3A` CircleRing), text = titles of all unconnected ports (except one with a liquid warning, which keeps its own card) + `"Headphone jack"` (only if the jack is empty), joined by `" · "`, followed by `" · empty"`. E.g. `USB-C port 2 · USB-C port 3 · Headphone jack · empty`. Font `theme.label(11)`, color secondary at **75 %** opacity, leading padding 4.
 3. Wireless block (pref `dockedWireless`, default **true**; only when there is something): header `Label("WIRELESS", systemImage: "wave.3.right")` (literal uppercase), `theme.label(10)`, secondary, top padding 4; then one card per wireless group (block index continues after the port groups); then a disclosure **"Bluetooth · paired, not connected"** with count, leading padding 4, containing paired-but-not-connected devices (no card, dimmed rows).
 
 #### 7.6.1 Group order
 
-1. Connected ports, sorted: non-MagSafe first by port number, then MagSafe (`sort by (isMagSafe ? 1 : 0, number)`).
+1. Connected ports (and an empty port in which liquid was detected: only the port row with its warning), sorted: non-MagSafe first by port number, then MagSafe (`sort by (isMagSafe ? 1 : 0, number)`).
 2. Headphone-jack group (only when something is plugged in).
 3. "Displays" group (external displays that could not be attached to a port), if any.
 4. Wireless groups: hotspot/modem uplink row first, then "Bluetooth".
@@ -3346,9 +3368,9 @@ Icons column: SF Symbol → suggested Segoe Fluent Icons (MDL2) glyph.
 |---|---|---|---|---|---|---|
 | **port** (USB-C/Thunderbolt) | `cable.connector` → `E957`/`ECF0` | port title: `{kind} port {n}` e.g. `USB-C port 1` (kind from IORegistry `PortTypeDescription`) | link kind: `Thunderbolt` (CIO) / `USB 3` / `USB 2` / `video` (DisplayPort only); and `{W} W in` when this port delivers the live charge | if data known: `LinkLoad(now: dataBps, max: portMax)` → `10 / 40 Gbit/s`, slow flag; else watts in (power) | first warn note of topics port/data, else if slow: **"Runs slower than the port, cable and device allow. Try another cable."** | joined info notes (port/data) |
 | **port** (MagSafe) | `bolt.horizontal.fill` → `E945` | `MagSafe 3` (kind string as is) | none or link kind | watts in (`61.4 W`) | as above | as above |
-| **cable** (child of a non-MagSafe port) | `cable.connector.horizontal` | `Cable` | `passive`/`active`/`optical`/`no e-marker`, `{cableW ?? 60} W`, length `~{l} m` (1…7) or `over 7 m` (8); the watts fact is dropped when there is no data link | data link + e-marker speed known: `now: dataBps, max: cableBps` → `10 / 40 Gbit/s`; otherwise `max {cableW ?? 60} W` | first warn note of topic cable | info notes of topic cable |
+| **cable** (child of a non-MagSafe port) | `cable.connector.horizontal` | `Cable` | `passive`/`active`/`optical`/`no e-marker`, `{cableMaxW} W` (e-marker watts, else 60 W or the agreed charging watts if higher), length `~{l} m` (1…7) or `over 7 m` (8); the watts fact is dropped when there is no data link | data link + e-marker speed known: `now: dataBps, max: cableBps` → `10 / 40 Gbit/s`; otherwise `max {cableMaxW} W` | first warn note of topic cable | info notes of topic cable |
 | **source** (what is plugged in; child of cable, or of the MagSafe port directly) | `what.icon` (see below) | `what.name` | `{now} W to Mac` (if charger and live), `{V} × {A}` of the winning profile, or the device maker (single non-hub device without charger) | charger: `LinkLoad(now: maxW, power)` → e.g. `96 W`; else `dataBps` | warn of topics power/devices | info of topics power/devices |
-| **device** (USB) | `deviceIcon(name)` | USB product name | maker, `USB 1`/`USB 2`/`USB 3` (<100 Mbit/s / <1 Gbit/s / else) | `bps` (now only), slow if USB 3-capable (`bcdUSB ≥ 0x300`) but running ≤ 480 Mbit/s | **"Runs at USB 2 speed, but it can do USB 3. Try another cable or port."** | — |
+| **device** (USB) | `deviceIcon(name)` | USB product name | maker, `USB 1`/`USB 2`/`USB 3` (<100 Mbit/s / <1 Gbit/s / else) | `bps` (now only) | USB power or network cable, if serious | a disk with `bcdUSB` = 0x0210 at 480 Mbit/s (what a USB 3 drive reports in USB 2 mode, but some real USB 2 sticks too, so never a warning): **"Runs at USB 2 speed. If this drive supports USB 3, try another cable or port."** |
 | **hub** (only with internals on) | `point.3.filled.connected.trianglepath.dotted` | hub name | maker, `{n} hubs` when chained hubs collapsed | `bps`; **dimmed** | — | — |
 | **Billboard** device (internals on) | `info.circle` | name | `mode info from the dock`; **dimmed** | bps | — | **"Billboard: the dock tells the Mac which extra modes (such as video over USB-C) are not active."** |
 | **tb** (Thunderbolt device on this socket) | `bolt.horizontal.fill` | `Device Model Name` or `Thunderbolt device` | vendor, `Thunderbolt` | — | — | — |
@@ -3379,7 +3401,7 @@ Children of the source:
 | Value | Rule |
 |---|---|
 | `portMax` | supports CIO → 40 Gbit/s (TB5 80 not detectable, documented ceiling); USB3 → 10; USB2 → 480 Mbit/s; else none |
-| `cableBps` (e-marker speed code) | 0 → 480 Mbit/s; 1 → 5 G; 2 → 10 G (20 G when a Thunderbolt link is up); 3 → 40 G; 4 → 80 G |
+| `cableBps` (e-marker speed code) | 0 → 480 Mbit/s; 1 → 5 G; 2 → 10 G (20 G when a Thunderbolt link is up); 3 → 40 G; 4 → 80 G. A measured Thunderbolt link that runs faster wins |
 | `sourceMax` | from each root's `bcdUSB`: < 0x200 → 12 Mbit/s, 0x2xx → 480 M, 0x300 → 5 G, ≥ 0x310 → unknown; any unknown → no statement |
 | `dataBps` | TB link: lane gbps (speed code 0x8 → 10, 0x4 → 20, 0x2 → 40) × link width; else max USB root `UsbLinkSpeed`; else parsed port link rate string (`"10 Gbps"`) |
 | slow (port) | `dataBps < 0.9 × min(portMax, cableBps, sourceMax)` |
@@ -3511,7 +3533,7 @@ Notes have level (good/info/warn) and topic (port/power/cable/data/devices). Top
 | 2 | `TransportsUnauthorized` not empty | warn / port | `macOS is holding back {transports} until you allow this accessory.` |
 | 3 | `Overcurrent Count` > 0 | warn / port | `Over-current protection cut power on this port {n}× (a device drew too much).` |
 | — | (rules below only when connected) | | |
-| 4a | winning PDO ≥ 3 A and ≥ 20 V, not MagSafe, cable ≤ 3 A or no e-marker; no e-marker | info / cable | `No e-marker in this cable, so charging stops at 60 W (3 A). Above 60 W needs a 5 A cable (and a charger that can).` |
+| 4a | winning PDO exactly 3 A (more proves the cable can do more) and ≥ 20 V, not MagSafe, cable ≤ 3 A or no e-marker; no e-marker | info / cable | `No e-marker in this cable, so charging stops at 60 W (3 A). Above 60 W needs a 5 A cable (and a charger that can).` |
 | 4b | same, with a 3 A e-marker | info / cable | `This cable is rated 3 A, so charging stops at 60 W. Above 60 W needs a 5 A cable (and a charger that can).` |
 | 5 | cable watts < agreed watts | warn / cable | `The cable is rated {cw} W but the charger agreed on {W} W. Use a cable rated for at least that.` |
 | 6a | otherwise, charging, no e-marker | good / power | `Charging OK: charger agree on up to {W} W; the Mac takes what it needs.` (sic) |
@@ -3519,11 +3541,11 @@ Notes have level (good/info/warn) and topic (port/power/cable/data/devices). Top
 | 7 | measured > 1.01 × e-marker max, no Thunderbolt | info / cable | `The cable's e-marker says up to {x}, but the link runs at {y}. One of the two is wrong (e-markers are often mislabelled).` |
 | 8a | USB2 only, measured ≥ 480 M, cable speed code 0 | warn / cable | `This cable is USB 2 only, so data runs at 480 Mbit/s. Use a USB 3 or Thunderbolt cable if the device can go faster.` |
 | 8b | USB2 only, otherwise | info / data | `Data runs at USB 2 speed (480 Mbit/s). If this device can go faster, try a USB 3 or Thunderbolt cable.` |
-| 9 | Thunderbolt link with cable speed code ≤ 2 | warn / cable | `This cable holds Thunderbolt/USB4 back to {x} or less. A 40 Gbit/s cable is faster.` |
+| 9 | Thunderbolt link with cable speed code ≤ 2, and the measured link is not faster than that code allows | warn / cable | `This cable holds Thunderbolt/USB4 back to {x} or less. A 40 Gbit/s cable is faster.` |
 | 10 | CIO / USB3 link up | good / data | `Thunderbolt/USB4 link is up.` / `Fast data (SuperSpeed) link is up.` |
 | 11 | a Billboard device present | info / devices | `Billboard device present: the dock or adapter reports that an extra mode (such as video over USB-C) is not active or not supported on this connection.` |
 
-Extra row-level warnings: port slow (7.9 port row), USB device at USB 2 speed (device row), display warnings (below), BT `Battery low. Charge it soon.`
+Extra row-level warnings: port slow (7.9 port row), a hub whose devices ask for more than it can supply (`kUSBHubPowerSupply`, else `kUSBWakePowerSupply`; 0 = bus-powered = unknown, no warning), display warnings (below), BT `Battery low. Charge it soon.`
 
 ### 7.12 Displays: warnings and DisplayLink text
 
@@ -3537,7 +3559,7 @@ Native max = mode flagged native (`0x02000000`), else largest unscaled mode; max
 
 ### 7.13 Headphone jack (3.5 mm)
 
-Read on every refresh (CoreAudio, microseconds). Built-in output device whose data source is `'hdpn'` = plugged; in use = it is the default output; built-in input with source `'emic'` = headset mic. Group card: port `Headphone jack` (facts `3.5 mm` · `{kHz} kHz`), child device. Details (pairs): `Headset with microphone`/`Headphones or speakers` → `connected`; `Sound output` → `this jack`/`elsewhere`; `Sample rate` → `{kHz} kHz`. Empty jack → listed in the empty line as `Headphone jack`. Windows: `IMMDeviceEnumerator` + jack info (`IKsJackDescription`).
+Read with every port refresh on the background queue (the first CoreAudio call takes tens of ms), and at once when an audio device appears or disappears or the default output changes. Built-in output device whose data source is `'hdpn'` = plugged; in use = it is the default output; built-in input with source `'emic'` = headset mic. Group card: port `Headphone jack` (facts `3.5 mm` · `{kHz} kHz`), child device. Details (pairs): `Headset with microphone`/`Headphones or speakers` → `connected`; `Sound output` → `this jack`/`elsewhere`; `Sample rate` → `{kHz} kHz`. Empty jack → listed in the empty line as `Headphone jack`. Windows: `IMMDeviceEnumerator` + jack info (`IKsJackDescription`).
 
 ### 7.14 Wireless block (`Draadloos.swift`)
 
@@ -3570,9 +3592,10 @@ USB devices not claimed by any port, plus Thunderbolt devices whose socket is no
 |---|---|
 | Tab appears | read everything once (background queue, utility QoS) + read displays (main thread) |
 | IOKit add/remove notifications for `IOPortTransportState`, `IOPortTransportComponent`, `IOPortFeaturePowerSource`, `IOUSBHostDevice`, `IOThunderboltSwitch` | debounced: one read **0.6 s** after the first event of a burst |
-| Timer | every **5 s** (charging watts change) |
+| Timer | every **5 s**, tolerance 1 s (charging watts change) |
+| Audio device list or default output changes | same debounced read (headphone jack) |
 | Screen configuration changed | re-read displays only |
-| Tab disappears | timer, notifications and observers removed; late results ignored |
+| Tab disappears, or the window can no longer be seen | timer, notifications and observers removed; late results ignored |
 
 UI updates only when the snapshot actually changed (equality check) — no redraw otherwise. Low own-CPU principle: nothing runs when the page is hidden.
 
@@ -3591,7 +3614,7 @@ UI updates only when the snapshot actually changed (equality check) — no redra
 - Display serial numbers are never read (`DisplayInfo` has no serial field; only vendor and model numbers).
 - Bluetooth: device addresses are used only as an internal row id (`bt:{address}`), never displayed; raw values drop every key containing `address` or `serial` (case-insensitive), and the `device_` prefix is stripped from keys. Controller address is ignored.
 - Thunderbolt raw values exclude `DROM` (which contains UID/serial).
-- USB/port raw values ("All values" / "All IOKit values") show IORegistry properties minus a skip list (`IOGeneralInterest`, `IOPowerManagement`, `CFBundleIdentifier*`, `IOPersonalityPublisher`, `IOMatchCategory`, `IOProbeScore`, `IOProviderClass`, `IOUserClientClass`, `IOMatchedAtBoot`, `IOReportLegend*`, `IOCFPlugInTypes`, `Owner`, `IOFunctionParent*`). Data blobs are truncated to 48 bytes hex, any value to 600 chars. Note: USB raw lines can still include a `USB Serial Number` key from IORegistry — a Windows port should filter serial keys here too, per the global "never show serials/MACs" rule.
+- USB/port raw values ("All values" / "All IOKit values") show IORegistry properties minus a skip list (`IOGeneralInterest`, `IOPowerManagement`, `CFBundleIdentifier*`, `IOPersonalityPublisher`, `IOMatchCategory`, `IOProbeScore`, `IOProviderClass`, `IOUserClientClass`, `IOMatchedAtBoot`, `IOReportLegend*`, `IOCFPlugInTypes`, `Owner`, `IOFunctionParent*`). Data blobs are truncated to 48 bytes hex, any value to 600 chars. Keys containing `serial`, `udid` or `ecid`, and `EDID` (it holds the display's serial number), are left out at every level, also inside nested values.
 - Wi-Fi SSID is not read (location permission).
 
 ### 7.19 Data sources and Windows equivalents
@@ -3612,7 +3635,7 @@ UI updates only when the snapshot actually changed (equality check) — no redra
 
 ### 7.20 Strings used on this page (English source text)
 
-`Docked`, `into this Mac`, `on battery`, `battery full`, `charging`, ` · full in {d}`, `not charging`, `{d} left`, `charger`, `link`, `device`, `devices`, `display`, `displays`, `Show hubs & internals`, `Hide hubs & internals`, `No USB-C or MagSafe ports found on this Mac.`, `Click a row for its details.`, ` · empty`, `WIRELESS`, `Bluetooth · paired, not connected`, `Other devices`, `Not linked to a specific port (built in, or behind a Thunderbolt dock).`, `Headphone jack`, `Headset`, `Headphones or speakers`, `sound plays here`, `not used for sound`, `Headset with microphone`, `connected`, `Sound output`, `this jack`, `elsewhere`, `Sample rate`, `Displays`, `not linked to a port`, `1 display via DisplayLink`, `{n} displays via DisplayLink`, `{kind} port {n}`, `video`, `{W} W in`, `Cable`, `no e-marker`, `optical`, `active`, `passive`, `over 7 m`, `{W} W to Mac`, `Dock`, `Hub`, `Display`, `MagSafe charger`, `Charger`, `Device`, `mode info from the dock`, `{n} hubs`, `Cable in {port}`, `All values`, `All IOKit values`, `Devices behind this port`, `Picture`, `Resolution`, ` (native)`, `Looks like`, `Refresh`, `Scale`, `Size`, `HDR`, `Color`, `Connection`, `Type`, `Port`, `Link`, `Role`, `Rotation`, `IDs`, `Agreed`, `Maximum`, `Reported as`, `Now`, `Offered profiles`, `in use`, `Type-C current`, `Measured by the Mac`, `  Device`, `  Mac is`, `Data`, `Device type`, `Device ID`, `Talks`, `Accessory`, `SuperSpeed`, `Plug side`, `A (normal)`, `B (flipped)`, `Plug events`, `Can do`, `Active`, `Liquid`, `Detected`, `Show devices on this hub`, `Hide devices on this hub`, `Click for all values`, `Check {noun}`, `Good`, `max`, `of`, `metered`, `Low Data Mode`, `{n} connected`, `off`, `in range`, `Battery low. Charge it soon.` plus all note/warning texts quoted in 7.11–7.14.
+`Docked`, `into this Mac`, `plugged in`, `on battery`, `battery full`, `charging`, ` · full in {d}`, `not charging`, `{d} left`, `charger`, `link`, `device`, `devices`, `display`, `displays`, `Show hubs & internals`, `Hide hubs & internals`, `No USB-C or MagSafe ports found on this Mac.`, `Click a row for its details.`, ` · empty`, `WIRELESS`, `Bluetooth · paired, not connected`, `Other devices`, `Not linked to a specific port (built in, or behind a Thunderbolt dock).`, `Headphone jack`, `Headset`, `Headphones or speakers`, `sound plays here`, `not used for sound`, `Headset with microphone`, `connected`, `Sound output`, `this jack`, `elsewhere`, `Sample rate`, `Displays`, `not linked to a port`, `1 display via DisplayLink`, `{n} displays via DisplayLink`, `{kind} port {n}`, `video`, `{W} W in`, `Cable`, `no e-marker`, `optical`, `active`, `passive`, `over 7 m`, `{W} W to Mac`, `Dock`, `Hub`, `Display`, `MagSafe charger`, `Charger`, `Device`, `mode info from the dock`, `{n} hubs`, `Cable in {port}`, `All values`, `All IOKit values`, `Devices behind this port`, `Picture`, `Resolution`, ` (native)`, `Looks like`, `Refresh`, `Scale`, `Size`, `HDR`, `Color`, `Connection`, `Type`, `Port`, `Link`, `Role`, `Rotation`, `IDs`, `Agreed`, `Maximum`, `Reported as`, `Now`, `Offered profiles`, `in use`, `Type-C current`, `Measured by the Mac`, `  Device`, `  Mac is`, `Data`, `Device type`, `Device ID`, `Talks`, `Accessory`, `SuperSpeed`, `Plug side`, `A (normal)`, `B (flipped)`, `Plug events`, `Can do`, `Active`, `Liquid`, `Detected`, `Show devices on this hub`, `Hide devices on this hub`, `Click for all values`, `Check {noun}`, `Good`, `max`, `of`, `metered`, `Low Data Mode`, `{n} connected`, `off`, `in range`, `Battery low. Charge it soon.` plus all note/warning texts quoted in 7.11–7.14.
 
 ---
 
@@ -3840,7 +3863,7 @@ Source: `Instellingen.swift` (shell + general pages), `InstellingenPaginas.swift
 
 | Property | Value |
 |---|---|
-| Opened by | the gear button in the main window tab bar (`SettingsLink`, tooltip `Settings  ⌘,`, or `Settings  ⌘,  ·  Low impact is on` when Low impact is active), ⌘, , the menu-bar panel, a "What's new" notification (opens on `about`) |
+| Opened by | the gear button in the main window tab bar (`SettingsLink`, tooltip `Settings  ⌘,`, or `Settings  ⌘,  ·  Low impact is on` when Low impact is active), ⌘, , the menu-bar panel, `All changes` in the "What's new" window (opens on `about`) |
 | Size | **fixed 740 × 560 pt** (`.frame(width: 740, height: 560)`), not resizable |
 | Layout | `NavigationSplitView`: sidebar list left, detail right. Sidebar column width min 200 / ideal 200 / max 220. Sidebar toggle button removed from the toolbar. |
 | Detail | `Form` with `.formStyle(.grouped)` = the standard macOS System Settings look: rounded grouped "inset" sections (≈10 pt radius, subtle fill one step lighter/darker than the window), section header text above each group in secondary small-caps-ish 11–13 pt semibold, footer text below in `.caption` secondary. Rows are separated by hairline dividers inside a group. Title of the detail column (`navigationTitle`) = the tab title. |
@@ -4113,7 +4136,7 @@ Page order of categories referenced: summary, Performance, Battery & power, Stab
 | 4 | | TablePreview | name `Living Room`; `IP 192.168.1.5`, then visible `MAC B8:27:EB:01:02:03`, `Vendor Raspberry Pi`, `Type Computer`, then `ms 3` | |
 | footer | | caption | `Columns appear when the window is wide enough.` | |
 | 5 | `Speed test` | segmented `Unit` | `Mbit/s` · `MB/s`; subtitle `Mbit/s shows 412 Mbit/s · MB/s shows 51.5 MB/s` | `speedMB` (false) |
-| 6 | `Internet check` | label + button | `Ping` / subtitle `On, to <host>` or `Off: no internet check`; button `Change in Privacy` (switches sidebar to Privacy) | reads `pingHost` |
+| 6 | `Internet check` | label + button | `Ping` / subtitle `On, to <host>` or `Off`; button `Change in Privacy` (switches sidebar to Privacy) | reads `pingHost` |
 
 Privacy note for the port: the MAC column sample here is a fake value in a preview. (Section 11 privacy rules cover what the real pages may show.)
 
@@ -4209,7 +4232,7 @@ Section header `Charge limit`:
 | footer | | caption | `Fusebox always saves a small file per day on your Mac, so Checkup can look back.` | |
 | 4 | `Internet` | PingToggle | `Measure internet latency (ping)` (on = host `1.1.1.1`, off = empty string) | `pingHost` (`1.1.1.1`) |
 | 5 | | text field (only if on) | `Measure to` (editable host) | `pingHost` |
-| 5b | | caption | on: `One short connection to this server every 10 s, port 443. Nothing else goes to the internet.` · off: `Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself.` | |
+| 5b | | caption | on: `One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates.` · off: `Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them.` | |
 
 ### 9.16 Page: About (`AboutSettings`)
 
@@ -4821,7 +4844,7 @@ Mechanics:
 Notification plumbing (`Notify`):
 - `send(title, body, category?, userInfo)` → immediate local notification, random id. Shown as banner **with sound** even when Fusebox is frontmost. Windows: `AppNotificationBuilder` (Windows App SDK) with `AppNotificationManager`.
 - Permission: requested when `notify` is on at launch; plus once per "ask round" (`askRound = 1`, pref `notifyAskRound`), 2 s after launch: if never decided → ask (and set `notify` true); if denied → app alert "Allow notifications from Fusebox?" / "Fusebox tells you when an update is ready and when an app keeps your Mac busy. Notifications for Fusebox are off in System Settings." buttons "Open Settings" (opens Notification settings for this app, sets notify true) / "Not now".
-- Categories: `whatsnew` with action "What's new" (foreground) → opens Settings › About (sets `settingsTab = "about"`) showing the changelog; clicking the notification itself does the same. Plus the PeakAlert categories.
+- Categories: the PeakAlert ones. `whatsnew` (action "What's new" → Settings › About) is still registered but no longer sent: after an update a window shows what is new (11.8).
 
 ---
 
@@ -4851,7 +4874,7 @@ Notification plumbing (`Notify`):
 
 - Stored preference values are short fixed ids (safe to share), never user-visible text.
 - Settings export (`Fusebox-settings.json`) contains only known keys. Import is a **trust boundary**: only known keys, same type as the default (Bool must be a real boolean, Int must be integral, Double finite), strings ≤ 200 chars, file < 100 000 bytes. Local-only keys are never imported: `pingHost`, `setupDone`, `page`, `settingsTab`, `fanMode`, `fanCurve`, `chargeLimitOn`, `chargeLimit`, `chargeHeat`, `keepDays`, `autoUpdate` (a shared file must not be able to wipe your history, disable updates or redirect your ping). Profiles never touch `keepDays` or `pingHost`.
-- Ping goes only to the user-chosen host (default `1.1.1.1`, TCP 443); empty host = no network traffic at all for ping.
+- Ping goes only to the user-chosen host (default `1.1.1.1`, TCP 443); empty host = no network traffic at all for ping. The update check (GitHub, 11.8) runs regardless.
 - Logs stay local in Documents/Fusebox; the performance report is created locally and only shared by the user; home-directory paths are replaced with `~` in the report and in Settings' folder display.
 - Per-app network measurement (`netPerApp`, default **off**) runs `nettop` at most once per minute and only when someone is looking; disabled in Low impact.
 - (MAC-address / serial-number rules live in the Network and Docked code — see those sections.)
@@ -4906,7 +4929,7 @@ Source: `Stappenplan.swift` (`SetupView`).
 | 7 | `What should the menu bar show?` | `Something small next to the clock, so you can check at a glance.` | MenubarStyleCards; if style is not off/icon also section `Which measurements? (max. 4)` with MetricList("menubarMetrics", limit 4) |
 | 8 | `How should Fusebox start?` | `Fusebox uses very little power, so it's fine to keep it running.` | LoginToggle (`Open at login`), DockToggle (`Icon in the Dock`); footer `Without the Dock icon, you'll find Fusebox in the menu bar.` |
 | 9 | `Should Fusebox warn you?` | `A notification when something needs attention, like your Mac getting too hot.` | toggle `Show notifications`; section with 7 compact AlertRows (toggle + subtitle only, no steppers/examples), footer `You can change the limits later in Settings › Notifications.`; disabled when notifications off |
-| 10 | `Data and privacy` | `Everything stays on your Mac.` | segmented `Keep measurement history for`: `7 days` · `30 days` · `90 days` · `Forever`; toggle `Measure internet response time` / `Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates.` |
+| 10 | `Data and privacy` | `Everything stays on your Mac.` | segmented `Keep measurement history for`: `7 days` · `30 days` · `90 days` · `Forever`; toggle `Measure internet response time` / `Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means Fusebox doesn't measure your internet.` |
 | 11 | `Permissions` | `macOS asks you once for each of these. Allow what you want to use; you can change it later in System Settings.` | PermissionsStep (below) |
 | 12 | `You're all set!` | `Here's what you picked.` | Summary (below) |
 
@@ -4958,7 +4981,7 @@ Source: `Updater.swift`, `Installer.swift`, `release.sh` / `scripts/sign-update.
 ### Update feed
 - Repo comes from Info.plist key `FuseboxUpdateRepo` (`owner/name`); without it the updater is disabled (`Check for updates` disabled).
 - Latest: `GET https://api.github.com/repos/<repo>/releases/latest` with headers `Accept: application/vnd.github+json`, `User-Agent: Fusebox-Updater`, timeout 20 s.
-- Changelog: `GET …/releases?per_page=60` (drafts skipped).
+- Changelog: `GET …/releases?per_page=100` (drafts skipped, and tags that don't start with `v`: the Windows releases `win-v…` live in the same repo).
 - Tag format: `v<version>-beta-<build>`, e.g. `v0.1-beta-202611162337`. **Build number** = last run of digits in the tag with ≥ 8 digits (`yyyyMMddHHmm`). Pretty version = tag without leading `v`, split on `-`, last part dropped, joined with space → `0.1 beta` (`v1.0-202701010000` → `1.0`).
 - Asset: the release asset named exactly `Fusebox.zip`; its URL must be **https**, host `github.com` (path must start with `/<repo>/releases/download/`) or `*.githubusercontent.com`. Response < 2 MB.
 
@@ -4970,17 +4993,25 @@ Source: `Updater.swift`, `Installer.swift`, `release.sh` / `scripts/sign-update.
 ### Flow
 1. Parse; if build ≤ current → `You're up to date`.
 2. Newer → state `available(tag)`; if not user-initiated, send **one notification per new version** (remembered in `notifiedUpdate`, respects `notify`): title `Fusebox <0.7 beta> is available`, body `Installing now. Fusebox restarts in a moment.` (auto) or `Open Settings › About to install it.` (manual).
-3. Install if user-initiated, or if `autoUpdate` is on **and** this build didn't fail before (`failedUpdateBuild`; a failed build is only retried via `Check for updates`).
+3. Install if user-initiated, or if `autoUpdate` is on **and** the app is in an Applications folder **and** this build didn't fail before (`failedUpdateBuild`; a failed build is only retried via `Check for updates`) **and** no dialog or sheet other than "What's new" is open (then the next check tries again; checked once more just before replacing).
 4. Install: download `Fusebox.zip.sig` first (must be HTTP 200), then the zip. Verify **Ed25519 signature** (base64 signature over the exact zip bytes, zip < 200 MB) against the public key embedded in the app: `uYp37BJBFTd9+oS28OpFCW60sRliYE4uHvyGBnCrnXU=` (32-byte raw Curve25519 signing key, base64). Unsigned/invalid → `Update isn't signed by the Fusebox maker`.
 5. Unzip to a temp folder (`ditto -x -k`), require `Fusebox.app` with the **same bundle id** (`Not a Fusebox update`), **same build number** as the tag (`Version mismatch`), and `codesign --verify --deep --strict` passes (`codesign failed`). Temp folder removed on any failure.
-6. Replace the running app bundle in place (`replaceItemAt`), remove temp folder, then spawn `/bin/sh` that waits until this PID exits and reopens the app; terminate. Settings and history stay (same bundle id/user defaults).
-7. Any failure: store `failedUpdateBuild`, state `failed(<message>)`.
+6. Back up the running app to `~/Library/Application Support/Fusebox/update-previous/Fusebox.app` (APFS clone; not possible → `Couldn't back up the current version`, nothing changes), replace the bundle in place (`replaceItemAt`), remove the temp folder, and write the marker `update-pending` in the same Application Support folder: `{"build": new, "from": old, "at": epoch}`.
+7. Spawn `/bin/sh` that waits until this PID exits and reopens the app; dismiss "What's new" and let windows with a sheet close (macOS silently refuses to quit while a sheet is open); terminate. Settings and history stay (same bundle id/user defaults).
+   - **Automatic** update: reopen in the background (`open -g`), and remember once in `quietRelaunch` whether the main window was `open` or `closed`. The next start does not activate itself, and with `closed` it opens no window. A user-initiated update, or one while Fusebox is the active app with its window open, comes to the front as usual.
+8. Failures. The `.sig` or zip did not arrive completely (error, or not HTTP 200): state `failed(<message>)`, and the next check simply tries again. Anything wrong with what did arrive (signature, unpacking, bundle id, build, codesign, backup, replacing): store `failedUpdateBuild` as well.
+
+### Rollback when an update doesn't start
+- **Confirm**: once the new build has run 3 s (main queue alive), or quits normally, it deletes the marker, `update-previous` and unpacked leftovers. A marker of another build is left alone.
+- **First layer, watchdog** in the same shell script: 20 s after reopening, if the marker is still there and no process of the app runs, verify the backup's signature, put it back, write the tag to `update-failed` and open the app.
+- **Second layer**, at launch before any UI: the marker belongs to this build. First start of this build → add `"started": true` to the marker and continue. Started before without confirming, marker older than **2 min**, backup present and signed → put the previous version back, write `update-failed`, open it, exit. A build that never started is never rolled back (the Mac may have been shut down between replacing and reopening).
+- The old version reads `update-failed` once, stores that build in `failedUpdateBuild` and (with `notify`) says `Fusebox went back to the previous version` / `The update didn't start properly. Fusebox will not try version <0.7 beta> again automatically.`
 
 ### "What's new" after an update
 - At start: compare `lastSeenBuild` with the current build, then store the current build.
-- If current > seen, AND (seen > 0 OR setup done), AND notifications on: fetch `…/releases?per_page=10`, take the release whose tag build = current build (else the newest) and send a notification: title `Fusebox updated to <0.6 beta>` (or `Fusebox updated`), body = **summary** of the notes, category `whatsnew` with action button `What's new`. Fresh installs get no announcement.
-- Summary rule: take the lines starting with `- ` or `* `; first 3 bullets, each cut at the first `:` or ` — `; joined with ` · `; max 110 chars (cut at 107 + `…`). No bullets → first line, max 110 chars. Empty → `See what's new in Settings › About.` Example: `- Docked: see what's plugged in\n- Much lighter — 5% CPU\n- Fonts: six choices` → `Docked · Much lighter · Fonts`.
-- Clicking the notification or `What's new` sets `settingsTab = about`, activates the app and opens Settings (changelog visible, installed release marked `Installed`).
+- If current > seen, AND (seen > 0 OR setup done): the build is "to announce" (`whatsNewPending`, `whatsNewSince`). Fresh installs get no announcement. Does not depend on `notify`.
+- Fetch `…/releases?per_page=30` (same filter as the changelog) and take the release whose tag build = the current build, never another one. Not published yet → try again after 2 min and with every update check, for at most **24 hours**.
+- Found → a sheet over the main window (`WhatsNewView`, 380 pt wide): app icon, `What's new`, `Fusebox <0.7 beta>`, the notes as a list (`- Title: explanation` → title + explanation; the same title twice = one heading), buttons `All changes` (Settings › About) and `Continue` (default). With the window closed it appears when the window is next opened.
 
 ### Installer (first launch from outside Applications)
 Runs before any window (`applicationWillFinishLaunching`). Does nothing if the app is already in `/Applications/` or `~/Applications/`.
@@ -5006,7 +5037,7 @@ Runs before any window (`applicationWillFinishLaunching`). Does nothing if the a
 | # | Finding in the macOS code | Product rule | Recommendation for the port |
 |---|---|---|---|
 | 1 | The Network tab shows MAC addresses: a "MAC" column (window ≥ 760 pt, hideable via `netHide` id `mac`), a "Hardware address …" line in the expanded device row, and search matches MACs (§6). | Never show MAC addresses or serials. | Do **not** show MACs. Use the MAC internally only (vendor lookup via OUI, private-address detection, device identity). Drop the column and the line; keep "Private address" as the vendor text. |
-| 2 | The Docked tab "All values" raw list for USB devices does not filter serial-number keys (§7). Bluetooth raw keys containing "address" or "serial" are dropped. | Never show serials. | Filter any key containing `serial`, `address`, `uuid`/`guid` from every raw list. |
+| 2 | The Docked raw lists drop keys containing "serial", "udid" or "ecid" and `EDID` (§7.18); Bluetooth raw keys also "address". | Never show serials. | Filter any key containing `serial`, `address`, `uuid`/`guid` from every raw list. |
 | 3 | `dockedDisplays`, `dockedWireless`, `appLanguage` are not in `Prefs.defaults` (default true / true / "" only via the view). | All settings live in one table. | Add them to the Windows settings table so export/import covers them (keep `appLanguage` local-only). |
 | 4 | `warnPing` only colours ping on Live (set in Settings › Alerts), not on the Network tab. | — | Keep as is or also apply on Network; be consistent. |
 

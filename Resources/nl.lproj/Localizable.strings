@@ -923,7 +923,6 @@
 "Runs %lld threads (tasks at the same time)." = "Draait %lld threads (taken tegelijk).";
 "Runs at %@ but can do %@. The cable, adapter or port may limit %@." = "Draait op %@ maar kan %@. De kabel, adapter of poort beperkt mogelijk %@.";
 "Runs at %@ pixels but the display has %@, so text looks soft. Check System Settings › Displays, the cable or the port." = "Draait op %@ pixels maar het beeldscherm heeft er %@, dus tekst oogt wazig. Controleer Systeeminstellingen › Beeldschermen, de kabel of de poort.";
-"Runs at USB 2 speed, but it can do USB 3. Try another cable or port." = "Draait op USB 2-snelheid, maar kan USB 3. Probeer een andere kabel of poort.";
 "Runs slower than the port, cable and device allow. Try another cable." = "Draait langzamer dan poort, kabel en apparaat toelaten. Probeer een andere kabel.";
 "Safari has been using %lld%% processor for %lld min" = "Safari gebruikt al %2$lld min %1$lld%% processor";
 "Same kind at most once every %lld min" = "Zelfde soort hoogstens eens per %lld min";
@@ -1983,3 +1982,9 @@
 "The network changed during the test, so there is no result." = "Het netwerk veranderde tijdens de test, dus er is geen uitslag.";
 "The test server refused the test or gave no usable answer. Try again later." = "De testserver weigerde de test of gaf geen bruikbaar antwoord. Probeer het later opnieuw.";
 "Can't find \"%@\", the server to measure to: check its name in Settings" = "Kan \"%@\" niet vinden, de server waarnaar gemeten wordt: controleer de naam in Instellingen";
+"plugged in" = "aangesloten";
+"Runs at USB 2 speed. If this drive supports USB 3, try another cable or port." = "Draait op USB 2-snelheid. Kan deze schijf USB 3, probeer dan een andere kabel of poort.";
+"Bluetooth is off. Turn it on to listen." = "Bluetooth staat uit. Zet het aan om te luisteren.";
+"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Eén korte verbinding met deze server elke 10 s, poort 443. Fusebox kijkt ook bij GitHub of er updates zijn.";
+"Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them." = "Uit: Fusebox meet je internet niet. Het kijkt nog wel bij GitHub of er updates zijn; een snelheidstest of je openbare IP opvragen gebeurt alleen als je het zelf start.";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means Fusebox doesn't measure your internet." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Uit betekent dat Fusebox je internet niet meet.";

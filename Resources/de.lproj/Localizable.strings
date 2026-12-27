@@ -923,7 +923,6 @@
 "Runs %lld threads (tasks at the same time)." = "Führt %lld Threads aus (Aufgaben gleichzeitig).";
 "Runs at %@ but can do %@. The cable, adapter or port may limit %@." = "Läuft mit %@, kann aber %@. Kabel, Adapter oder Anschluss bremsen %@ womöglich.";
 "Runs at %@ pixels but the display has %@, so text looks soft. Check System Settings › Displays, the cable or the port." = "Läuft mit %@ Pixeln, das Display hat aber %@, daher wirkt Text unscharf. Prüfe Systemeinstellungen › Displays, das Kabel oder den Anschluss.";
-"Runs at USB 2 speed, but it can do USB 3. Try another cable or port." = "Läuft mit USB-2-Geschwindigkeit, kann aber USB 3. Versuch ein anderes Kabel oder einen anderen Anschluss.";
 "Runs slower than the port, cable and device allow. Try another cable." = "Läuft langsamer, als Anschluss, Kabel und Gerät erlauben. Versuch ein anderes Kabel.";
 "Safari has been using %lld%% processor for %lld min" = "Safari nutzt seit %2$lld Min. %1$lld %% Prozessor";
 "Same kind at most once every %lld min" = "Gleiche Art höchstens alle %lld Min.";
@@ -1983,3 +1982,9 @@
 "The network changed during the test, so there is no result." = "Das Netzwerk hat sich während des Tests geändert, daher gibt es kein Ergebnis.";
 "The test server refused the test or gave no usable answer. Try again later." = "Der Testserver hat den Test abgelehnt oder keine brauchbare Antwort gegeben. Versuche es später erneut.";
 "Can't find \"%@\", the server to measure to: check its name in Settings" = "\"%@\", der Server für die Messung, wurde nicht gefunden: Prüfe den Namen in den Einstellungen";
+"plugged in" = "angeschlossen";
+"Runs at USB 2 speed. If this drive supports USB 3, try another cable or port." = "Läuft mit USB-2-Geschwindigkeit. Falls dieses Laufwerk USB 3 kann, versuch ein anderes Kabel oder einen anderen Anschluss.";
+"Bluetooth is off. Turn it on to listen." = "Bluetooth ist aus. Schalte es ein, um zu lauschen.";
+"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Alle 10 s eine kurze Verbindung zu diesem Server, Port 443. Außerdem sucht Fusebox bei GitHub nach Updates.";
+"Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them." = "Aus: Fusebox misst dein Internet nicht. Es sucht weiterhin bei GitHub nach Updates; Geschwindigkeitstests und die Abfrage der öffentlichen IP laufen nur, wenn du sie startest.";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means Fusebox doesn't measure your internet." = "Alle 10 Sekunden baut Fusebox eine winzige Verbindung zu 1.1.1.1 auf, um die Zeit zu messen. Nichts über dich wird gesendet. Aus heißt: Fusebox misst dein Internet nicht.";

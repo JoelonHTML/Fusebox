@@ -13,10 +13,12 @@
 **Easiest (no security warning):** open **Terminal** and paste this one line, then press Return:
 
 ```bash
-curl -sL https://github.com/JoelonHTML/Fusebox/releases/latest/download/Fusebox.zip -o /tmp/Fusebox.zip && mkdir -p ~/Applications && ditto -x -k /tmp/Fusebox.zip ~/Applications && open ~/Applications/Fusebox.app
+curl -fsSL https://github.com/JoelonHTML/Fusebox/releases/latest/download/Fusebox.zip -o /tmp/Fusebox.zip && rm -rf ~/Applications/Fusebox.app && mkdir -p ~/Applications && ditto -x -k /tmp/Fusebox.zip ~/Applications && open ~/Applications/Fusebox.app
 ```
 
-It downloads the latest Fusebox into your Applications folder and opens it. A short setup follows: one question per step (style, what to show, menu bar, notifications…). You can change everything later in Settings.
+This is for a first install: Fusebox updates itself afterwards. If you do run it again, quit Fusebox first.
+
+It downloads the latest Fusebox into the Applications folder in your home folder and opens it. A short setup follows: one question per step (style, what to show, menu bar, notifications…). You can change everything later in Settings.
 
 **Or by hand (download from the Releases page):**
 
@@ -38,4 +40,4 @@ Fusebox updates itself: it checks GitHub every 15 minutes, installs new versions
 - **Fans** (MacBook Pro, Mac Studio, Mac mini): live fan speed, and in Settings › Fans your own fan curve. Control needs a small helper that asks for your password once; Fusebox never runs fans slower than macOS's minimum.
 - **Settings (gear):** style, font, which measurements you see and in what order, graphs, menu bar, notifications and a keyboard shortcut (⌃⌥⌘F) to show or hide Fusebox.
 
-Measurements are saved in `Documents/Fusebox` as CSV (one small file per day; open the folder via Settings → Privacy). Nothing goes to the internet, except a short connection to measure latency (ms), checking GitHub for updates, and a speed test only when you start one. You choose the latency address yourself in Settings.
+Measurements are saved in `Documents/Fusebox` as CSV (one small file per day; open the folder via Settings → Privacy). Nothing goes to the internet, except a short connection to measure latency (ms), checking GitHub for updates, and only when you ask for it: a speed test (Cloudflare, Apple) and your public IP address and provider (Cloudflare, RIPE). You choose the latency address yourself in Settings.

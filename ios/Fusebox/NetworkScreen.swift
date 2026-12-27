@@ -35,7 +35,7 @@ struct NetworkScreen: View {
         // Alleen stoppen op de achtergrond: een iOS-vraag (zoals "Lokaal netwerk toestaan?") of het bedieningspaneel maakt de app
         // even inactief, en dan moet de scan gewoon doorlopen
         .onChange(of: phase) { if visible { if phase == .active { start() } else if phase == .background { stop() } } }
-        .onChange(of: pingHost) { if visible { stats.start() } }
+        .onChange(of: pingHost) { if visible { stats.restartSoon() } }
         // Wifi ↔ mobiel, of het netwerk valt weg: opnieuw meten op de nieuwe verbinding
         .onReceive(NotificationCenter.default.publisher(for: NetPath.changed).debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in
             guard visible, phase == .active, started else { return }

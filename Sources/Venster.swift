@@ -200,6 +200,7 @@ struct RootView: View {
         .tint(theme.accent)
         .environment(\.theme, theme)
         .environment(\.onScreen, onScreen && !low)
+        .environment(\.windowVisible, onScreen)
         .onReceive(NotificationCenter.default.publisher(for: LowImpact.changed)) { _ in low = LowImpact.on }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in
             guard let w = window, n.object as? NSWindow === w else { return }

@@ -96,8 +96,9 @@ struct MeterkastApp: App {
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .windowBackgroundDragBehavior(.enabled)
         .defaultSize(width: 300, height: 340)
-        // Altijd openen bij de start (ook als het venster de vorige keer dicht was); grootte/plek regelt RootView zelf
-        .defaultLaunchBehavior(.presented)
+        // Altijd openen bij de start (ook als het venster de vorige keer dicht was); grootte/plek regelt RootView zelf.
+        // Behalve na een automatische update terwijl het venster dicht was: dan blijft het dicht.
+        .defaultLaunchBehavior(Updater.quietStart == "closed" ? .suppressed : .presented)
         .restorationBehavior(.disabled)
 
         Settings { SettingsView().environmentObject(meter) }
@@ -144,9 +145,10 @@ struct MeterkastApp: App {
         LaunchOnce.launched = Date()
         if CommandLine.arguments.contains("--check-docked") { PortReader.check(); return }   // scripts/check-docked.sh: alleen lezen, geen venster
         guard CommandLine.arguments.contains("--selftest") else {
+            Updater.takeQuietStart()
             Updater.rollBackIfNeverConfirmed()   // update die nooit goed startte: vorige versie terug, vóór er iets van UI is
             NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { Prefs.applyDock() }
+                MainActor.assumeIsolated { Prefs.applyDock(activate: Updater.quietStart == nil) }
             }
             MeterkastApp.main()
             return

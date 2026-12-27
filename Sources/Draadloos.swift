@@ -327,6 +327,7 @@ final class WirelessWatcher: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.readBT(); self?.readRate() }
         }
+        timer?.tolerance = 0.3
     }
 
     func stop() {

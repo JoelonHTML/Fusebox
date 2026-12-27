@@ -480,6 +480,15 @@ final class InternetStats: ObservableObject {
     func unwatch() { path?.cancel(); path = nil; recheck?.cancel(); recheck = nil }
     #endif
 
+    /// Ander adres getypt in Instellingen: pas meten als het typen even stil is, dus geen DNS-vragen en pings voor halve namen.
+    func restartSoon() {
+        task?.cancel()
+        task = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { self?.start() }
+        }
+    }
+
     private func liveTick(router: UInt32?, target: UInt32?, viaTCP: Bool) async {
         #if os(macOS)
         // CoreWLAN kost 10-20 ms: niet op de main thread. Lukt het een keer niet, dan blijft de vorige waarde staan.
