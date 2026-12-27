@@ -17,27 +17,76 @@ final class BrightnessMenu: NSObject {
 
     final class Screen {
         let id: CGDirectDisplayID, kind: Kind, key: String, name: String
-        var own: Int
-        var port: DDC.Port?
+        var own: Double          // niet afgerond: anders verliest een scherm bij elk sleepstapje een procent
+        var port: DDC.Port?      // nil bij .ddc = poort nog niet terug na aansluiten of wakker worden
+        let ddcMax: Int
         var overlay: NSWindow?
         weak var slider: NSSlider?
         weak var valueLabel: NSTextField?
-        init(id: CGDirectDisplayID, kind: Kind, key: String, name: String, own: Int, port: DDC.Port?) {
-            self.id = id; self.kind = kind; self.key = key; self.name = name; self.own = own; self.port = port
+        init(id: CGDirectDisplayID, kind: Kind, key: String, name: String, own: Double, port: DDC.Port? = nil, ddcMax: Int = 100) {
+            self.id = id; self.kind = kind; self.key = key; self.name = name; self.own = own; self.port = port; self.ddcMax = ddcMax
+        }
+    }
+
+    /// Het rekenwerk van "Alle schermen": eigen stand per scherm × alle / 100.
+    struct Levels {
+        var master: Int, own: [Double]
+        func actual(_ i: Int) -> Double { own[i] * Double(master) / 100 }
+
+        /// Scherm `i` op `v`%. Hoger dan "Alle schermen": die gaat mee omhoog, de andere schermen houden hun echte helderheid.
+        mutating func set(_ i: Int, _ v: Int) {
+            if v > master {
+                for o in own.indices where o != i { own[o] = min(100, actual(o) * 100 / Double(v)) }
+                master = v; own[i] = 100
+            } else if master > 0 { own[i] = Double(v) * 100 / Double(master) }
+        }
+
+        /// Het scherm zelf staat op `read`% (helderheidstoetsen, knop op de monitor). Tot 2% verschil is afronding, en onder de
+        /// ondergrens `low` zegt de gelezen stand niets over de eigen stand: dan blijft alles zoals het was.
+        mutating func sync(_ i: Int, read: Int, low: Int) -> Bool {
+            guard abs(Double(read) - max(actual(i), Double(low))) > 2.5 else { return false }
+            set(i, read)
+            return true
+        }
+
+        static func selfTest() {
+            for step in [1, 3, 7] {
+                var l = Levels(master: 50, own: [100, 60])
+                for v in stride(from: 50, through: 100, by: step) { l.set(0, v) }
+                precondition(abs(l.actual(1) - 30) < 0.001 && l.own[0] == 100, "ander scherm houdt zijn helderheid")
+            }
+            var l = Levels(master: 0, own: [80, 50])
+            l.set(0, 0)
+            precondition(!l.sync(0, read: 5, low: 5) && l.own == [80, 50], "ondergrens verandert de verhouding niet")
+            l.master = 100
+            precondition(!l.sync(0, read: 79, low: 5) && l.sync(0, read: 40, low: 5) && l.own == [40, 50], "toetsen: lager")
+            l.master = 50
+            precondition(l.sync(0, read: 80, low: 5) && l.master == 80 && l.actual(0) == 80 && abs(l.actual(1) - 25) < 0.001, "toetsen: hoger dan alle schermen")
         }
     }
 
     private var item: NSStatusItem?
     private var screens: [Screen] = []
     private var building = false, pending = false
-    private var lastStyle = "", lastMin = 0
+    private var lastLook = "", lastMin = 0
+    private var menuOpen = false, menuStale = false
+    private var edits = 0   // telt elke beweging aan een regelaar: een stand die daarvoor gelezen is, telt niet meer
     private let ddcQueue = DispatchQueue(label: "fusebox.ddc", qos: .userInitiated)
     private var ddcWanted: [String: Int] = [:]   // laatste gevraagde DDC-stand per scherm (oudere opdrachten vervallen)
+    /// Monitors die deze sessie via DDC antwoordden. Zwijgt er één even (na slaap, of kort losgekoppeld), dan niet meteen dimmen.
+    private struct Known { let max: Int; var own: Double; var missed: Date? }
+    private var ddcKnown: [String: Known] = [:]
+    /// Schermen opnieuw gezocht: Instellingen › Helderheid ververst zijn lijst.
+    static let screensChanged = Notification.Name("fusebox.brightnessScreens")
 
     private var d: UserDefaults { .standard }
     private var master: Int { get { d.object(forKey: "brightMaster") as? Int ?? 100 } set { d.set(newValue, forKey: "brightMaster") } }
     private var minLevel: Int { max(1, min(d.object(forKey: "brightMin") as? Int ?? 5, 50)) }
     private var style: String { d.string(forKey: "brightStyle") ?? "fusebox" }
+    /// Waar het uiterlijk van het menu van afhangt. Alleen teksten vergelijken: dit loopt bij elke opgeslagen instelling.
+    private var look: String {
+        ([style, "\(minLevel)"] + (style == "fusebox" ? ["theme", "accent", "font"].map { d.string(forKey: $0) ?? "" } : [])).joined(separator: "|")
+    }
 
     // MARK: Aan/uit
 
@@ -55,17 +104,26 @@ final class BrightnessMenu: NSObject {
     func apply() {
         let on = d.object(forKey: "brightnessMenu") as? Bool ?? true
         if !on {
-            if let item { NSStatusBar.system.removeStatusItem(item); self.item = nil }
+            guard let item else { return }
+            NSStatusBar.system.removeStatusItem(item); self.item = nil
+            menuOpen = false; menuStale = false
             screens.forEach { $0.overlay?.orderOut(nil) }   // dimmen weg: anders blijft een scherm donker zonder regelaar
-            screens = []
+            screens = []; ddcKnown = [:]
+            NotificationCenter.default.post(name: Self.screensChanged, object: nil)
             return
         }
         if item == nil {
             let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             i.button?.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: L("Brightness"))
             item = i
+            lastMin = minLevel
             rebuild()
-        } else if style != lastStyle || minLevel != lastMin {
+        } else if look != lastLook {
+            if minLevel != lastMin {   // andere ondergrens: schermen die daar tegenaan zitten meteen bijstellen
+                let edge = Double(max(minLevel, lastMin))
+                lastMin = minLevel
+                for s in screens where actual(s) < edge { set(s, final: true) }
+            }
             menu()
         }
     }
@@ -83,91 +141,142 @@ final class BrightnessMenu: NSObject {
         if building { pending = true; return }
         building = true
         let ids = Self.activeDisplays(), forced = d.dictionary(forKey: "brightMethod") as? [String: String] ?? [:]
-        let keys = Dictionary(uniqueKeysWithValues: ids.map { ($0, Self.key($0)) })
+        // Twee dezelfde monitors zonder (of met hetzelfde) serienummer: de tweede krijgt "#2", anders delen ze één stand
+        var keys: [CGDirectDisplayID: String] = [:], seen: [String: Int] = [:]
+        for id in ids.sorted() {
+            let k = Self.key(id)
+            seen[k, default: 0] += 1
+            keys[id] = seen[k] == 1 ? k : "\(k)#\(seen[k] ?? 0)"
+        }
+        let names = keys, started = edits
         ddcQueue.async {
             let ports = DDC.ports(), externals = ids.filter { CGDisplayIsBuiltin($0) == 0 }
-            var found: [CGDirectDisplayID: (port: DDC.Port, pct: Int)] = [:]
-            for id in externals where forced[keys[id] ?? ""] != "overlay" {
-                if let p = DDC.port(for: id, in: ports, externals: externals), let r = DDC.read(p) { found[id] = (p, r.current * 100 / max(r.max, 1)) }
+            var found: [CGDirectDisplayID: Found] = [:]
+            for id in externals where forced[names[id] ?? ""] != "overlay" {
+                if let p = DDC.port(for: id, in: ports, externals: externals) { found[id] = Found(port: p, read: DDC.read(p)) }
             }
             let result = found
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(ids, keys: keys, ddc: result, forced: forced) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(ids, keys: names, ddc: result, forced: forced, started: started) } }
         }
     }
 
-    private func finish(_ ids: [CGDirectDisplayID], keys: [CGDirectDisplayID: String], ddc: [CGDirectDisplayID: (port: DDC.Port, pct: Int)], forced: [String: String]) {
+    private struct Found { let port: DDC.Port; let read: (current: Int, max: Int)? }
+
+    private func finish(_ ids: [CGDirectDisplayID], keys: [CGDirectDisplayID: String], ddc: [CGDirectDisplayID: Found], forced: [String: String], started: Int) {
         building = false
         defer { if pending { pending = false; rebuild() } }
         guard item != nil else { return }
         let saved = d.dictionary(forKey: "brightOwn") as? [String: Int] ?? [:]
-        let previous = Dictionary(screens.map { ($0.key, $0.own) }, uniquingKeysWith: { a, _ in a })
+        let before = Dictionary(screens.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        for s in screens where s.kind == .ddc { ddcKnown[s.key]?.own = s.own }
+        for k in ddcKnown.keys where !keys.values.contains(k) { ddcKnown[k]?.missed = nil }
         // Bestaande dimlagen hergebruiken: weghalen en opnieuw maken laat het scherm even fel oplichten (knipperen)
         var spare = Dictionary(screens.compactMap { s in s.overlay.map { (s.key, $0) } }, uniquingKeysWith: { a, _ in a })
-        let m = max(master, 1)
-        // Echte helderheid (MacBook, DDC) lezen we van het scherm zelf; de eigen stand is dat gedeeld door "alle schermen"
-        func own(fromActual a: Int) -> Int { min(100, a * 100 / m) }
-        screens = ids.map { id in
-            let key = keys[id] ?? "\(id)", name = Self.name(id)
-            if forced[key] != "overlay", CGDisplayIsBuiltin(id) != 0, let v = Brightness.builtin(now: Date.distantFuture) {   // vers lezen
-                return Screen(id: id, kind: .builtin, key: key, name: name, own: previous[key] ?? own(fromActual: Int(v.rounded())), port: nil)
+        // Echte helderheid (MacBook, DDC) lezen we van het scherm zelf. Een eigen stand gaat alleen mee bij dezelfde methode:
+        // de stand van een dimlaag zegt niets over de monitor zelf, en andersom.
+        var reads: [Int: Int] = [:], retry = false
+        screens = ids.enumerated().map { i, id in
+            let key = keys[id] ?? "\(id)", name = Self.name(id), old = before[key]
+            if forced[key] == "overlay" {
+                ddcKnown[key] = nil
+            } else if CGDisplayIsBuiltin(id) != 0 {
+                if let v = Brightness.readBuiltin() {
+                    reads[i] = Int(v.rounded())
+                    return Screen(id: id, kind: .builtin, key: key, name: name, own: old?.kind == .builtin ? old?.own ?? 100 : 100)
+                }
+            } else if let x = ddc[id], let r = x.read {
+                let own = old?.kind == .overlay ? 100 : old?.own ?? ddcKnown[key]?.own ?? 100
+                reads[i] = DDC.percent(r.current, max: r.max)
+                ddcKnown[key] = Known(max: r.max, own: own)
+                return Screen(id: id, kind: .ddc, key: key, name: name, own: own, port: x.port, ddcMax: r.max)
+            } else if let k = ddcKnown[key] {
+                // Antwoordt even niet: DDC houden. Ook geen poort: na 3 s nog één keer kijken, dan pas dimmen.
+                let port = ddc[id]?.port
+                if port == nil, k.missed == nil { ddcKnown[key]?.missed = Date(); retry = true }
+                if port != nil || k.missed.map({ Date().timeIntervalSince($0) < 2.5 }) ?? true {
+                    return Screen(id: id, kind: .ddc, key: key, name: name, own: k.own, port: port, ddcMax: k.max)
+                }
+                ddcKnown[key] = nil
             }
-            if let x = ddc[id] { return Screen(id: id, kind: .ddc, key: key, name: name, own: previous[key] ?? own(fromActual: x.pct), port: x.port) }
-            let s = Screen(id: id, kind: .overlay, key: key, name: name, own: previous[key] ?? saved[key] ?? 100, port: nil)
-            let dark = Self.darkness(s.own * m / 100)
-            if let w = spare.removeValue(forKey: key), let frame = Self.screen(id)?.frame {
+            // Van DDC naar dimmen: de monitor houdt zijn eigen (lage) stand, dus de laag begint doorzichtig, ook als "Alle schermen" laag staat
+            if old?.kind == .ddc { reads[i] = 100 }
+            return Screen(id: id, kind: .overlay, key: key, name: name, own: old?.kind == .overlay ? old?.own ?? 100 : Double(saved[key] ?? 100))
+        }
+        // Staat het menu open, dan blijft het oude staan tot het sluit: die regelaars moeten blijven werken
+        for s in screens { s.slider = before[s.key]?.slider; s.valueLabel = before[s.key]?.valueLabel }
+        // Tijdens het zoeken aan een regelaar gezeten: de gelezen stand is dan oud, behalve voor een nieuw scherm
+        sync(reads.filter { edits == started || before[screens[$0.key].key]?.kind != screens[$0.key].kind })
+        for s in screens where s.kind == .overlay {
+            let dark = Self.darkness(max(shown(s), minLevel))
+            if let w = spare.removeValue(forKey: s.key), let frame = Self.screen(s.id)?.frame {
                 w.setFrame(frame, display: false); w.alphaValue = dark; s.overlay = w
             } else {
-                s.overlay = Self.overlayWindow(id, alpha: dark)   // meteen op de juiste donkerte, niet eerst doorzichtig
+                s.overlay = Self.overlayWindow(s.id, alpha: dark)   // meteen op de juiste donkerte, niet eerst doorzichtig
             }
-            return s
         }
         spare.values.forEach { $0.orderOut(nil) }   // scherm weg (of nu DDC): die laag mag weg
         menu()
+        NotificationCenter.default.post(name: Self.screensChanged, object: nil)
+        if retry { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.rebuild() } }
     }
 
     // MARK: Toepassen
 
-    private func actual(_ s: Screen) -> Int { s.own * master / 100 }
+    private func actual(_ s: Screen) -> Double { s.own * Double(master) / 100 }
+    private func shown(_ s: Screen) -> Int { Int(actual(s).rounded()) }
+
+    private func levels<T>(_ change: (inout Levels) -> T) -> T {
+        var l = Levels(master: master, own: screens.map(\.own))
+        let r = change(&l)
+        for (s, own) in zip(screens, l.own) { s.own = own }
+        if l.master != master { master = l.master }
+        return r
+    }
+
+    /// Standen die van de schermen zelf gelezen zijn (index → %) overnemen.
+    private func sync(_ reads: [Int: Int]) {
+        let low = minLevel
+        let changed = levels { l in reads.sorted { $0.key < $1.key }.filter { l.sync($0.key, read: $0.value, low: low) } }
+        guard !changed.isEmpty else { return }
+        save()
+        masterSlider?.integerValue = master; masterLabel?.stringValue = "\(master)%"
+        for s in screens { s.slider?.integerValue = shown(s); s.valueLabel?.stringValue = "\(shown(s))%" }
+    }
 
     /// `final`: losgelaten (DDC pas dan: een opdracht duurt ~100 ms). MacBook en dimmen volgen ook tijdens het slepen.
     private func set(_ s: Screen, final: Bool) {
-        let v = actual(s)
+        let v = shown(s)
+        s.valueLabel?.stringValue = "\(v)%"
         switch s.kind {
         case .builtin: Self.setBuiltin(s.id, max(v, minLevel))
-        case .overlay: s.overlay?.alphaValue = Self.darkness(v)
+        case .overlay: s.overlay?.alphaValue = Self.darkness(max(v, minLevel))
         case .ddc:
             guard final, let port = s.port else { return }
-            let key = s.key, target = max(v, minLevel)
+            let key = s.key, target = max(v, minLevel), raw = DDC.raw(target, max: s.ddcMax)
             ddcWanted[key] = target
             ddcQueue.async {
                 let still = DispatchQueue.main.sync { MainActor.assumeIsolated { BrightnessMenu.shared.ddcWanted[key] == target } }
-                if still { DDC.write(port, value: target) }
+                if still { DDC.write(port, value: raw) }
             }
         }
-        s.valueLabel?.stringValue = "\(v)%"
     }
 
     private func save() {
-        d.set(Dictionary(screens.filter { $0.kind == .overlay }.map { ($0.key, $0.own) }, uniquingKeysWith: { a, _ in a })
+        d.set(Dictionary(screens.filter { $0.kind == .overlay }.map { ($0.key, Int($0.own.rounded())) }, uniquingKeysWith: { a, _ in a })
                 .merging(d.dictionary(forKey: "brightOwn") as? [String: Int] ?? [:]) { new, _ in new }, forKey: "brightOwn")
     }
 
     @objc private func changed(_ slider: NSSlider) {
         let v = slider.integerValue, final = NSApp.currentEvent?.type != .leftMouseDragged
-        if slider.tag == -1 {
+        edits += 1
+        // Op de regelaar zelf zoeken: een nog open menu kan van vóór een schermwissel zijn
+        if slider === masterSlider {
             master = v
-            screens.forEach { set($0, final: final); $0.slider?.integerValue = actual($0) }   // schermregelaars bewegen mee
-        } else if screens.indices.contains(slider.tag) {
-            let s = screens[slider.tag]
-            if v <= master, master > 0 {
-                s.own = v * 100 / master
-            } else {
-                // Hoger dan "Alle schermen": die gaat mee omhoog, de andere schermen houden hun echte helderheid
-                for o in screens where o !== s { o.own = min(100, actual(o) * 100 / max(v, 1)) }
-                master = v; s.own = 100
-                masterSlider?.integerValue = v
-            }
-            set(s, final: final)
+            screens.forEach { set($0, final: final); $0.slider?.integerValue = shown($0) }   // schermregelaars bewegen mee
+        } else if let i = screens.firstIndex(where: { $0.slider === slider }) {
+            levels { $0.set(i, v) }
+            masterSlider?.integerValue = master
+            set(screens[i], final: final)
         }
         masterLabel?.stringValue = "\(master)%"
         if final { save() }
@@ -180,18 +289,19 @@ final class BrightnessMenu: NSObject {
 
     private func menu() {
         guard let item else { return }
-        lastStyle = style; lastMin = minLevel
+        if menuOpen { menuStale = true; return }   // niet onder je muis vervangen: na het sluiten
+        lastLook = look
         actions = [:]
         let m = NSMenu()
-        let (top, ms, label) = row(L("All screens"), value: master, tag: -1, bold: true, method: nil)
+        m.delegate = self
+        let (top, ms, label) = row(L("All screens"), value: master, bold: true, method: nil)
         masterLabel = label; masterSlider = ms
         m.addItem(top)
         m.addItem(.separator())
-        for (i, s) in screens.enumerated() {
+        for s in screens {
             let method = Self.method(s.kind)
-            let (mi, slider, label) = row(s.kind == .builtin ? "MacBook" : s.name, value: actual(s), tag: i, bold: false, method: method)   // regelaar = echte helderheid
+            let (mi, slider, label) = row(s.kind == .builtin ? "MacBook" : s.name, value: shown(s), bold: false, method: method)   // regelaar = echte helderheid
             s.slider = slider; s.valueLabel = label
-            label.stringValue = "\(actual(s))%"
             m.addItem(mi)
         }
         m.addItem(.separator())
@@ -243,11 +353,7 @@ final class BrightnessMenu: NSObject {
         m.addItem(.separator())
         m.addItem(action(L("Find screens again")) { BrightnessMenu.shared.rebuild() })
         m.addItem(action(L("Hide from menu bar")) { UserDefaults.standard.set(false, forKey: "brightnessMenu") })
-        m.addItem(action(L("More settings…")) {
-            UserDefaults.standard.set("brightness", forKey: "settingsTab")
-            NSApp.activate()
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        })
+        m.addItem(action(L("More settings…")) { Hotkey.openSettings(.brightness) })
         return m
     }
 
@@ -268,19 +374,25 @@ final class BrightnessMenu: NSObject {
     @objc private func runAction(_ i: NSMenuItem) { actions[i.tag]?() }
 
     /// Eén regel: naam (+ methode klein), percentage rechts, regelaar eronder. Fusebox-stijl: kleur en lettertype van je stijl.
-    private func row(_ title: String, value: Int, tag: Int, bold: Bool, method: String?) -> (NSMenuItem, NSSlider, NSTextField) {
+    private func row(_ title: String, value: Int, bold: Bool, method: String?) -> (NSMenuItem, NSSlider, NSTextField) {
         let fusebox = style == "fusebox"
         let theme = Theme.resolved(d.string(forKey: "theme") ?? "instrument")
         let size = NSFont.systemFontSize
         func font(_ weight: NSFont.Weight, _ s: CGFloat) -> NSFont {
             let base = NSFont.systemFont(ofSize: s, weight: weight)
             guard fusebox else { return base }
-            switch theme.design {
-            case .monospaced: return .monospacedSystemFont(ofSize: s, weight: weight)
-            case .rounded: return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: s) } ?? base
-            case .serif: return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: s) } ?? base
-            default: return base
+            let design: NSFontDescriptor.SystemDesign
+            switch theme.font {   // zelfde keuzes als AppFont.font
+            case .style: design = theme.design == .monospaced ? .monospaced : theme.design == .rounded ? .rounded : theme.design == .serif ? .serif : .default
+            case .sfPro: design = .default
+            case .rounded: design = .rounded
+            case .mono: design = .monospaced
+            case .serif: design = .serif
+            case .montserrat, .ubuntu:
+                let w = weight == .semibold ? 8 : weight == .medium ? 6 : 5   // schaal van NSFontManager: 5 = gewoon
+                return NSFontManager.shared.font(withFamily: theme.font == .ubuntu ? "Ubuntu" : "Montserrat", traits: [], weight: w, size: s) ?? base
             }
+            return base.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: s) } ?? base
         }
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 50))
         let name = NSTextField(labelWithString: title)
@@ -304,7 +416,6 @@ final class BrightnessMenu: NSObject {
         view.addSubview(pct)
         let slider = NSSlider(value: Double(value), minValue: 0, maxValue: 100, target: self, action: #selector(changed(_:)))
         slider.frame = NSRect(x: 16, y: 4, width: 248, height: 20)
-        slider.tag = tag
         slider.isContinuous = true
         if fusebox { slider.trackFillColor = NSColor(theme.accent) }
         view.addSubview(slider)
@@ -365,7 +476,10 @@ final class BrightnessMenu: NSObject {
 
     static func overlayWindow(_ id: CGDirectDisplayID, alpha: CGFloat) -> NSWindow? {
         guard let screen = screen(id) else { return nil }
-        let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        // Een NSPanel telt niet mee als "laatste venster": Fusebox stopt dan nog gewoon met "Keep measuring" uit
+        let w = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.hidesOnDeactivate = false
+        w.canHide = false   // Fusebox verbergen (sneltoets, ⌘H) mag het scherm niet ineens fel maken
         w.setFrame(screen.frame, display: false)
         w.backgroundColor = .black
         w.isOpaque = false
@@ -378,5 +492,35 @@ final class BrightnessMenu: NSObject {
         w.alphaValue = alpha
         w.orderFrontRegardless()
         return w
+    }
+}
+
+// MARK: - Menu open: de echte stand tonen (helderheidstoetsen, automatische helderheid, knop op de monitor)
+
+extension BrightnessMenu: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) {
+        menuOpen = true
+        if let i = screens.firstIndex(where: { $0.kind == .builtin }), let v = Brightness.readBuiltin() { sync([i: Int(v.rounded())]) }
+        let ask = screens.compactMap { s in s.kind == .ddc ? s.port.map { (key: s.key, port: $0) } : nil }, started = edits
+        guard !ask.isEmpty else { return }
+        ddcQueue.async {
+            var read: [String: Int] = [:]
+            for a in ask { read[a.key] = DDC.read(a.port).map { DDC.percent($0.current, max: $0.max) } }
+            let result = read
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard self.edits == started else { return }   // intussen zelf geschoven: niet overschrijven
+                    self.sync(Dictionary(uniqueKeysWithValues: self.screens.indices.compactMap { i in
+                        self.screens[i].kind == .ddc ? result[self.screens[i].key].map { (i, $0) } : nil
+                    }))
+                }
+            }
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
+        // Een slag later: de actie van het gekozen menu-item komt pas na het sluiten
+        DispatchQueue.main.async { MainActor.assumeIsolated { if self.menuStale, !self.menuOpen { self.menuStale = false; self.menu() } } }
     }
 }

@@ -16,6 +16,7 @@ struct NetworkView: View {
     @StateObject private var scanner = NetScanner()
     @Environment(\.theme) private var theme
     @AppStorage("notifyNewDevice") private var notifyNew = false
+    @AppStorage("notify") private var notify = true
     @AppStorage("netAutoScan") private var autoScan = true
     @AppStorage("netHide") private var hide = ""   // kolommen die uit staan: mac, vendor, kind
     @State private var sort = NetColumn.ip
@@ -128,7 +129,7 @@ struct NetworkView: View {
                     .foregroundStyle(notifyNew ? theme.accent : theme.secondary).frame(width: 22, height: 20).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(notifyNew ? "Notifying you when a new device shows up (while Fusebox scans). Click to turn off."
+            .help(notifyNew && !notify ? "Notifications are off in Settings › Notifications." : notifyNew ? "Notifying you when a new device shows up (while Fusebox scans). Click to turn off."
                   : "Get a notification when a new device shows up on your network (while this page scans)")
             Button { if scanner.scanStart == nil { scanner.scan() } else { scanner.stop() } } label: {
                 NetPill(title: scanner.scanStart == nil ? L("Scan") : L("Stop"), icon: scanner.scanStart == nil ? "arrow.clockwise" : "stop.fill", onPage: true)
@@ -962,7 +963,7 @@ final class NetScanner: ObservableObject {
         }
         store.save()
         // Melding alleen als het aan staat en dit niet de allereerste scan is (dan is alles "nieuw")
-        if UserDefaults.standard.bool(forKey: "notifyNewDevice"), store.created < now.addingTimeInterval(-60) {
+        if UserDefaults.standard.bool(forKey: "notify"), UserDefaults.standard.bool(forKey: "notifyNewDevice"), store.created < now.addingTimeInterval(-60) {
             for d in fresh.prefix(3) {
                 Notify.send(title: L("New device on your network"), body: "\(d.name) · \(ipString(d.ip))" + (d.vendor == "–" ? "" : " · \(d.vendorTitle)"))
             }

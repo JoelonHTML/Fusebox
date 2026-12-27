@@ -419,7 +419,6 @@
 "Earbuds" = "Oordopjes";
 "Energy" = "Energie";
 "Esc cancels, ⌫ turns it off. Use ⌘, ⌥ or ⌃." = "Esc annuleert, ⌫ zet hem uit. Gebruik ⌘, ⌥ of ⌃.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Uit betekent helemaal geen internetverbindingen.";
 "Every process is listed." = "Elk proces wordt getoond.";
 "Everything is back to default" = "Alles staat weer op standaard";
 "Everything stays on your Mac." = "Alles blijft op je Mac.";
@@ -771,8 +770,6 @@
 "Number changes" = "Wijzigende getallen";
 "OK" = "OK";
 "Off" = "Uit";
-"Off: Fusebox makes no internet connections" = "Uit: Fusebox maakt geen internetverbindingen";
-"Off: Fusebox makes no internet connections at all." = "Uit: Fusebox maakt helemaal geen internetverbindingen.";
 "Off: Fusebox only looks for devices on your network when you press Scan." = "Uit: Fusebox zoekt alleen naar apparaten op je netwerk als je op Scan drukt.";
 "Offered profiles" = "Aangeboden profielen";
 "Offers" = "Biedt";
@@ -782,7 +779,6 @@
 "On, to %@" = "Aan, naar %@";
 "One app hogging" = "Eén app slokt alles op";
 "One line at the bottom, like \"USB-C 2 · USB-C 3 · empty\"." = "Eén regel onderaan, zoals \"USB-C 2 · USB-C 3 · leeg\".";
-"One short connection to this server every 10 s, port 443. Nothing else goes to the internet." = "Eén korte verbinding met deze server elke 10 s, poort 443. Verder gaat er niets naar het internet.";
 "Online" = "Online";
 "Only %lld GB free on your SSD" = "Nog maar %lld GB vrij op je SSD";
 "Open" = "Open";
@@ -1211,7 +1207,6 @@
 "Your disk is almost full (%lld GB free)." = "Je schijf is bijna vol (%lld GB vrij).";
 "Your download speed from your last speed test (Network tab). Empty until you run one." = "Je downloadsnelheid van je laatste snelheidstest (tab Netwerk). Leeg tot je er een doet.";
 "Your fan spins hard while your Mac is barely busy — the vents may be dusty. Clean them or have them cleaned." = "Je ventilator draait hard terwijl je Mac nauwelijks iets doet — de ventilatieopeningen zitten misschien vol stof. Maak ze schoon of laat ze schoonmaken.";
-"Your logs are kept." = "Je logs blijven bewaard.";
 "Your memory is full" = "Je geheugen is vol";
 "Your name" = "Jouw naam";
 "Your own network is fine, but the internet has %@ → most likely your provider" = "Je eigen netwerk is in orde, maar het internet heeft %@ → waarschijnlijk je provider";
@@ -1952,3 +1947,9 @@
 "full" = "max";
 "curve" = "curve";
 "reading and writing on all disks" = "lezen en schrijven op alle schijven";
+"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Eén korte verbinding met deze server elke 10 s, poort 443. Fusebox kijkt ook op GitHub of er updates zijn.";
+"Off: no response time check. Fusebox still checks GitHub for updates." = "Uit: geen meting van de reactietijd. Fusebox kijkt nog wel op GitHub of er updates zijn.";
+"Off: no response time check" = "Uit: geen meting van de reactietijd";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Fusebox also checks GitHub for updates, even when this is off." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Fusebox kijkt ook op GitHub of er updates zijn, zelfs als dit uit staat.";
+"Your logs and language are kept." = "Je logs en taal blijven bewaard.";
+"Notifications are off in Settings › Notifications." = "Meldingen staan uit in Instellingen › Meldingen.";

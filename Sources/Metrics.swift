@@ -37,7 +37,7 @@ enum Metric: String, CaseIterable, Identifiable {
         case .fan: "FAN"
         }
     }
-    static let defaultOrder = "cpu,gpu,ram,net,ssd,battery"
+    static let defaultOrder = "cpu,gpu,ram,net,ssd,battery" + (Fans.count > 0 ? ",fan" : "")
     /// Ingeschakelde metingen in volgorde, uit de instelling "metrics".
     /// Wat deze Mac niet heeft (ventilator, batterij) valt weg, ook als het (standaard, via import) in de lijst staat.
     static func enabled(_ raw: String) -> [Metric] {

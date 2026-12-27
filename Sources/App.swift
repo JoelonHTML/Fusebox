@@ -19,11 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         guard content.categoryIdentifier == Notify.whatsNew else { return }
-        await MainActor.run {
-            UserDefaults.standard.set("about", forKey: "settingsTab")
-            NSApp.activate()
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        }
+        await MainActor.run { Hotkey.openSettings(.about) }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -162,6 +158,7 @@ struct MeterkastApp: App {
         WhatsNew.selfTest()
         Logs.selfTest()
         DDC.selfTest()
+        BrightnessMenu.Levels.selfTest()
         RefreshMax.selfTest()
         SettingsPlacement.selfTest()
         RootView.fitSelfTest()
@@ -185,6 +182,8 @@ struct MeterkastApp: App {
         Installer.selfTest()
         Updater.selfTest()
         Hotkey.selfTest()
+        precondition(Meter.watched(statusBar: false, clickThrough: false, label: false) && !Meter.watched(statusBar: false, clickThrough: true, label: true)
+                     && !Meter.watched(statusBar: true, clickThrough: false, label: false) && Meter.watched(statusBar: true, clickThrough: false, label: true), "wie kijkt er")
         // Uitgeworpen schijf / herstarte netwerkteller: geen crash, geen absurde waarde in de log
         precondition(Sampler.plausible(1_000_000, 2) && !Sampler.plausible(UInt64(UInt32.max), 2), "herstarte teller")
         var weird = Sample(); weird.diskRead = 9.2e18; weird.down = .infinity

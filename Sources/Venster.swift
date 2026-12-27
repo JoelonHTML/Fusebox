@@ -204,7 +204,8 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in
             guard let w = window, n.object as? NSWindow === w else { return }
             let now = w.occlusionState.contains(.visible)
-            if now != onScreen { onScreen = now }
+            // Niet te zien: de programmalijst (het duurste om te meten) ook niet meten
+            if now != onScreen { onScreen = now; meter.programsVisible = now && page == .programs }
         }
         .preferredColorScheme(mode == .system ? nil : target)
         .containerBackground(theme.bg.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.thinMaterial), for: .window)
@@ -238,6 +239,7 @@ struct RootView: View {
                 if !d.bool(forKey: "setupDone") { openWindow(id: "setup") }
             }
         }
+        .onDisappear { meter.programsVisible = false }
         // Het venster doet precies wat je sleept: niets klikt achteraf terug. Plek (linksboven) en grootte onthouden
         // voor de volgende start; tijdens slepen niet elke pixel opslaan, pas bij loslaten.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMoveNotification)) { n in
@@ -257,7 +259,7 @@ struct RootView: View {
         .onChange(of: page) { _, new in
             LaunchOnce.launched = Date()   // inloop-animatie (rijen, lijnen) opnieuw afspelen op de nieuwe pagina
             LaunchOnce.tabSwitch = true    // … maar sneller dan bij het opstarten
-            meter.programsVisible = new == .programs
+            meter.programsVisible = new == .programs && onScreen
             // Even wachten tot de nieuwe pagina is opgebouwd; dan pas bewegen
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { reveal() }
         }

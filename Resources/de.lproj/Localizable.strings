@@ -303,7 +303,7 @@
 "Cancelled." = "Abgebrochen.";
 "Capacity" = "Kapazität";
 "Case" = "Case";
-"Change in Privacy" = "In Datenschutz & Sicherheit ändern";
+"Change in Privacy" = "In Datenschutz ändern";
 "Changes: %@" = "Änderungen: %@";
 "Channel" = "Kanal";
 "Charge" = "Ladung";
@@ -419,7 +419,6 @@
 "Earbuds" = "Ohrhörer";
 "Energy" = "Energie";
 "Esc cancels, ⌫ turns it off. Use ⌘, ⌥ or ⌃." = "Esc bricht ab, ⌫ schaltet aus. Nutze ⌘, ⌥ oder ⌃.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all." = "Alle 10 Sekunden baut Fusebox eine winzige Verbindung zu 1.1.1.1 auf, um die Zeit zu messen. Nichts über dich wird gesendet. Aus heißt: überhaupt keine Internetverbindungen.";
 "Every process is listed." = "Jeder Prozess wird aufgeführt.";
 "Everything is back to default" = "Alles ist wieder auf Standard";
 "Everything stays on your Mac." = "Alles bleibt auf deinem Mac.";
@@ -771,8 +770,6 @@
 "Number changes" = "Zahlenwechsel";
 "OK" = "OK";
 "Off" = "Aus";
-"Off: Fusebox makes no internet connections" = "Aus: Fusebox baut keine Internetverbindungen auf";
-"Off: Fusebox makes no internet connections at all." = "Aus: Fusebox baut überhaupt keine Internetverbindungen auf.";
 "Off: Fusebox only looks for devices on your network when you press Scan." = "Aus: Fusebox sucht nur Geräte in deinem Netzwerk, wenn du „Scan“ drückst.";
 "Offered profiles" = "Angebotene Profile";
 "Offers" = "Bietet";
@@ -782,7 +779,6 @@
 "On, to %@" = "An, zu %@";
 "One app hogging" = "Eine App dominiert";
 "One line at the bottom, like \"USB-C 2 · USB-C 3 · empty\"." = "Eine Zeile unten, etwa „USB-C 2 · USB-C 3 · leer“.";
-"One short connection to this server every 10 s, port 443. Nothing else goes to the internet." = "Alle 10 s eine kurze Verbindung zu diesem Server, Port 443. Sonst geht nichts ins Internet.";
 "Online" = "Online";
 "Only %lld GB free on your SSD" = "Nur %lld GB frei auf deiner SSD";
 "Open" = "Öffnen";
@@ -1211,7 +1207,6 @@
 "Your disk is almost full (%lld GB free)." = "Deine Festplatte ist fast voll (%lld GB frei).";
 "Your download speed from your last speed test (Network tab). Empty until you run one." = "Deine Download-Geschwindigkeit aus dem letzten Geschwindigkeitstest (Tab Netzwerk). Leer, bis du einen machst.";
 "Your fan spins hard while your Mac is barely busy — the vents may be dusty. Clean them or have them cleaned." = "Dein Lüfter dreht stark, obwohl dein Mac kaum ausgelastet ist — die Lüftungsöffnungen sind evtl. verstaubt. Reinige sie oder lass sie reinigen.";
-"Your logs are kept." = "Deine Protokolle bleiben erhalten.";
 "Your memory is full" = "Dein Arbeitsspeicher ist voll";
 "Your name" = "Dein Name";
 "Your own network is fine, but the internet has %@ → most likely your provider" = "Dein eigenes Netzwerk ist in Ordnung, aber das Internet hat %@ → wahrscheinlich dein Anbieter";
@@ -1952,3 +1947,9 @@
 "full" = "max";
 "curve" = "Kurve";
 "reading and writing on all disks" = "liest und schreibt auf allen Laufwerken";
+"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Alle 10 s eine kurze Verbindung zu diesem Server, Port 443. Fusebox sucht außerdem auf GitHub nach Updates.";
+"Off: no response time check. Fusebox still checks GitHub for updates." = "Aus: keine Messung der Antwortzeit. Fusebox sucht weiterhin auf GitHub nach Updates.";
+"Off: no response time check" = "Aus: keine Messung der Antwortzeit";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Fusebox also checks GitHub for updates, even when this is off." = "Alle 10 Sekunden baut Fusebox eine winzige Verbindung zu 1.1.1.1 auf, um die Zeit zu messen. Nichts über dich wird gesendet. Fusebox sucht außerdem auf GitHub nach Updates, auch wenn dies aus ist.";
+"Your logs and language are kept." = "Deine Protokolle und die Sprache bleiben erhalten.";
+"Notifications are off in Settings › Notifications." = "Mitteilungen sind unter Einstellungen › Mitteilungen ausgeschaltet.";

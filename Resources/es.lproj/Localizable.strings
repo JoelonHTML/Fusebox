@@ -303,7 +303,7 @@
 "Cancelled." = "Cancelado.";
 "Capacity" = "Capacidad";
 "Case" = "Estuche";
-"Change in Privacy" = "Cambiar en Privacidad y seguridad";
+"Change in Privacy" = "Cambiar en Privacidad";
 "Changes: %@" = "Cambios: %@";
 "Channel" = "Canal";
 "Charge" = "Carga";
@@ -419,7 +419,6 @@
 "Earbuds" = "Auriculares";
 "Energy" = "Energía";
 "Esc cancels, ⌫ turns it off. Use ⌘, ⌥ or ⌃." = "Esc cancela, ⌫ lo desactiva. Usa ⌘, ⌥ o ⌃.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all." = "Cada 10 segundos Fusebox hace una pequeña conexión a 1.1.1.1 para cronometrarla. No se envía nada sobre ti. Desactivado significa ninguna conexión a internet.";
 "Every process is listed." = "Se muestran todos los procesos.";
 "Everything is back to default" = "Todo ha vuelto a los valores predeterminados";
 "Everything stays on your Mac." = "Todo se queda en tu Mac.";
@@ -771,8 +770,6 @@
 "Number changes" = "Cambio de cifras";
 "OK" = "OK";
 "Off" = "Desactivado";
-"Off: Fusebox makes no internet connections" = "Desactivado: Fusebox no se conecta a internet";
-"Off: Fusebox makes no internet connections at all." = "Desactivado: Fusebox no hace ninguna conexión a internet.";
 "Off: Fusebox only looks for devices on your network when you press Scan." = "Desactivado: Fusebox solo busca dispositivos en tu red cuando pulsas Escanear.";
 "Offered profiles" = "Perfiles ofrecidos";
 "Offers" = "Ofrece";
@@ -782,7 +779,6 @@
 "On, to %@" = "Activado, a %@";
 "One app hogging" = "Una app acaparando";
 "One line at the bottom, like \"USB-C 2 · USB-C 3 · empty\"." = "Una línea abajo, como «USB-C 2 · USB-C 3 · vacío».";
-"One short connection to this server every 10 s, port 443. Nothing else goes to the internet." = "Una conexión breve a este servidor cada 10 s, puerto 443. Nada más sale a internet.";
 "Online" = "En línea";
 "Only %lld GB free on your SSD" = "Solo quedan %lld GB libres en el SSD";
 "Open" = "Abrir";
@@ -1211,7 +1207,6 @@
 "Your disk is almost full (%lld GB free)." = "Tu disco está casi lleno (%lld GB libres).";
 "Your download speed from your last speed test (Network tab). Empty until you run one." = "Tu velocidad de descarga de la última prueba de velocidad (pestaña Red). Vacío hasta que hagas una.";
 "Your fan spins hard while your Mac is barely busy — the vents may be dusty. Clean them or have them cleaned." = "El ventilador gira con fuerza aunque tu Mac apenas trabaja — puede que las rejillas tengan polvo. Límpialas o llévalo a limpiar.";
-"Your logs are kept." = "Tus registros se conservan.";
 "Your memory is full" = "Tu memoria está llena";
 "Your name" = "Tu nombre";
 "Your own network is fine, but the internet has %@ → most likely your provider" = "Tu propia red está bien, pero internet tiene %@ → lo más probable es que sea tu proveedor";
@@ -1952,3 +1947,9 @@
 "full" = "máx";
 "curve" = "curva";
 "reading and writing on all disks" = "leyendo y escribiendo en todos los discos";
+"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Una conexión breve a este servidor cada 10 s, puerto 443. Fusebox también busca actualizaciones en GitHub.";
+"Off: no response time check. Fusebox still checks GitHub for updates." = "Desactivado: no se mide el tiempo de respuesta. Fusebox sigue buscando actualizaciones en GitHub.";
+"Off: no response time check" = "Desactivado: no se mide el tiempo de respuesta";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Fusebox also checks GitHub for updates, even when this is off." = "Cada 10 segundos Fusebox hace una pequeña conexión a 1.1.1.1 para cronometrarla. No se envía nada sobre ti. Fusebox también busca actualizaciones en GitHub, incluso si esto está desactivado.";
+"Your logs and language are kept." = "Se conservan tus registros y el idioma.";
+"Notifications are off in Settings › Notifications." = "Las notificaciones están desactivadas en Ajustes › Notificaciones.";
