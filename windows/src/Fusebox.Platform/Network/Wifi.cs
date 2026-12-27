@@ -5,7 +5,7 @@ using Fusebox.Core.Network;
 namespace Fusebox.Platform.Network;
 
 /// <summary>Current Wi-Fi link. Ssid/Bssid are null when Windows withholds them (24H2+ needs location permission): then NameHidden is true.</summary>
-public sealed record WifiInfo(bool Connected, string? Ssid, string? Bssid, int? SignalPercent, int? Rssi, int? Channel, string? Band, string? Phy, int? RxMbps, int? TxMbps, bool NameHidden, int? WidthMhz = null, string? Security = null);
+public sealed record WifiInfo(bool Connected, string? Ssid, string? Bssid, int? SignalPercent, int? Rssi, int? Channel, string? Band, string? Phy, int? RxMbps, int? TxMbps, bool NameHidden, int? WidthMhz = null, string? Security = null, int? LinkChannel = null);
 
 /// <summary>wlanapi.dll: WlanQueryInterface(current_connection) + WlanGetNetworkBssList. Offsets follow wlanapi.h (x64/arm64 layout).</summary>
 public static unsafe partial class Wifi
@@ -17,20 +17,23 @@ public static unsafe partial class Wifi
     [LibraryImport("wlanapi.dll")] private static partial uint WlanGetNetworkBssList(nint handle, Guid* guid, nint ssid, int bssType, int securityEnabled, nint reserved, out nint list);
     [LibraryImport("wlanapi.dll")] private static partial void WlanFreeMemory(nint p);
 
-    const int OpRssi = 16, OpCurrentConnection = 7, StateConnected = 1;
+    const int OpRssi = 0x10000102, OpChannel = 8, OpCurrentConnection = 7, StateConnected = 1;   // WLAN_INTF_OPCODE: rssi is in the MSM group, 16 is something else
 
     /// <summary>Null = no Wi-Fi adapter (or no WLAN service): hide the section. Windows 11 24H2 counts this as using your location (tray icon, recent activity),
     /// so only call it when the connection changed or after a click, never on a timer: <see cref="Refresh"/> is for that.</summary>
     public static WifiInfo? Read() => ReadCore(null, 0);
 
-    /// <summary>Only signal and link speed anew, the rest from <paramref name="known"/>: no call that needs location access.</summary>
+    /// <summary>Only signal and link speed anew, the rest from <paramref name="known"/>: no call that needs location access.
+    /// On another channel (moved to another access point or band) everything is read again.</summary>
     public static WifiInfo? Refresh(WifiInfo known, int ifIndex) => ReadCore(known, ifIndex);
 
-    static int? ReadRssi(nint h, Guid* guid)
+    static int? ReadInt(nint h, Guid* guid, int opcode)
     {
-        if (WlanQueryInterface(h, guid, OpRssi, 0, out _, out var d, 0) != 0 || d == 0) return null;
-        try { return *(int*)d; } finally { WlanFreeMemory(d); }
+        if (WlanQueryInterface(h, guid, opcode, 0, out var size, out var d, 0) != 0 || d == 0) return null;
+        try { return size >= 4 ? *(int*)d : null; } finally { WlanFreeMemory(d); }
     }
+
+    static int? ReadRssi(nint h, Guid* guid) => ReadInt(h, guid, OpRssi) is < 0 and >= -120 and var dbm ? dbm : null;
 
     static WifiInfo? ReadCore(WifiInfo? known, int ifIndex)
     {
@@ -54,7 +57,8 @@ public static unsafe partial class Wifi
             finally { WlanFreeMemory(list); }
 
             if (state != StateConnected) return new WifiInfo(false, null, null, null, null, null, null, null, null, null, false);
-            if (known is { Connected: true })
+            var linkChannel = ReadInt(h, &guid, OpChannel);
+            if (known is { Connected: true } && (linkChannel == null || linkChannel == known.LinkChannel))
             {
                 var link = NicCounter.LinkMbit((uint)ifIndex);
                 return known with { Rssi = ReadRssi(h, &guid) ?? known.Rssi, TxMbps = link?.Tx ?? known.TxMbps, RxMbps = link?.Rx ?? known.RxMbps };
@@ -111,7 +115,7 @@ public static unsafe partial class Wifi
             if (rssi == null && quality != null) rssi = WifiMath.QualityToRssi(quality.Value);
             if (quality == null && rssi != null) quality = Math.Clamp((rssi.Value + 100) * 2, 0, 100);
 
-            return new WifiInfo(true, ssid, bssid, quality, rssi, channel, band, phy, rx, tx, string.IsNullOrEmpty(ssid), width, security);
+            return new WifiInfo(true, ssid, bssid, quality, rssi, channel, band, phy, rx, tx, string.IsNullOrEmpty(ssid), width, security, linkChannel);
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return null; }
         finally { if (h != 0) WlanCloseHandle(h, 0); }

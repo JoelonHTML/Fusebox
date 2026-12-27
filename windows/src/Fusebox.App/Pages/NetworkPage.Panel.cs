@@ -47,6 +47,8 @@ public sealed partial class NetworkPage
 
     static bool Moved(LocalNet? a, LocalNet? b) => a?.Ip != b?.Ip || a?.Gateway != b?.Gateway || a?.Name != b?.Name;
 
+    static bool SelfAssigned(uint ip) => ip >> 16 == 0xA9FE;   // 169.254.x.x
+
     /// <summary>Reads connection + Wi-Fi (cheap, on a worker). A different address or router restarts the quality test. The full Wi-Fi read counts as using
     /// your location in Windows, so the 5 s refresh only reads signal and link speed. Only the card that changed is drawn again.</summary>
     async Task RefreshConnection(bool first = false, bool readWifi = false)
@@ -61,7 +63,7 @@ public sealed partial class NetworkPage
                 return (c, first || readWifi || Moved(old, c) || known is not { Connected: true } ? Wifi.Read() : Wifi.Refresh(known, c.IfIndex));
             });
             if (!visible) return;
-            bool moved = first || Moved(net, n), back = !first && net == null && n != null;
+            bool moved = first || Moved(net, n);
             // 1 dB up and down is noise, not news
             if (!moved && w?.Rssi is { } now && wifi?.Rssi is { } shown && Math.Abs(now - shown) <= 1) w = w with { Rssi = shown };
             net = n; wifi = w;
@@ -73,8 +75,9 @@ public sealed partial class NetworkPage
                 RenderLink();
                 StartQuality();   // draws the Connection card
                 if (Prefs.Bool("netConnDetails")) LoadExtras();
-                // opened without a network, so nothing was scanned yet
-                if (back && !scanning && scan.Info == null && Prefs.Bool("netAutoScan")) StartScan();
+                // opened without a network (or with the 169.254 address Windows makes up until the router answers), so nothing useful was scanned yet
+                bool unscanned = scan.Info is { } s ? SelfAssigned(s.Ip) : !scanning;
+                if (!first && n != null && !SelfAssigned(n.Ip) && unscanned && Prefs.Bool("netAutoScan")) StartScan();
             }
             else
             {
@@ -147,7 +150,7 @@ public sealed partial class NetworkPage
                     {
                         await RefreshConnection(readWifi: true);
                         if (ct.IsCancellationRequested || !visible) return;
-                        if (!testing) StartQuality();
+                        if (!testing) { finding = null; StartQuality(); }
                         continue;
                     }
                 }
@@ -170,7 +173,7 @@ public sealed partial class NetworkPage
                             again = await Task.Run(() => InternetPing.NamesWork(host, ct), ct);
                             if (ct.IsCancellationRequested || !visible) return;
                         }
-                        if (again && !testing) StartQuality();
+                        if (again && !testing) { finding = null; StartQuality(); }   // "Find the problem" was about the situation before
                     }
                 }
                 if (++n % (graphOn ? 5 : 1) == 0) await RefreshConnection();
