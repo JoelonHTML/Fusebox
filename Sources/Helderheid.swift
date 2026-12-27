@@ -198,8 +198,12 @@ final class BrightnessMenu: NSObject {
                 }
                 ddcKnown[key] = nil
             }
+            // Van DDC naar dimmen: de monitor houdt zijn eigen (lage) stand, dus de laag begint doorzichtig, ook als "Alle schermen" laag staat
+            if old?.kind == .ddc { reads[i] = 100 }
             return Screen(id: id, kind: .overlay, key: key, name: name, own: old?.kind == .overlay ? old?.own ?? 100 : Double(saved[key] ?? 100))
         }
+        // Staat het menu open, dan blijft het oude staan tot het sluit: die regelaars moeten blijven werken
+        for s in screens { s.slider = before[s.key]?.slider; s.valueLabel = before[s.key]?.valueLabel }
         // Tijdens het zoeken aan een regelaar gezeten: de gelezen stand is dan oud, behalve voor een nieuw scherm
         sync(reads.filter { edits == started || before[screens[$0.key].key]?.kind != screens[$0.key].kind })
         for s in screens where s.kind == .overlay {
