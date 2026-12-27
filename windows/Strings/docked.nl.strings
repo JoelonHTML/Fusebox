@@ -17,3 +17,4 @@
 "Always the highest refresh rate" = "Altijd de hoogste verversing";
 "When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on." = "Sluit je een monitor aan, dan gaat hij meteen naar de hoogste verversingsfrequentie die hij bij zijn resolutie aankan. Ook direct als je dit aanzet.";
 "Runs slower than the device allows. Its port or cable may not go faster." = "Draait langzamer dan het apparaat toelaat. Misschien kan de poort of kabel niet sneller.";
+"Runs at USB 2 speed, but it can do USB 3. Try another cable or port." = "Draait op USB 2-snelheid, maar kan USB 3. Probeer een andere kabel of poort.";

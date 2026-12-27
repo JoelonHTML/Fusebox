@@ -54,3 +54,5 @@
 "Off: no latency measurement." = "Desactivado: no se mide el tiempo de respuesta.";
 "Fusebox also checks GitHub for updates. The Network page and a speed test use the internet when you open or start them." = "Fusebox también busca actualizaciones en GitHub. La página Red y una prueba de velocidad usan internet cuando las abres o las inicias.";
 "Every 10 to 60 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent." = "Cada 10 a 60 segundos Fusebox hace una conexión diminuta a 1.1.1.1 para medir el tiempo. No se envía nada sobre ti.";
+"Your logs are kept." = "Tus registros se conservan.";
+"All CSV files in the log folder will be removed. This can't be undone." = "Se eliminarán todos los archivos CSV de la carpeta de registros. Esta acción no se puede deshacer.";

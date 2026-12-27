@@ -52,3 +52,5 @@
 "Off: no latency measurement." = "Uit: geen meting van de reactietijd.";
 "Fusebox also checks GitHub for updates. The Network page and a speed test use the internet when you open or start them." = "Fusebox kijkt ook op GitHub of er een update is. De pagina Netwerk en een snelheidstest gebruiken internet als je ze opent of start.";
 "Every 10 to 60 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent." = "Elke 10 tot 60 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd.";
+"Your logs are kept." = "Je logs blijven bewaard.";
+"All CSV files in the log folder will be removed. This can't be undone." = "Alle CSV-bestanden in de logmap worden verwijderd. Dit kan niet ongedaan worden gemaakt.";

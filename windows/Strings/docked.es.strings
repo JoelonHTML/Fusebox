@@ -17,3 +17,4 @@
 "Always the highest refresh rate" = "Siempre la frecuencia más alta";
 "When you connect a monitor, it goes straight to the highest refresh rate it offers at its resolution. Also right away when you turn this on." = "Al conectar un monitor, pasa enseguida a la frecuencia de refresco más alta que ofrece con su resolución. También en cuanto activas esta opción.";
 "Runs slower than the device allows. Its port or cable may not go faster." = "Funciona más lento de lo que permite el dispositivo. Puede que el puerto o el cable no den más.";
+"Runs at USB 2 speed, but it can do USB 3. Try another cable or port." = "Funciona a velocidad USB 2, pero admite USB 3. Prueba otro cable o puerto.";
