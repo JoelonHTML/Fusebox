@@ -1,1 +1,6 @@
-- Monitors: new option to always use the highest refresh rate. A monitor you connect goes straight to the highest rate it offers at its resolution, instead of staying at 60 Hz. Find it in Settings › Docked › Displays; it is off by default
+- Speed test: rebuilt. It measures until the result is steady, ignores a short hiccup and switches to a second server when the first one refuses
+- Internet: the response time is measured now, so Checkup no longer says the internet is down all the time
+- Black screen: returning displays are handled better, and an update no longer gets in the way of a black screen
+- Network: the page notices when you switch to another network, and no more false peak when an adapter comes back
+- Processes: apps on another virtual desktop are no longer mistaken for apps without a window
+- Fixes: more than a hundred smaller repairs in Live, Checkup, Docked, the program log, Settings and updates
