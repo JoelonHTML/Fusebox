@@ -1949,3 +1949,7 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "De download viel halverwege stil, dus er is geen eerlijke uitslag. Er is niets bewaard; probeer het opnieuw.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld verbindingen";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Snel duurt ongeveer 10 seconden en klopt voor de meeste lijnen. Volledig duurt 20 tot 30 seconden, gebruikt meer verbindingen en past beter bij snelle of onrustige lijnen.";
+"Today · on battery" = "Vandaag · op de accu";
+"Fusebox couldn't hold the charge on this Mac." = "Fusebox kon het laden op deze Mac niet tegenhouden.";
+"The helper couldn't set the fans. macOS controls them now." = "De helper kon de ventilatoren niet instellen. macOS regelt ze nu.";
+"Not needed on this Mac" = "Niet nodig op deze Mac";

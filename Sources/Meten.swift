@@ -16,6 +16,7 @@ struct Sample {
     var gpuTemp: Double?                       // grafische chip °C
     var down = 0.0, up = 0.0                   // bytes per seconde
     var pingMs: Double?                        // reactietijd internet
+    var pingOff = false                        // internetcheck uit: "off" in de log i.p.v. leeg (= geen antwoord)
     var pingPending = false                    // nog geen antwoord op de eerste ping (net opgestart): niets tonen i.p.v. rood "–"
     var diskFreeGB = 0.0, diskTotalGB = 0.0
     var diskRead = 0.0, diskWrite = 0.0        // bytes per seconde (SSD-activiteit)
@@ -39,7 +40,7 @@ struct Sample {
     var csv: String {
         let f = { (v: Double) in String(format: "%.1f", v.isFinite ? v : 0) }
         let Int = { (v: Double) in v.isFinite ? Swift.Int(min(max(v, 0), 1e15)) : 0 }   // nooit crashen op een rare waarde
-        return "\(Self.stamp.string(from: time)),\(f(cpu)),\(f(ram)),\(f(ramUsedGB)),\(pressure),\(f(gpu)),\(temp.map(f) ?? ""),\(gpuTemp.map(f) ?? ""),\(Int(down)),\(Int(up)),\(pingMs.map(f) ?? ""),\(f(diskFreeGB)),\(battery.map(f) ?? ""),\(f(diskTotalGB)),\(Int(diskRead)),\(Int(diskWrite)),\(String(format: "%.2f", swapGB)),\(fanPct.map(f) ?? ""),\(wifiDbm.map(String.init) ?? ""),\(brightness.map { String(Int($0.rounded())) } ?? "")\n"
+        return "\(Self.stamp.string(from: time)),\(f(cpu)),\(f(ram)),\(f(ramUsedGB)),\(pressure),\(f(gpu)),\(temp.map(f) ?? ""),\(gpuTemp.map(f) ?? ""),\(Int(down)),\(Int(up)),\(pingOff ? "off" : pingMs.map(f) ?? ""),\(f(diskFreeGB)),\(battery.map(f) ?? ""),\(f(diskTotalGB)),\(Int(diskRead)),\(Int(diskWrite)),\(String(format: "%.2f", swapGB)),\(fanPct.map(f) ?? ""),\(wifiDbm.map(String.init) ?? ""),\(brightness.map { String(Int($0.rounded())) } ?? "")\n"
     }
 
     /// Ventilatoren in % van hun maximum (gemiddeld); nil zonder ventilator of als de helper ze stuurt (dan zegt het niets over stof).

@@ -24,7 +24,7 @@ enum ChargeLimit {
         let d = UserDefaults.standard
         guard d.bool(forKey: "chargeLimitOn"), s.battery != nil, ChargeController.supported != false else { return nil }
         let l = d.integer(forKey: "chargeLimit")
-        switch ChargeController.now {
+        switch ChargeController.held {
         case .limit: return Fact(label: L("Charge limit"), value: L("\(l)% · holding"))
         case .hot: return Fact(label: L("Charging"), value: L("paused · battery warm"))
         case nil: return Fact(label: L("Charge limit"), value: "\(l)%")
@@ -52,14 +52,20 @@ enum ChargeLimit {
                      && ChargeController.command(nil, limit: 80) == "charge auto" && ChargeController.command(.limit, limit: 20) == "charge limit 50", "opdrachten")
         precondition(FanHelper.field("ok fans=0 forced=0 hot=0 charge=CHTE held=1 v=3", "charge") == "CHTE"
                      && FanHelper.field("ok fans=0 v=2", "charge") == nil, "status lezen")
+        precondition(ChargeController.holds("ok held") && !ChargeController.holds("ok charging") && !ChargeController.holds("err write")
+                     && !ChargeController.holds("err denied") && !ChargeController.holds(nil), "antwoord van de helper")
         print("oplaadlimiet: ok")
     }
 }
 
 /// Elke meting (2 s, hoofdthread): beslissen, en alleen bij een wissel of eens per minuut (teken van leven) de helper bellen.
 final class ChargeController {
-    /// Wat nu geldt (hoofdthread; voor de BAT-kaart).
+    /// Wat de app wil (hoofdthread; ook de vorige stand voor de hysterese).
     nonisolated(unsafe) static var now: ChargeLimit.Reason?
+    /// Wat de helper antwoordde: houdt hij het laden echt tegen, of weigerde de Mac dat?
+    nonisolated(unsafe) private(set) static var holding = false, refused = false
+    /// Wat echt geldt (voor de BAT-kaart en Instellingen).
+    static var held: ChargeLimit.Reason? { holding ? now : nil }
     /// nil = onbekend, false = deze Mac heeft geen bekende laadsleutel.
     /// Vooraf al bekend zonder helper: kent de SMC een van de laadsleutels? (macOS 27 heeft ze op veel Macs dichtgezet)
     nonisolated(unsafe) static var supported: Bool? = {
@@ -86,12 +92,18 @@ final class ChargeController {
         }
     }
 
+    /// Alleen "ok held" is echt tegenhouden; "ok charging", een fout of geen antwoord = de accu laadt gewoon.
+    static func holds(_ reply: String?) -> Bool { reply == "ok held" }
+
     func update(_ s: Sample) {
-        guard !busy, s.battery != nil, FanHelper.installed else { return }
-        let d = UserDefaults.standard, on = d.bool(forKey: "chargeLimitOn") && Self.supported != false
+        guard !busy else { return }
+        // Geen bekende laadsleutel: er valt niets te sturen of terug te zetten
+        guard s.battery != nil, Self.supported != false, FanHelper.installed else { Self.holding = false; Self.refused = false; return }
+        let d = UserDefaults.standard, on = d.bool(forKey: "chargeLimitOn")
         let limit = d.integer(forKey: "chargeLimit")
         let r = on ? ChargeLimit.decide(battery: s.battery, limit: limit, heat: d.bool(forKey: "chargeHeat"), temp: s.batteryTemp, was: Self.now) : nil
         Self.now = r
+        if r == nil { Self.holding = false; Self.refused = false }
         let cmd = Self.command(r, limit: limit)
         // Eerste meting: altijd één keer sturen (de helper kan nog van de vorige keer vasthouden).
         // Tegenhouden: eens per minuut herhalen, anders laadt de helper na 10 min weer.
@@ -102,6 +114,7 @@ final class ChargeController {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
+                Self.holding = Self.holds(reply); Self.refused = reply == "err write"
                 guard let reply else { return }   // helper niet bereikbaar: volgende meting opnieuw
                 self.sent = cmd; self.sentAt = s.time
                 if reply == "err unsupported" { Self.supported = false; Self.now = nil }
@@ -148,12 +161,14 @@ struct ChargeSettings: View {
                     Button("Open Battery Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension")!) }
                 } else if on && !FanHelper.installed {
                     Text("Install the helper below, then Fusebox can hold the charge.").foregroundStyle(.orange)
+                } else if on && ChargeController.refused {
+                    Text("Fusebox couldn't hold the charge on this Mac.").foregroundStyle(.orange)
                 }
                 Text("Charging starts again \(Int(ChargeLimit.band))% below the limit. When Fusebox quits or you turn this off, charging goes back to normal.")
                     .foregroundStyle(.secondary)
                 if let b = s.battery {
                     Text(L("Now \(pct(b))") + (s.batteryTemp.map { " · \(Int($0.rounded())) °C" } ?? "")
-                         + (ChargeController.now == .limit ? L(" · holding") : ChargeController.now == .hot ? L(" · paused (warm)") : ""))
+                         + (ChargeController.held == .limit ? L(" · holding") : ChargeController.held == .hot ? L(" · paused (warm)") : ""))
                         .monospacedDigit().foregroundStyle(.secondary)
                 }
             }

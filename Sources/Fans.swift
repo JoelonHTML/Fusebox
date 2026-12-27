@@ -77,6 +77,9 @@ enum FanHelper {
     static let expectedVersion = 3
     static var installed: Bool { FileManager.default.fileExists(atPath: plistPath) && FileManager.default.fileExists(atPath: binPath) }
 
+    /// Valt er op deze Mac iets te sturen? Zonder ventilatoren en zonder bekende laadsleutel doet de helper niets (hij luistert dan ook niet).
+    static var useful: Bool { Fans.count > 0 || ChargeController.supported != false }
+
     /// Stuurt één opdracht ("status", "auto", "set 0 2400") en geeft het antwoord ("ok …" / "err …"), of nil als de helper er niet is.
     @discardableResult static func send(_ cmd: String) -> String? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -145,7 +148,21 @@ enum FanHelper {
 
 // MARK: Sturen: elke meting (2 s) de wens naar de helper
 
+/// Lukt het sturen al een tijd niet? Pas na 5 mislukte rondes op rij én 15 s: ontgrendelen duurt tot 3 s per ventilator.
+struct FanTrouble {
+    private var rounds = 0, since = Date.distantPast
+    private(set) var shown = false
+    mutating func round(_ replies: [String?], at t: Date) {
+        if replies.allSatisfy({ $0?.hasPrefix("ok") == true }) { self = FanTrouble(); return }
+        if rounds == 0 { since = t }
+        rounds += 1
+        if rounds >= 5, t.timeIntervalSince(since) >= 15 { shown = true }
+    }
+}
+
 final class FanController {
+    /// Voor de melding in Instellingen › Fans (hoofdthread).
+    nonisolated(unsafe) private(set) static var trouble = FanTrouble()
     private let queue = DispatchQueue(label: "local.fusebox.fans")
     private var smooth: [FanSmoother] = []
     private var lastMode = ""
@@ -163,12 +180,16 @@ final class FanController {
         let mode = UserDefaults.standard.string(forKey: "fanMode") ?? "auto"
         let cmds = Self.commands(mode: mode, changed: mode != lastMode, fans: s.fans, temp: FanCurve.input(s),
                                  curve: UserDefaults.standard.string(forKey: "fanCurve") ?? "", smooth: &smooth)
+        if mode != lastMode { Self.trouble = FanTrouble() }
         lastMode = mode
         guard !cmds.isEmpty else { return }
         busy = true
         queue.async { [weak self] in
-            cmds.forEach { _ = FanHelper.send($0) }
-            DispatchQueue.main.async { self?.busy = false }
+            let replies = cmds.map { FanHelper.send($0) }
+            DispatchQueue.main.async {
+                self?.busy = false
+                if mode != "auto" { Self.trouble.round(replies, at: Date()) }
+            }
         }
     }
 
@@ -224,6 +245,15 @@ final class FanController {
         precondition(commands(mode: "max", changed: true, fans: fans, temp: nil, curve: "", smooth: &st) == ["set 0 5000", "set 1 6000"], "vol")
         precondition(commands(mode: "curve", changed: true, fans: fans, temp: 75, curve: FanCurve.balanced, smooth: &st) == ["set 0 3100", "set 1 3500"], "curve")
         precondition(commands(mode: "curve", changed: false, fans: fans, temp: nil, curve: FanCurve.balanced, smooth: &st).isEmpty, "geen temp = niets")
+        // Mislukt sturen: pas melden na 5 rondes en 15 s, en weg zodra het weer lukt
+        let f0 = Date(timeIntervalSince1970: 0)
+        var tr = FanTrouble()
+        for i in 0..<7 { tr.round(["ok 3100", i % 2 == 0 ? nil : "err write"], at: f0 + Double(i) * 2) }
+        precondition(!tr.shown, "nog geen 15 s")
+        tr.round([nil], at: f0 + 16); precondition(tr.shown, "blijft mislukken")
+        tr.round(["ok hot", "ok 3100"], at: f0 + 18); precondition(!tr.shown, "lukt weer")
+        for t in [20.0, 40, 60] { tr.round(["err no-sensors"], at: f0 + t) }
+        precondition(!tr.shown, "te weinig rondes")
         // Live-rij
         var s = Sample(); s.fans = fans; s.fanRPM = 2400
         let row = Metric.fan.row(s, [s], abs: false)
@@ -257,6 +287,8 @@ struct FanSettings: View {
                 .pickerStyle(.segmented)
                 if mode != "auto" && !FanHelper.installed {
                     Text("Install the helper below, then Fusebox can set the fans.").font(.caption).foregroundStyle(.orange)
+                } else if mode != "auto" && FanController.trouble.shown {
+                    Text("The helper couldn't set the fans. macOS controls them now.").font(.caption).foregroundStyle(.orange)
                 }
             } footer: {
                 Text("Fusebox never runs the fans slower than macOS's minimum. Above 95 °C the fans go to full speed automatically.")
@@ -308,9 +340,14 @@ struct HelperSection: View {
     @State private var running: Bool?
     @State private var note: String?
 
-    var body: some View {
+    var body: some View { if FanHelper.useful || installed { section } }
+
+    private var section: some View {
         Section {
-            if installed {
+            if installed && !FanHelper.useful {
+                LabeledContent("Helper", value: L("Not needed on this Mac"))
+                uninstall
+            } else if installed {
                 LabeledContent("Helper", value: running == false ? L("Installed, not responding") : outdated ? L("Update needed") : L("Installed"))
                 if outdated {
                     Text("This Fusebox has a newer helper. Click Reinstall… to update it (asks for your password).")
@@ -318,7 +355,7 @@ struct HelperSection: View {
                 }
                 HStack {
                     Button("Reinstall…") { act(FanHelper.install) }
-                    Button("Uninstall helper…", role: .destructive) { if act(FanHelper.uninstall) { mode = "auto"; chargeOn = false } }
+                    uninstall
                 }
             } else {
                 LabeledContent("Helper") { Button("Install…") { act(FanHelper.install) } }
@@ -334,6 +371,10 @@ struct HelperSection: View {
         .task(id: installed) { await check() }
     }
 
+    private var uninstall: some View {
+        Button("Uninstall helper…", role: .destructive) { if act(FanHelper.uninstall) { mode = "auto"; chargeOn = false } }
+    }
+
     /// Waar = gelukt.
     @discardableResult private func act(_ f: @MainActor () -> String?) -> Bool {
         note = f()
@@ -343,7 +384,7 @@ struct HelperSection: View {
     }
 
     private func check() async {
-        guard installed else { running = nil; return }
+        guard installed, FanHelper.useful else { running = nil; return }
         let reply = await Task.detached { FanHelper.send("status") }.value
         running = reply?.hasPrefix("ok") == true
         let v = reply?.split(separator: " ").first { $0.hasPrefix("v=") }.flatMap { Int($0.dropFirst(2)) } ?? 1
@@ -443,25 +484,23 @@ enum FanDust {
     /// Eén dag-log → minuten met de ventilator boven `fastPct` terwijl CPU én GPU al minstens 3 minuten onder `calm` zitten
     /// (zo telt nadraaien na zwaar werk niet). Kolommen op naam; oude logs zonder ventilator_pct geven 0.
     static func minutes(_ text: String) -> Int {
-        let lines = text.split(separator: "\n")
-        var col: [Substring: Int] = [:]
-        for (i, c) in (lines.first ?? "").split(separator: ",").enumerated() { col[c] = i }
-        guard let iF = col["ventilator_pct"], let iC = col["cpu_pct"] else { return 0 }
-        let iG = col["gpu_pct"]
-        var key: Substring = "", n = 0.0, cpu = 0.0, gpu = 0.0, fan = 0.0, fanN = 0.0, streak = 0, out = 0
+        var iF = 0, iC = 0, iG: Int?
+        var key: LogRow.Minute?, n = 0.0, cpu = 0.0, gpu = 0.0, fan = 0.0, fanN = 0.0, streak = 0, out = 0
         func close() {
             guard n > 0 else { return }
             streak = cpu / n < calm && gpu / n < calm ? streak + 1 : 0
             if streak >= 3, fanN > n / 2, fan / fanN > fastPct { out += 1 }
         }
-        for line in lines.dropFirst() {
-            let v = line.split(separator: ",", omittingEmptySubsequences: false)
-            guard v.count > max(iF, iC), v[0].count >= 16, let c = Double(v[iC]) else { continue }
-            let k = v[0].prefix(16)
+        LogRow.read(text, header: { col in
+            guard let f = col["ventilator_pct"], let c = col["cpu_pct"] else { return false }
+            iF = f; iC = c; iG = col["gpu_pct"]
+            return true
+        }) { r in
+            guard r.count > max(iF, iC), let k = r.minute(0), let c = r.double(iC) else { return }
             if k != key { close(); key = k; n = 0; cpu = 0; gpu = 0; fan = 0; fanN = 0 }
             n += 1; cpu += c
-            gpu += iG.flatMap { $0 < v.count ? Double(v[$0]) : nil } ?? 0
-            if let x = Double(v[iF]) { fan += x; fanN += 1 }
+            gpu += r.double(iG) ?? 0
+            if let x = r.double(iF) { fan += x; fanN += 1 }
         }
         close()
         return out

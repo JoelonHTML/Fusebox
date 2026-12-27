@@ -175,7 +175,8 @@ struct AppPage: View {
         .task(id: days) {
             history = nil
             let name = logName, dir = meter.logDir, n = days
-            history = await Task.detached(priority: .utility) { Analysis.appHistory(name, days: n, dir: dir) }.value
+            let h = await Task.detached(priority: .utility) { Analysis.appHistory(name, days: n, dir: dir) }.value
+            if !Task.isCancelled { history = h }   // intussen een andere periode gekozen
         }
         .task {
             guard let p = path else { return }

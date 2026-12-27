@@ -169,6 +169,7 @@ struct MeterkastApp: App {
         DockIconRefresh.selfTest()
         LiveLayout.selfTest()
         ReportPDF.selfTest()
+        LogRowTest.selfTest()
         Analysis.selfTest()
         DiskScan.selfTest()
         Diag.selfTest()

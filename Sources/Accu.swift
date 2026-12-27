@@ -39,7 +39,12 @@ enum Power {
         case "Assertions" where msg.hasPrefix("Summary"): kind = .summary
         default: return nil
         }
-        var ac: Bool?, charge: Int?
+        return event(time, kind, msg)
+    }
+
+    /// Reden, stroombron en lading staan in de tekst; `ac`/`charge` = al los bekend (velden uit de .asl-bestanden).
+    private static func event(_ time: Date, _ kind: Event.Kind, _ msg: Substring, ac: Bool? = nil, charge: Int? = nil) -> Event {
+        var ac = ac, charge = charge
         if let u = msg.range(of: "Using ") {
             let rest = msg[u.upperBound...]
             ac = rest.hasPrefix("AC")
@@ -53,10 +58,40 @@ enum Power {
         return Event(time: time, kind: kind, reason: reason, ac: ac, charge: charge)
     }
 
-    /// Het hele log is groot (tientallen MB, ~5 s): grep houdt alleen de soorten regels over, en alleen de laatste 2 dagen tellen.
-    static func readLog(now: Date = Date()) -> [Event] {
-        let out = Diag.run("/bin/sh", ["-c", "/usr/bin/pmset -g log | /usr/bin/grep -E '[+-][0-9]{4} (Sleep|Wake|DarkWake) |Summary- '"], timeout: 30)
+    private static let aslFormat = "$((Time)(sec))|$((com.apple.iokit.domain)(str))|$((powersource)(str))|$((batterypercentage)(str))|$((Message)(str))"
+
+    /// "1798244922|Sleep|Batt|100|Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active" (velden van `aslFormat`)
+    static func parseASL(_ line: Substring) -> Event? {
+        let v = line.split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false)
+        guard v.count == 5, let sec = Double(v[0]) else { return nil }
+        let kind: Event.Kind
+        switch v[1] {
+        case "Sleep": kind = .sleep
+        case "Wake": kind = .wake
+        case "DarkWake": kind = .darkWake
+        case "Assertions" where v[4].hasPrefix("Summary"): kind = .summary
+        default: return nil
+        }
+        return event(Date(timeIntervalSince1970: sec), kind, v[4], ac: v[2].isEmpty ? nil : v[2] == "AC", charge: Int(v[3]))
+    }
+
+    /// Slaap, wekken en stroombron van de laatste 2 dagen; nil als het lezen niet lukte (later opnieuw proberen).
+    /// Eerst uit de dagbestanden waar pmset zelf ook uit leest (~0,5 s processor). Lukt dat niet, dan het hele log via pmset:
+    /// dat kan bij een druk log 20 s of langer duren, en de nieuwste regels komen als laatste.
+    static func readLog(now: Date = Date()) -> [Event]? {
         let cutoff = now.addingTimeInterval(-2 * 86400)
+        let files = (0...2).reversed().compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) }
+            .map { "/private/var/log/powermanagement/\(dayName($0).replacingOccurrences(of: "-", with: ".")).asl" }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        if !files.isEmpty, files.allSatisfy(FileManager.default.isReadableFile) {
+            let out = Diag.run("/usr/bin/syslog", ["-f"] + files + ["-F", aslFormat, "-k", "com.apple.iokit.domain", "Req", "^(Sleep|Wake|DarkWake)$",
+                                                                     "-o", "-k", "com.apple.iokit.domain", "Assertions", "-k", "Message", "Req", "^Summary"], timeout: 30)
+            let ev = out.split(separator: "\n").compactMap(parseASL).filter { $0.time >= cutoff }
+            if !ev.isEmpty { return ev }
+        }
+        let limit = 90.0, start = Date()
+        let out = Diag.run("/bin/sh", ["-c", "/usr/bin/pmset -g log | /usr/bin/grep -E '[+-][0-9]{4} (Sleep|Wake|DarkWake) |Summary- '"], timeout: limit)
+        if Date().timeIntervalSince(start) >= limit { return nil }
         return out.split(separator: "\n").compactMap(parse).filter { $0.time >= cutoff }
     }
 
@@ -148,7 +183,8 @@ enum Power {
 
     struct Drain: Sendable {
         var from: Date, to: Date?
-        var unplugged: Bool             // false: vandaag, aan de lader
+        var unplugged: Bool             // false: heel vandaag (aan de lader, of loskoppelen niet gezien)
+        var onAC = true                 // nu aan de lader
         var startPct: Int?, endPct: Int?
         var apps: [(name: String, wh: Double)] = []
         var total = 0.0
@@ -167,11 +203,29 @@ enum Power {
     }
     static let hasBattery = state() != nil
 
-    static func drain(_ events: [Event], dir: URL, now: Date = Date()) -> Drain {
-        let st = state(), cal = Calendar.current
-        var d = Drain(from: cal.startOfDay(for: now), to: nil, unplugged: false)
-        if let s = lastStretch(events), st?.ac == false ? s.end == nil : s.end.map(cal.isDateInToday) == true {
-            d = Drain(from: s.start, to: s.end, unplugged: true, startPct: s.from, endPct: s.end == nil ? st?.pct : s.to)
+    /// Loskoppelen volgens de eigen metingen: de laatste meting aan de lader en de eerste daarna op de accu.
+    typealias Unplug = (lastAC: Date, at: Date, pct: Int?)
+    static func unplug(_ recent: [Sample]) -> Unplug? {
+        guard let i = recent.lastIndex(where: \.onAC), i + 1 < recent.count else { return nil }
+        return (recent[i].time, recent[i + 1].time, recent[i + 1].battery.map { Int($0.rounded()) })
+    }
+
+    /// Het stuk op de accu om te laten zien. macOS schrijft loskoppelen pas bij de volgende slaap/wek/samenvatting-regel op en het
+    /// log is tot een uur oud: op de accu gaan de eigen metingen dus voor, tenzij het log na de laatste lader-meting een eerder begin heeft.
+    /// nil = heel vandaag.
+    static func shown(_ last: Stretch?, onAC: Bool, unplug: Unplug?, now: Date) -> Stretch? {
+        if onAC { return last?.end.map { Calendar.current.isDate($0, inSameDayAs: now) } == true ? last : nil }
+        let open = last?.end == nil ? last : nil
+        guard let u = unplug else { return open }
+        if let o = open, o.start > u.lastAC, o.start < u.at { return o }
+        return Stretch(start: u.at, from: u.pct)
+    }
+
+    static func drain(_ events: [Event], unplug: Unplug?, dir: URL, now: Date = Date()) -> Drain {
+        let st = state(), cal = Calendar.current, onAC = st?.ac != false
+        var d = Drain(from: cal.startOfDay(for: now), to: nil, unplugged: false, onAC: onAC)
+        if let s = shown(lastStretch(events), onAC: onAC, unplug: unplug, now: now) {
+            d = Drain(from: s.start, to: s.end, unplugged: true, onAC: onAC, startPct: s.from, endPct: s.end == nil ? st?.pct : s.to)
         }
         var texts: [String] = [], day = cal.startOfDay(for: d.from)
         while day <= now {
@@ -210,7 +264,8 @@ enum Power {
     }
 
     /// Alleen wat slaap of schermslaap tegenhoudt; vaste systeemonderdelen (powerd, WindowServer …) niet.
-    static func holds(_ text: String, appName: (Int32) -> String? = { _ in nil }) -> [Hold] {
+    /// `appName` = gewone naam van een app, `exeName` = bestandsnaam van een ander proces; nil = onbekend of al weg.
+    static func holds(_ text: String, appName: (Int32) -> String? = { _ in nil }, exeName: (Int32) -> String? = { _ in nil }) -> [Hold] {
         let what = ["PreventUserIdleDisplaySleep": L("keeping the screen on"), "NoDisplaySleepAssertion": L("keeping the screen on"),
                     "PreventUserIdleSystemSleep": L("preventing sleep"), "NoIdleSleepAssertion": L("preventing sleep"),
                     "PreventSystemSleep": L("preventing all sleep")]
@@ -219,7 +274,10 @@ enum Power {
         for a in assertions(text) {
             guard let w = what[a.type] else { continue }
             let app: String
-            if let p = a.forPID { app = appName(p) ?? "pid \(p)" }
+            if let p = a.forPID {
+                guard let n = appName(p) ?? (a.process == "coreaudiod" ? L("Audio playing") : exeName(p)) else { continue }
+                app = n
+            }
             else if a.process == "runningboardd" || system.contains(a.process) { continue }
             else if a.process == "coreaudiod" { app = L("Audio playing") }
             else { app = appName(a.pid) ?? a.process }
@@ -233,7 +291,21 @@ enum Power {
     }
 
     static func readHolds() -> [Hold] {
-        holds(Diag.run("/usr/bin/pmset", ["-g", "assertions"], timeout: 5)) { NSRunningApplication(processIdentifier: $0)?.localizedName?.trimmingCharacters(in: .whitespaces.union(.controlCharacters)) }   // WhatsApp begint met een onzichtbaar richtingsteken
+        func path(_ pid: Int32) -> String? {
+            var buf = [CChar](repeating: 0, count: 4096)
+            return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : nil
+        }
+        return holds(Diag.run("/usr/bin/pmset", ["-g", "assertions"], timeout: 5), appName: { pid in
+            // WhatsApp begint met een onzichtbaar richtingsteken; sommige systeemdelen hebben als naam alléén zo'n teken
+            if let n = NSRunningApplication(processIdentifier: pid)?.localizedName?.trimmingCharacters(in: .whitespaces.union(.controlCharacters)), !n.isEmpty { return n }
+            return path(pid).flatMap(appInPath)
+        }, exeName: { path($0).map { ($0 as NSString).lastPathComponent } })
+    }
+
+    /// "/Applications/Zoom.app/Contents/…/Helper.app/…" → "Zoom" (buitenste app); nil voor onderdelen van macOS.
+    static func appInPath(_ path: String) -> String? {
+        guard !path.hasPrefix("/System/") else { return nil }
+        return path.split(separator: "/").first { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
     }
 
     static func selfTest() {
@@ -263,6 +335,33 @@ enum Power {
         let done = lastStretch(Array(ev.prefix(8)))
         precondition(done?.from == 80 && done?.to == 73 && done?.end == ev[7].time, "afgesloten stuk")
 
+        // Dagbestanden (.asl): zelfde gebeurtenissen, stroombron en lading in eigen velden
+        let asl = """
+        1798244922|Sleep|Batt|80|Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active
+        1798245510|DarkWake|BATT|79|DarkWake from Deep Idle [CDNP] : due to NUB.SPMI0.SW3 nub-spmi0.0x02 rtc/Maintenance
+        1798279864|Wake|AC|74|Wake from Deep Idle [CDNVA] : due to UserActivity Assertion | lid
+        1798279900|Assertions|||Summary- [System: PrevIdle SysAct] Using Batt(Charge: 73)
+        1798279901|Assertions|||Created something
+        rommel
+        """.split(separator: "\n").compactMap(parseASL)
+        precondition(asl.map(\.kind) == [.sleep, .darkWake, .wake, .summary] && asl.map(\.ac) == [false, false, true, false] && asl.map(\.charge) == [80, 79, 74, 73]
+                     && asl[0].reason == "Clamshell Sleep" && reason(asl[1].reason) == "Power Nap / maintenance" && asl[2].time.timeIntervalSince1970 == 1798279864, "asl \(asl)")
+
+        // Nu op de accu, maar het log weet dat nog niet
+        let t0 = ev[8].time
+        func smp(_ min: Double, _ ac: Bool, _ pct: Double) -> Sample { var x = Sample(); x.time = t0.addingTimeInterval(min * 60); x.onAC = ac; x.battery = pct; return x }
+        let u = unplug([smp(-9, false, 60), smp(-5, true, 88), smp(-4, false, 88), smp(1, false, 87)])
+        precondition(u?.lastAC == t0.addingTimeInterval(-300) && u?.at == t0.addingTimeInterval(-240) && u?.pct == 88, "losgekoppeld")
+        precondition(unplug([smp(0, true, 80)]) == nil && unplug([smp(0, false, 80)]) == nil && unplug([]) == nil, "niet gezien")
+        let own = Stretch(start: t0.addingTimeInterval(-240), from: 88), ended = Stretch(start: t0.addingTimeInterval(-9000), from: 80, end: t0.addingTimeInterval(-3600), to: 73)
+        precondition(shown(ended, onAC: false, unplug: u, now: t0) == own && shown(nil, onAC: false, unplug: u, now: t0) == own, "log loopt achter")
+        precondition(shown(st, onAC: false, unplug: u, now: t0) == own, "log schreef het later op")
+        precondition(shown(Stretch(start: t0.addingTimeInterval(-9000), from: 95), onAC: false, unplug: u, now: t0) == own, "intussen geladen")
+        precondition(shown(Stretch(start: t0.addingTimeInterval(-270), from: 88), onAC: false, unplug: u, now: t0)?.start == t0.addingTimeInterval(-270), "log is preciezer (sliep)")
+        precondition(shown(st, onAC: false, unplug: nil, now: t0) == st && shown(ended, onAC: false, unplug: nil, now: t0) == nil, "zonder eigen meting")
+        precondition(shown(ended, onAC: true, unplug: nil, now: t0) == ended && shown(st, onAC: true, unplug: u, now: t0) == nil
+                     && shown(ended, onAC: true, unplug: nil, now: t0.addingTimeInterval(2 * 86400)) == nil, "aan de lader")
+
         let csv = AppUsage.csvHeader + """
         2026-11-18 09:59:00,Zoom,app,30.0,1.00,6.00,0.0,12.00
         2026-11-18 10:00:00,Zoom,app,30.0,1.00,6.00,0.0,12.00
@@ -283,9 +382,17 @@ enum Power {
            pid 120(coreaudiod): [0x0000501500019f11] 00:03:00 PreventUserIdleSystemSleep named: "com.apple.audio.context"
         No kernel assertions.
         """
-        let h = holds(asr) { $0 == 4895 ? "WhatsApp" : $0 == 36877 ? "Zoom" : nil }
+        let h = holds(asr, appName: { $0 == 4895 ? "WhatsApp" : $0 == 36877 ? "Zoom" : nil })
         precondition(h == [Hold(app: "WhatsApp", what: "preventing sleep", age: ""), Hold(app: "Zoom", what: "keeping the screen on", age: "1h 12m"),
                            Hold(app: "Audio playing", what: "preventing sleep", age: "3m")], "assertions \(h)")
+        // Namens een ander proces: nooit een kaal procesnummer
+        func forPid(_ owner: String, _ pid: Int) -> String {
+            "   pid 9(\(owner)): [0x0000501500019f11] 00:03:00 PreventUserIdleSystemSleep named: \"x\"\n\tCreated for PID: \(pid).\n"
+        }
+        let h2 = holds(forPid("coreaudiod", 1) + forPid("runningboardd", 2) + forPid("runningboardd", 3), exeName: { $0 == 2 ? "nsurlsessiond" : nil })
+        precondition(h2.map(\.app) == ["Audio playing", "nsurlsessiond"], "zonder naam \(h2)")
+        precondition(appInPath("/Applications/Zoom.app/Contents/Frameworks/Aid.app/Contents/MacOS/Aid") == "Zoom" && appInPath("/System/Library/CoreServices/X.app/Contents/MacOS/X") == nil
+                     && appInPath("/usr/libexec/nsurlsessiond") == nil, "app in pad")
         precondition(BatteryHealth.parse(BatteryHealth.header + "2026-11-17,103,31\n2026-11-18,102,\nrommel\n").map(\.pct) == [103, 102], "gezondheid-csv")
     }
 }
@@ -326,13 +433,15 @@ enum BatteryHealth {
 
 // MARK: - Weergave
 
-/// Het pmset-log één keer lezen voor beide accu-onderdelen; 10 minuten bewaard.
+/// Het energielog één keer lezen voor beide accu-onderdelen; een uur bewaard (een mislukte poging niet).
 @MainActor private enum PowerLog {
-    private static var task: Task<[Power.Event], Never>?, at = Date.distantPast
+    private static var task: Task<[Power.Event]?, Never>?, at = Date.distantPast
     static func events() async -> [Power.Event] {
-        if task == nil || Date().timeIntervalSince(at) > 3600 {   // pmset-log lezen kost ~5 s processor: hooguit 1× per uur
+        if task == nil || Date().timeIntervalSince(at) > 3600 {
             at = Date(); task = Task.detached(priority: .utility) { Power.readLog() } }
-        return await task!.value
+        let t = task!, ev = await t.value
+        if ev == nil, task == t { task = nil }
+        return ev ?? []
     }
 }
 
@@ -363,7 +472,7 @@ private struct PowerCard<Content: View>: View {
 /// 1. Wat trok de accu leeg: apps op energie sinds het loskoppelen.
 struct DrainSection: View {
     @Environment(\.theme) private var theme
-    let index: Int, dir: URL
+    let index: Int, meter: Meter
     @MainActor private static var cache: Power.Drain?
     @State private var drain = MainActor.assumeIsolated { DrainSection.cache }
 
@@ -390,14 +499,14 @@ struct DrainSection: View {
             } else { ProgressView().controlSize(.small) }
         }
         .task {
-            let ev = await PowerLog.events(), dir = dir
-            let d = await Task.detached(priority: .utility) { Power.drain(ev, dir: dir) }.value
+            let ev = await PowerLog.events(), dir = meter.logDir, unplug = Power.unplug(meter.recent)
+            let d = await Task.detached(priority: .utility) { Power.drain(ev, unplug: unplug, dir: dir) }.value
             Self.cache = d; drain = d
         }
     }
 
     private func subtitle(_ d: Power.Drain) -> String {
-        guard d.unplugged else { return L("Today · on the charger now") }
+        guard d.unplugged else { return d.onAC ? L("Today · on the charger now") : L("Today · on battery") }
         let pcts = d.startPct.map { s in "\(s)% → " + (d.endPct.map { "\($0)%" } ?? "?") } ?? ""
         return L("Since unplugged \(when.string(from: d.from))") + (d.to.map { L(" until \(when.string(from: $0))") } ?? "") + (pcts.isEmpty ? "" : " · " + pcts)
     }
@@ -572,6 +681,7 @@ enum LearnedBattery {
             while j + 1 < pts.count, pts[j + 1].t.timeIntervalSince(pts[j].t) <= 180, pts[j + 1].pct <= pts[j].pct + 0.05 { j += 1 }
             var a = i, b = j
             while a < b, abs(pts[a + 1].pct - pts[a].pct) < 0.05 { a += 1 }
+            if a < b { a += 1 }   // vanaf de eerste daling: hoeveel van het eerste hele procent al weg was weten we niet
             while b > a, abs(pts[b - 1].pct - pts[b].pct) < 0.05 { b -= 1 }
             i = j + 1
             let h = pts[b].t.timeIntervalSince(pts[a].t) / 3600, drop = pts[a].pct - pts[b].pct
@@ -638,19 +748,21 @@ enum LearnedBattery {
         }
     }
 
-    /// (tijd, batterij_pct, helderheid) uit de laatste 7 dagen, op volgorde. Helderheid nil in oudere logs of met het deksel dicht.
+    /// (tijd, batterij_pct, helderheid) uit de laatste 7 dagen, één per minuut, op volgorde. Helderheid nil in oudere logs of met het deksel dicht.
     static func load(dir: URL, now: Date) -> [(t: Date, pct: Double, br: Double?)] {
         let cal = Calendar.current, from = now.addingTimeInterval(-7 * 86400)
         var out: [(t: Date, pct: Double, br: Double?)] = []
         for back in (0...7).reversed() {
-            guard let day = cal.date(byAdding: .day, value: -back, to: now),
-                  let text = Logs.read(dir.appendingPathComponent("meterkast-\(Power.dayName(day)).csv")) else { continue }
-            var ti = 0, bi = -1, hi = -1
-            for line in text.split(separator: "\n") {
-                let v = line.split(separator: ",", omittingEmptySubsequences: false)
-                if v.first == "tijd" { ti = v.firstIndex(of: "tijd") ?? 0; bi = v.firstIndex(of: "batterij_pct") ?? -1; hi = v.firstIndex(of: "helderheid_pct") ?? -1; continue }
-                guard bi >= 0, v.count > max(ti, bi), let p = Double(v[bi]), let t = Sample.stamp.date(from: String(v[ti])), t >= from else { continue }
-                out.append((t, p, hi >= 0 && v.count > hi ? Double(v[hi]) : nil))
+            guard let day = cal.date(byAdding: .day, value: -back, to: now) else { continue }
+            autoreleasepool {
+                guard let text = Logs.read(dir.appendingPathComponent("meterkast-\(Power.dayName(day)).csv")) else { return }
+                var ti = 0, bi: Int?, hi: Int?, prev: LogRow.Minute?, clock = LogClock()
+                LogRow.read(text, header: { ti = $0["tijd"] ?? 0; bi = $0["batterij_pct"]; hi = $0["helderheid_pct"]; return bi != nil }) { r in
+                    // Eén punt per minuut is genoeg (pieces rekent met gaten tot 3 min)
+                    guard let k = r.minute(ti), k != prev, let p = r.double(bi), let t = clock.date(r, ti, seconds: true) else { return }
+                    prev = k
+                    if t >= from { out.append((t, p, r.double(hi))) }
+                }
             }
         }
         return out
@@ -672,6 +784,23 @@ enum LearnedBattery {
         let r = rate(pts, now: now)!
         precondition(abs(r.perHour - 10) < 0.3 && abs(r.hours - 4) < 0.1, "geleerd tempo \(r)")
         precondition(rate(Array(pts.prefix(15)), now: now) == nil, "te kort/vlak")
+        // Hele procenten (zo meldt macOS het) en korte sessies: het half gebruikte eerste procent telt niet als heel
+        var short: [Point] = []
+        for i in 0..<12 {
+            let s0 = now.addingTimeInterval(Double(i - 13) * 7200), from = 80 + Double(i) / 12
+            for m in 0...20 { short.append((s0.addingTimeInterval(Double(m) * 60), (from - Double(m) / 6).rounded(.up))) }
+        }
+        let sr = rate(short, now: now)!
+        precondition(abs(sr.perHour - 10) < 0.3, "hele procenten \(sr)")
+        // Inlezen: één punt per minuut, ook met lege en kapotte velden
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fusebox-accu-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let d0 = Power.dayName(now)
+        try? "tijd,cpu_pct,batterij_pct,helderheid_pct\n\(d0) 00:00:01,5,,40\n\(d0) 00:00:03,5,81.0,40\n\(d0) 00:00:05,5,80.0,\n\(d0) 00:01:01,5,80.0,\nrommel\n"
+            .write(to: tmp.appendingPathComponent("meterkast-\(d0).csv"), atomically: true, encoding: .utf8)
+        let ld = load(dir: tmp, now: now)
+        precondition(ld.map(\.pct) == [81, 80] && ld[0].br == 40 && ld[1].br == nil && ld[0].t == Sample.stamp.date(from: "\(d0) 00:00:03"), "log inlezen \(ld)")
         // Mengen: 50% bij 10 %/uur = 300 min; laatste 15 min 5% weg (20 %/uur) → half/half 15 %/uur = 200 min
         precondition(minutes(pct: 50, at: now, learned: 10, since: nil) == 300, "zonder recent")
         precondition(minutes(pct: 50, at: now, learned: 10, since: (now.addingTimeInterval(-900), 55)) == 200, "mengen")
