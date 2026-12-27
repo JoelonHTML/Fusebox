@@ -6,7 +6,7 @@ namespace Fusebox.Core.Live;
 /// <summary>The prefs a Live card needs, read once per render (Core stays free of Prefs).</summary>
 public sealed record LiveOptions(
     IReadOnlySet<string> Absolute, bool NetBits = false, bool NetPing = false, bool HasPingHost = true, bool BatteryTime = true,
-    double WarnCpu = 85, double WarnTemp = 95, double WarnPing = 100, int CpuCount = 0)
+    double WarnCpu = 85, double WarnTemp = 95, double WarnPing = 100, int CpuCount = 0, string NetSpeed = "")
 {
     public bool IsAbsolute(Metric m) => Absolute.Contains(Metrics.Id(m));
 }
@@ -78,6 +78,10 @@ public static class LiveCards
             }
         }
     }
+
+    /// <summary>The NET card with the last speed test ("412 Mbit") after the response time. Only the response time has a warning colour.</summary>
+    public static CardData WithSpeed(CardData net, string speed) =>
+        speed.Length == 0 ? net : net.Side.Length == 0 ? net with { Side = speed, SideLevel = 0 } : net with { Side = $"{net.Side} · {speed}" };
 
     static string Num(double v, string text) => double.IsFinite(v) ? text : "";
 

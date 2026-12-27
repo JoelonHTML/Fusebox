@@ -5,6 +5,48 @@ using Fusebox.Core.Processes;
 
 public class LiveCardTests
 {
+    [Fact]
+    public void CoreBarsLeaveRoomForTheValue()
+    {
+        // 243 and 288 DIPs inside the card, minus label, gaps and value (30 + 16 + 80)
+        double narrow = 243 - 126, wide = 288 - 126;
+        Assert.Equal((6.0, 2.0), CoreBarFit.Pick(wide, 16, false, 6));
+        Assert.Equal((4.0, 2.0), CoreBarFit.Pick(narrow, 16, false, 6));
+        Assert.Equal((3.0, 1.0), CoreBarFit.Pick(narrow, 24, false, 6));
+        foreach (int n in new[] { 16, 20, 24, 32 })
+            foreach (var room in new[] { narrow, wide })
+                if (CoreBarFit.Pick(room, n, true, 6) is { } b) Assert.True(CoreBarFit.Width(n, b.Bar, b.Spacing, true) <= room);
+        Assert.Equal((2.0, 1.0), CoreBarFit.Pick(narrow, 32, false, 6));
+        Assert.Null(CoreBarFit.Pick(60, 32, false, 6));
+        Assert.Equal((4.0, 2.0), CoreBarFit.Pick(1000, 8, false, 4));
+    }
+
+    [Fact]
+    public void FirstSampleHidesNoCards()
+    {
+        var p = new MetricPresence();
+        var first = new LiveSample { RamUsed = 1, RamTotal = 2 };
+        Assert.True(p.Shows(Metric.Cpu, null, 0));
+        Assert.True(p.Shows(Metric.Cpu, first, 1));
+        Assert.True(p.Shows(Metric.Gpu, first, 1));
+        Assert.False(p.Shows(Metric.Battery, first, 1));
+        Assert.True(p.Shows(Metric.Cpu, new LiveSample { Cpu = 5 }, 2));
+        Assert.False(p.Shows(Metric.Gpu, new LiveSample { Cpu = 5 }, 2));   // no graphics counter on this PC
+        Assert.True(p.Shows(Metric.Cpu, new LiveSample(), 3));              // one failed reading
+        Assert.False(p.Shows(Metric.Gpu, new LiveSample(), 1));             // after a long sleep
+    }
+
+    [Fact]
+    public void SpeedStandsAfterTheResponseTime()
+    {
+        var slow = S(); slow.PingMs = 500;
+        var with = LiveCards.WithSpeed(LiveCards.Card(Metric.Net, slow, Opt(ping: true)), "412 Mbit");
+        Assert.Equal(("500 ms · 412 Mbit", 2), (with.Side, with.SideLevel));
+        var alone = LiveCards.WithSpeed(LiveCards.Card(Metric.Net, slow, Opt()), "412 Mbit");
+        Assert.Equal(("412 Mbit", 0), (alone.Side, alone.SideLevel));       // no response time shown = no warning colour
+        Assert.Equal("", LiveCards.WithSpeed(LiveCards.Card(Metric.Net, S(), Opt()), "").Side);
+    }
+
     static LiveOptions Opt(string absolute = "ram,ssd", bool bits = false, bool ping = false) =>
         new(absolute.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(), NetBits: bits, NetPing: ping, CpuCount: 8);
 
@@ -176,6 +218,15 @@ public class SparkTests
         Assert.Equal(100, t.Count);
         Assert.Equal(4.5, t[0]);
         Assert.Equal(150, SparkGeometry.Thin(v.Take(150).ToList(), 300).Count);
+    }
+
+    [Fact]
+    public void GlideScaleSettlesEarly()
+    {
+        Assert.Equal(10, SparkGeometry.GlideTop(10, 50, 0));
+        Assert.InRange(SparkGeometry.GlideTop(10, 50, 0.1), 11, 49);
+        Assert.Equal(50, SparkGeometry.GlideTop(10, 50, 0.22));       // from here on only the position changes
+        Assert.Equal(50, SparkGeometry.GlideTop(50, 50, 0.1));
     }
 
     [Fact]

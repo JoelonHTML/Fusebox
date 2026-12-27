@@ -12,6 +12,9 @@ public static class Prefs
 {
     public static readonly PrefStore Store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fusebox", "settings.json"));
 
+    // Changes are written a moment later (PrefStore.Flush): every normal way out still writes them.
+    static Prefs() => AppDomain.CurrentDomain.ProcessExit += (_, _) => Store.Flush();
+
     /// <summary>Raised after a value changed, with its key, on the thread that called Set (marshal to the UI yourself).</summary>
     public static event Action<string>? Changed { add => Store.Changed += value; remove => Store.Changed -= value; }
 

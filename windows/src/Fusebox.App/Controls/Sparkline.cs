@@ -16,7 +16,7 @@ public sealed record PeakSpan(int From, int To, object Tag);
 
 /// <summary>
 /// The Live graph (§3.5, §10.10): accent area (15 %), 1.5 px line, optional second line (50 %, 1 px), rounded polyline, right-aligned,
-/// thinned when dense, scale fixed or automatic. Cheap: three Paths rebuilt only when the data or the line moved ≥ ½ device pixel.
+/// thinned when dense, scale fixed or automatic. Cheap: three Paths rebuilt only for new data; a glide just moves them, per ≥ ½ device pixel.
 /// Glides one step after each sample on the shared <see cref="Anim"/> clock (never when hidden / Low impact). Optional hover line with
 /// a label in a band above the plot, peak highlight and peak click, and a reveal from the right edge on launch.
 /// </summary>
@@ -25,7 +25,9 @@ public sealed partial class Sparkline : Grid
     /// <summary>Time, value and (full mode) cause for the sample at an index of the series last given to <see cref="Update"/>.</summary>
     public delegate (string Time, string Value, string? Cause) HoverText(int index);
 
-    readonly Canvas plot = new();
+    readonly Canvas plot = new();                 // clipped, never moves
+    readonly TranslateTransform slide = new();
+    readonly Canvas moving = new();               // the paths: a glide only changes slide.X
     readonly Path area = new() { Fill = ThemeService.Brush("FuseboxGraphFill") };
     readonly Path line = new() { Stroke = ThemeService.Brush("FuseboxGraph"), StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
     readonly Path line2 = new() { Stroke = ThemeService.Brush("FuseboxGraphSecond"), StrokeThickness = 1, StrokeLineJoin = PenLineJoin.Round };
@@ -37,7 +39,7 @@ public sealed partial class Sparkline : Grid
     IReadOnlyList<double> main = [], second = [];
     double top = 100, bottom, scale = 1, step;
     bool thinned;
-    double drawnShift = double.NaN, drawnStep = double.NaN;
+    double drawnTop = double.NaN, drawnStep = double.NaN;
 
     // glide
     GlideKind glide;
@@ -69,7 +71,9 @@ public sealed partial class Sparkline : Grid
     {
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);   // hit-testing for the hover; clicks still reach the card
         plot.Children.Add(selected);
-        plot.Children.Add(area); plot.Children.Add(line2); plot.Children.Add(line);
+        moving.RenderTransform = slide;
+        moving.Children.Add(area); moving.Children.Add(line2); moving.Children.Add(line);
+        plot.Children.Add(moving);
         Children.Add(plot);
         Children.Add(hoverLine);
         hoverText.Inlines.Add(runTime); hoverText.Inlines.Add(new Run { Text = "  " }); hoverText.Inlines.Add(runValue); hoverText.Inlines.Add(runCause);
@@ -105,7 +109,7 @@ public sealed partial class Sparkline : Grid
         double newTop = double.IsNaN(top) ? SparkGeometry.AutoTop(values, secondValues) : top;
         var kind = GlideKind.None;
         double w = ActualWidth;
-        if (Glide && Anim.Allowed && w > 0 && !SparkGeometry.NeedsThinning(values.Count, w))
+        if (Glide && Anim.Allowed && w > 0 && !SparkGeometry.NeedsThinning(values.Count + 1, w))
             kind = SparkGeometry.Detect(main, values);
         if (kind != GlideKind.None)
         {
@@ -116,7 +120,6 @@ public sealed partial class Sparkline : Grid
         else { gliding = false; glide = GlideKind.None; }
         main = values; second = secondValues ?? [];
         this.top = newTop; this.bottom = bottom;
-        drawnShift = drawnStep = double.NaN;
         if (revealPending && values.Count >= 2) { revealPending = false; StartReveal(); }
         Redraw();
         UpdateSelected();
@@ -135,64 +138,72 @@ public sealed partial class Sparkline : Grid
     void Redraw()
     {
         if (gliding) { DrawGlide(Math.Clamp((Anim.Now - glideStart) / SparkGeometry.GlideSeconds, 0, 1), force: true); return; }
-        Draw(main, second, top, 0, double.NaN);
+        Draw(main, second, top, double.NaN);
     }
 
     void DrawGlide(double p, bool force = false)
     {
         double w = ActualWidth, dpi = XamlRoot?.RasterizationScale ?? 1;
         int n = glideFrom.Count;
-        if (w <= 0 || n < 2 || p >= 1) { drawnShift = drawnStep = double.NaN; Draw(main, second, top, 0, double.NaN); return; }
-        double t = glideTopFrom + (top - glideTopFrom) * p;
+        if (w <= 0 || n < 2) { Draw(main, second, top, double.NaN); return; }
+        double t = SparkGeometry.GlideTop(glideTopFrom, top, p);
         if (glide == GlideKind.Slide)
         {
-            double st = w / (n - 1), shift = -(1 - p) * st;
-            if (!force && !double.IsNaN(drawnShift) && !SparkGeometry.ShouldRedraw(shift - drawnShift, dpi) && Math.Abs(t - top) < 1e-9) return;
-            drawnShift = shift;
-            var a = new List<double>(glideFrom) { main[^1] };
-            var b = second.Count > 0 && glideFromSecond.Count > 0 ? new List<double>(glideFromSecond) { second[^1] } : [];
-            Draw(a, b, t, shift, st);
+            // The old points plus the new one, drawn once; from there only the position changes.
+            double st = w / (n - 1), x = (1 - p) * st;
+            bool build = force || t != drawnTop;
+            if (build)
+            {
+                drawnTop = t;
+                var a = new List<double>(glideFrom) { main[^1] };
+                var b = second.Count > 0 && glideFromSecond.Count > 0 ? new List<double>(glideFromSecond) { second[^1] } : [];
+                Draw(a, b, t, st);
+            }
+            if (build || p >= 1 || SparkGeometry.ShouldRedraw(x - slide.X, dpi)) slide.X = x;
         }
         else
         {
+            if (p >= 1) { Draw(main, second, top, double.NaN); return; }
             double s0 = w / (n - 1), s1 = w / n, st = s0 + (s1 - s0) * p;
-            if (!force && !double.IsNaN(drawnStep) && !SparkGeometry.ShouldRedraw((st - drawnStep) * n, dpi) && Math.Abs(t - top) < 1e-9) return;
-            drawnStep = st;
-            Draw(main, second, t, 0, st, leftAligned: true);
+            if (!force && t == drawnTop && !SparkGeometry.ShouldRedraw((st - drawnStep) * n, dpi)) return;
+            drawnTop = t; drawnStep = st;
+            Draw(main, second, t, st, leftAligned: true);
         }
     }
 
     /// <summary>Builds the three paths. step NaN = even spacing over the full width.</summary>
-    void Draw(IReadOnlyList<double> a, IReadOnlyList<double> b, double topValue, double shift, double stepPx, bool leftAligned = false)
+    void Draw(IReadOnlyList<double> a, IReadOnlyList<double> b, double topValue, double stepPx, bool leftAligned = false)
     {
+        slide.X = 0;
         double w = ActualWidth, h = Math.Max(ActualHeight - BandHeight, 0);
         if (w <= 0 || h <= 0 || a.Count < 2) { area.Data = null; line.Data = null; line2.Data = null; UpdateClip(); return; }
         var va = SparkGeometry.Thin(a, w);
         thinned = va.Count != a.Count;
-        var pa = Pts(va, w, h, topValue, shift, stepPx, leftAligned);
-        line.Data = Geometry(pa, false, h);
-        area.Data = Geometry(pa, true, h);
+        var pa = Pts(va, w, h, topValue, stepPx, leftAligned);
+        var sa = SparkGeometry.Rounded(pa);
+        line.Data = Geometry(pa, sa, false, h);
+        area.Data = Geometry(pa, sa, true, h);
         if (b.Count >= 2)
         {
-            var pb = Pts(SparkGeometry.Thin(b, w), w, h, topValue, shift, stepPx, leftAligned);
-            line2.Data = Geometry(pb, false, h);
+            var pb = Pts(SparkGeometry.Thin(b, w), w, h, topValue, stepPx, leftAligned);
+            line2.Data = Geometry(pb, SparkGeometry.Rounded(pb), false, h);
         }
         else line2.Data = null;
         UpdateClip();
     }
 
-    List<(double X, double Y)> Pts(IReadOnlyList<double> v, double w, double h, double topValue, double shift, double stepPx, bool leftAligned)
+    List<(double X, double Y)> Pts(IReadOnlyList<double> v, double w, double h, double topValue, double stepPx, bool leftAligned)
     {
-        if (!leftAligned) return SparkGeometry.Points(v, w, h, topValue, bottom, shift, double.IsNaN(stepPx) ? 0 : stepPx);
+        if (!leftAligned) return SparkGeometry.Points(v, w, h, topValue, bottom, step: double.IsNaN(stepPx) ? 0 : stepPx);
         var p = new List<(double, double)>(v.Count);
         for (int i = 0; i < v.Count; i++) p.Add((i * stepPx, SparkGeometry.Y(v[i], h, topValue, bottom)));
         return p;
     }
 
-    static Geometry Geometry(List<(double X, double Y)> pts, bool closed, double h)
+    static Geometry Geometry(List<(double X, double Y)> pts, List<Seg> segs, bool closed, double h)
     {
         var fig = new PathFigure { StartPoint = new Point(pts[0].X, pts[0].Y), IsClosed = closed, IsFilled = closed };
-        foreach (var s in SparkGeometry.Rounded(pts))
+        foreach (var s in segs)
             fig.Segments.Add(s.Quad
                 ? new QuadraticBezierSegment { Point1 = new Point(s.Cx, s.Cy), Point2 = new Point(s.X, s.Y) }
                 : new LineSegment { Point = new Point(s.X, s.Y) });

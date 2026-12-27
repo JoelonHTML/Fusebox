@@ -62,6 +62,7 @@ public static class Uninstaller
 
             StopOthers();
             try { Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run").DeleteValue("Fusebox", false); } catch { }
+            StartAtLogin.ClearApproved();
             try { File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Fusebox.lnk")); } catch { }
             try { AppNotificationManager.Default.UnregisterAll(); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }

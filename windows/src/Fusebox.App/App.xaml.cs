@@ -201,6 +201,7 @@ public partial class App : Application
         Logbook.Stop();
         Blackout.Shutdown();
         Live.Shutdown();
+        Prefs.Store.Flush();
         Tray?.Dispose();
         Current.Exit();
     }

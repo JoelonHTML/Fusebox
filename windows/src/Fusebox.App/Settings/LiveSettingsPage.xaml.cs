@@ -38,11 +38,6 @@ public sealed partial class LiveSettingsPage : Page
         Body.Children.Add(Section("Larger window: graphs"));
         Body.Children.Add(Block(Parts.GraphCards()));
         AddG(Card("Graphs show the last", "", MinutesBox()));
-        if (temps)
-        {
-            AddG(Card("CPU graph", "", Choice("cpuGraph", [("usage", L("Usage")), ("temp", L("Temperature")), ("both", L("Both"))])));
-            AddG(Card("GPU graph", "", Choice("gpuGraph", [("usage", L("Usage")), ("temp", L("Temperature")), ("both", L("Both"))])));
-        }
         AddG(Card("Smooth large graphs", "Large graphs glide instead of stepping with each measurement. Costs a little more processor in a big window.", Toggle("smoothBig")));
         void Graphs() { foreach (var c in graphOnly) c.IsEnabled = Prefs.Str("graphs") != "never"; }
         Graphs();
@@ -73,7 +68,6 @@ public sealed partial class LiveSettingsPage : Page
             Kit.WhileTheme(bat, Bat);
             Kit.WhilePrefs(bat, k => { if (k == "batteryTime") Bat(); });
             Body.Children.Add(WithPreview(Card("Battery time", "Next to BAT: on battery, how long until empty; while charging (battery with a bolt), how long until full. Windows' own estimate.", Toggle("batteryTime")), bat));
-            Body.Children.Add(Card("Learn battery time from my use", "On battery, \"time left\" comes from how fast your battery drained over the last 7 days, mixed with the last 15 minutes. Needs 2 hours on battery first; until then Windows' estimate.", Toggle("learnedBattery")));
         }
 
         Body.Children.Add(Section("Units"));

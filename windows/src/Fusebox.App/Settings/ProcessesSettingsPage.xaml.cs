@@ -15,17 +15,15 @@ public sealed partial class ProcessesSettingsPage : Page
 
         Body.Children.Add(Section("When you open Processes"));
         Body.Children.Add(Card("Show", "", Choice("procFilter", [("all", L("All")), ("apps", L("Apps")), ("background", L("Background")), ("macos", "Windows")]), ""));
-        Body.Children.Add(Card("Sort by", "", Choice("procSort", [("cpu", "CPU"), ("ram", L("Memory")), ("energy", L("Energy")), ("gpu", "GPU"), ("name", L("Name"))]), ""));
+        Body.Children.Add(Card("Sort by", "", Choice("procSort", [("cpu", "CPU"), ("ram", L("Memory")), ("gpu", "GPU"), ("name", L("Name"))]), ""));
 
-        (string Id, string Label)[] columns = [("disk", L("Disk")), ("net", L("Network")), ("energy", L("Energy")), ("gpu", "GPU"), ("threads", L("Threads")), ("running", L("Running"))];
+        (string Id, string Label)[] columns = [("disk", L("Disk")), ("gpu", "GPU"), ("threads", L("Threads")), ("running", L("Running"))];
         var preview = new ContentPresenter();
         void Redraw()
         {
             string sort = Prefs.Str("procSort");
             var cols = new List<(string, string, bool)> { ("CPU", "12%", sort == "cpu"), ("RAM", "1.4 GB", sort == "ram") };
             if (Shown("disk")) cols.Add((L("Disk"), "1.2 MB/s", false));
-            if (Shown("net")) cols.Add((L("Network"), "↓ 80 KB/s", false));
-            if (Shown("energy")) cols.Add((L("Energy"), "1.3 W", sort == "energy"));
             if (Shown("gpu")) cols.Add(("GPU", "4%", sort == "gpu"));
             if (Shown("threads")) cols.Add((L("Threads"), "32", false));
             if (Shown("running")) cols.Add((L("Running"), "2 h", false));
@@ -33,16 +31,15 @@ public sealed partial class ProcessesSettingsPage : Page
         }
         Redraw();
         Kit.WhileTheme(preview, Redraw);
-        Kit.WhilePrefs(preview, k => { if (k is "procHide" or "netPerApp" or "procSort") Redraw(); });
-        // They store what is off, so a newly added column is on. Network is its own setting (netPerApp, off by default: it costs a little).
+        Kit.WhilePrefs(preview, k => { if (k is "procHide" or "procSort") Redraw(); });
+        // They store what is off, so a newly added column is on.
         var list = CheckList("Columns", "\uE9D5", columns, Shown, (id, on) =>
         {
-            if (id == "net") { Prefs.Set("netPerApp", on); return; }
             var l = Prefs.List("procHide").Where(x => x != id).ToList();
             if (!on) l.Add(id);
             Prefs.SetList("procHide", l);
         }, Parts.Capped(640, preview),
-            Kit.CaptionText(L("Columns appear when the window is wide enough. Network: download and upload per app, read on this PC only while you look at Fusebox. Also shows the busiest app on the Live NET card.")));
+            Kit.CaptionText(L("Columns appear when the window is wide enough.")));
         list.Margin = new Thickness(0, 20, 0, 0);
         Body.Children.Add(list);
 
@@ -52,7 +49,7 @@ public sealed partial class ProcessesSettingsPage : Page
         Note();
     }
 
-    static bool Shown(string id) => id == "net" ? Prefs.Bool("netPerApp") : !Prefs.List("procHide").Contains(id);
+    static bool Shown(string id) => !Prefs.List("procHide").Contains(id);
 
     readonly SettingsCard hide;
 

@@ -11,7 +11,7 @@ public enum GlideKind { None, Slide, Grow }
 /// </summary>
 public static class SparkGeometry
 {
-    public const double Roundness = 0.2, GlideSeconds = 1.9, RedrawPixels = 0.5;
+    public const double Roundness = 0.2, GlideSeconds = 1.9, ScaleSeconds = 0.4, RedrawPixels = 0.5;
 
     /// <summary>More than 2 points per pt of width → bucket average down to max(width, 2) points (and no glide).</summary>
     public static bool NeedsThinning(int count, double width) => count > width * 2;
@@ -101,6 +101,16 @@ public static class SparkGeometry
 
     /// <summary>Redraw only when the line moved at least half a device pixel since the last drawn state.</summary>
     public static bool ShouldRedraw(double movedDip, double dpiScale) => Math.Abs(movedDip) * dpiScale >= RedrawPixels;
+
+    /// <summary>
+    /// The scale's top at glide progress p (0…1): it reaches the new top in the first 0.4 s, so the path is rebuilt a few times and after
+    /// that only moves.
+    /// </summary>
+    public static double GlideTop(double from, double to, double p)
+    {
+        double q = Motion.Smoothstep(p * GlideSeconds / ScaleSeconds);
+        return q >= 1 || from == to ? to : from + (to - from) * q;
+    }
 
     /// <summary>Hover: index of the point nearest to x (0..width) among n right-aligned points.</summary>
     public static int Nearest(double x, double width, int n)
