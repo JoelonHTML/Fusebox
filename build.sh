@@ -75,5 +75,6 @@ codesign --force "${SIGN[@]}" "$APP" >/dev/null
 [ -d "$OLD" ] && mv "$OLD" "$HOME/.Trash/Meterkast-oud-$(date +%s).app"
 touch "$APP" # Finder/Dock laten weten dat het icoon veranderd kan zijn
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
-[ -n "$WAS_RUNNING" ] && open "$APP"
+# Vlak na het afsluiten weigert macOS soms even (fout -600 of -609); dat mag een release niet afbreken
+if [ -n "$WAS_RUNNING" ]; then open "$APP" 2>/dev/null || { sleep 3; open "$APP" || echo "let op: Fusebox zelf even openen"; }; fi
 echo "klaar: $APP"
