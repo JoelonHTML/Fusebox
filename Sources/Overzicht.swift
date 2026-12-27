@@ -150,7 +150,7 @@ struct OverviewView: View {
         guard t >= .l else { return r }
         var r = r
         if let p = meter.peaks.peaks(m, since: Calendar.current.startOfDay(for: Date())).last {
-            r.facts.insert(Fact(label: L("Last peak"), value: Peaks.clock.string(from: p.at) + (p.app.map { " · \($0)" } ?? "")), at: min(1, r.facts.count))
+            r.facts.insert(Fact(label: L("Last peak"), value: Peaks.clock.string(from: p.at) + (p.app.map { " · \(AppMonitor.title($0))" } ?? "")), at: min(1, r.facts.count))
         }
         if m == .battery, let f = WirelessWatcher.lowestFact() { r.facts.append(f) }
         return r
@@ -281,7 +281,7 @@ struct MetricView: View {
                     Text(f.value).font(theme.number(size)).foregroundStyle(theme.onRow()).lineLimit(1).fixedSize()
                 }
                 if let app = f.app, let openApp {   // top-app: klik = zijn app-pagina (de knop wint van de tik op de kaart)
-                    Button { openApp(app) } label: { line.contentShape(.rect) }.buttonStyle(.plain).pointerStyle(.link).help("Open \(app.name)")
+                    Button { openApp(app) } label: { line.contentShape(.rect) }.buttonStyle(.plain).pointerStyle(.link).help("Open \(app.title)")
                 } else { line }
             }
         }

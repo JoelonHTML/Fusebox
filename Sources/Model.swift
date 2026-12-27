@@ -58,14 +58,20 @@ final class Meter: ObservableObject {
     /// Bij openen van de Programs-pagina meteen meten, zodat de lijst niet 2 s leeg is.
     var programsVisible = false {
         didSet {
-            guard programsVisible && !oldValue else { return }
-            let s = latest
-            Self.work.async { [self] in
-                let apps = ui.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB)
-                DispatchQueue.main.async { self.ui.apps = apps }
-            }
+            if programsVisible && !oldValue { measurePrograms() }
         }
     }
+    private func measurePrograms() {
+        programsAt = Date()
+        let s = latest
+        Self.work.async { [self] in
+            let apps = ui.measure(totalCPU: s.cpu, totalMemGB: s.ramUsedGB)
+            DispatchQueue.main.async { self.ui.apps = apps }
+        }
+    }
+    /// Is het hoofdvenster te zien? `looking` is ook waar door alleen een menubalk-plekje.
+    private static func isMain(_ w: NSWindow) -> Bool { w.identifier?.rawValue.hasPrefix("main") == true }
+    private var mainVisible: Bool { NSApp.windows.contains { Self.isMain($0) && $0.isVisible && $0.occlusionState.contains(.visible) } }
     /// Meten gebeurt hier (één tegelijk), niet op de hoofdthread: de SMC-sensoren (~11 ms per 10 s), de schijf
     /// (~6 ms per minuut) en de programmalijst (~120 ms de eerste keer) lieten anders animaties en tabwissels haperen.
     static let work = DispatchQueue(label: "fusebox.meten", qos: .utility)
@@ -127,8 +133,12 @@ final class Meter: ObservableObject {
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = true }
         ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = false; self?.refresh() }
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] n in
-            if (n.object as? NSWindow)?.occlusionState.contains(.visible) == true { self?.refresh() }
+            guard let self, let w = n.object as? NSWindow, w.occlusionState.contains(.visible) else { return }
+            self.refresh()
+            // Processes stond open achter een dicht of bedekt venster en werd dus niet gemeten: meteen bijwerken
+            if self.programsVisible, Self.isMain(w), Date().timeIntervalSince(self.programsAt) > (LowImpact.on ? 10 : 2.5) { self.measurePrograms() }
         }
+        Task { @MainActor [minuteApps] in PeakAlert.monitor = minuteApps }   // "Stop app" op een melding werkt ook na een herstart
     }
 
     /// Low impact opnieuw bepalen; bij een wissel (en bij de start) de meetklok op het tempo van nu zetten.
@@ -148,8 +158,8 @@ final class Meter: ObservableObject {
     func tick() {
         ticks += 1
         let now = Date(), watched = looking
-        // Programmalijst: elke meting, in low impact om de 10 s; niemand kijkt: niet meten
-        let programs = programsVisible && watched && (!LowImpact.on || abs(now.timeIntervalSince(programsAt)) >= 9.5)
+        // Programmalijst: elke meting, in low impact om de 10 s; hoofdvenster dicht of bedekt: niet meten
+        let programs = programsVisible && watched && mainVisible && (!LowImpact.on || abs(now.timeIntervalSince(programsAt)) >= 9.5)
         if programs { programsAt = now }
         let minute = abs(now.timeIntervalSince(minuteAt)) >= 59   // één keer per minuut, bij elk meettempo
         if minute { minuteAt = now }
@@ -278,8 +288,7 @@ final class Meter: ObservableObject {
             guard let name = p.app, let app = apps.first(where: { $0.name == name && $0.id != "macos" }),
                   PeakAlert.due(p, app: app.id, now: s.time, minutes: minutes, cooldown: cooldown, last: lastPeakAlert) else { continue }
             lastPeakAlert[app.id] = s.time
-            let t = PeakAlert.text(p, app: name)
-            Task { @MainActor [minuteApps] in PeakAlert.monitor = minuteApps }
+            let t = PeakAlert.text(p, app: app.title)
             Notify.send(title: t.title, body: t.body, category: app.canStop ? PeakAlert.category : PeakAlert.categoryShow,
                         userInfo: ["app": app.id, "name": name])
         }
@@ -534,7 +543,7 @@ enum Alert: String, CaseIterable, Identifiable {
             if pings.isEmpty { return L("No internet for \(minutes) min") }
             return avg(pings) >= limit ? L("Internet has been slow for \(minutes) min (\(Int(avg(pings))) ms)") : nil
         case .battery:
-            guard let b = s.battery, !s.onAC, b <= limit else { return nil }
+            guard let b = s.battery, !s.charging, !s.onAC, b <= limit else { return nil }
             return L("Battery at \(Int(b))% — plug in the charger")
         case .app:
             guard let top, top.cpu >= limit else { return nil }

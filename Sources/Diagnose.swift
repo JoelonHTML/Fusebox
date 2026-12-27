@@ -138,8 +138,7 @@ enum Diag {
             n = proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.size))
             var pids: [String] = []
             for pid in all.prefix(Int(max(n, 0))) where pid > 0 {
-                var buf = [CChar](repeating: 0, count: 64)
-                if proc_name(pid, &buf, UInt32(buf.count)) > 0, job(proc: String(cString: buf)) != nil { pids.append(String(pid)) }
+                if let name = procName(pid), job(proc: name) != nil { pids.append(String(pid)) }
             }
             if !pids.isEmpty {
                 for p in parsePS(run("/bin/ps", ["-o", "%cpu=,comm=", "-p", pids.joined(separator: ",")])) where p.cpu >= jobCore {
@@ -150,6 +149,13 @@ enum Diag {
         if run("/usr/bin/tmutil", ["status"]).contains("Running = 1") { busy.insert(jobs[3].doing) }
         if isCooling(ProcessInfo.processInfo.thermalState) { busy.insert(coolingDown) }
         return jobs.map(\.doing).filter(busy.contains)
+    }
+
+    /// Procesnaam (hoogstens 15 tekens), ook van root-processen: proc_name geeft daar niets voor.
+    static func procName(_ pid: pid_t) -> String? {
+        var bi = proc_bsdshortinfo()
+        guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &bi, Int32(MemoryLayout<proc_bsdshortinfo>.size)) > 0 else { return nil }
+        return withUnsafeBytes(of: &bi.pbsi_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
     /// "  12.5 /usr/libexec/mds_stores" → ("mds_stores", 12.5). Komma als decimaalteken mag ook.
@@ -429,6 +435,8 @@ enum Diag {
         precondition(job(proc: "mds_stores")?.doing == "Spotlight is indexing" && job(proc: "mdworker_shared") != nil && job(proc: "Safari") == nil, "procnaam")
         let ps = parsePS("  12.5 /usr/libexec/mds_stores\n 0,7 bird\nrommel\n")
         precondition(ps.count == 2 && ps[0].proc == "mds_stores" && ps[0].cpu == 12.5 && ps[1].cpu == 0.7, "ps \(ps)")
+
+        precondition(procName(1) == "launchd" && jobs.flatMap(\.procs).allSatisfy { $0.utf8.count <= 15 }, "procesnaam van root")
 
         // Crashrapporten
         let ips = #"{"app_name":"OneDrive","timestamp":"2026-11-13 03:01:41.00 +0100","bug_type":"309","name":"OneDrive"}"# + "\n{\n  \"uptime\" : 1\n"

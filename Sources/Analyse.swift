@@ -207,6 +207,7 @@ enum Analysis {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"
         var lastKey: Substring = "", lastTime: Date?, macKey: Substring = ""
         var series: [String: [Date: (cpu: Double, mem: Double)]] = [:], kinds: [String: String] = [:]
+        var counted: [String: Substring] = [:]   // app → laatst getelde meting
         for line in lines.dropFirst() {
             let v = line.split(separator: ",", omittingEmptySubsequences: false)
             guard v.count > need, v[iT].count >= 16, let cpu = Double(v[iC]), let mem = Double(v[iM]) else { continue }
@@ -216,8 +217,10 @@ enum Analysis {
             day.apps[name, default: AppAgg(kind: kind)].cpu += cpu
             day.apps[name]!.mem += mem
             day.apps[name]!.energy += energy
-            day.apps[name]!.minutes += 1
-            if let g = opt(iG) { day.apps[name]!.gpu += g; day.apps[name]!.gpuMinutes += 1 }
+            // Dezelfde naam vaker in één meting (iCloud Drive = bird + fileproviderd): verbruik optellen, de minuut één keer
+            let fresh = counted[name] != v[iT]
+            if fresh { counted[name] = v[iT]; day.apps[name]!.minutes += 1 }
+            if let g = opt(iG) { day.apps[name]!.gpu += g; if fresh { day.apps[name]!.gpuMinutes += 1 } }
             if macW != nil { day.apps[name]!.shared += energy }
             let k = v[iT].prefix(16)
             if k != lastKey { lastKey = k; lastTime = f.date(from: String(k)) }
@@ -655,7 +658,7 @@ enum Analysis {
         func lvl(_ minutes: Int, _ warn: Int = 1) -> Int { minutes * 10 >= max(r.minutes, 1) ? 2 : warn }   // ≥ 10% van de tijd = probleem
         let cpuPeak = r.peaks.filter { $0.kind == .cpu }.max { $0.top < $1.top }
         if let p = cpuPeak {
-            m.append(ReportMark(level: p.top >= 95 ? 1 : 0, text: L("Highest CPU: \(pct(p.top)) on \(span(p.at, p.at))") + (p.app.map { " · " + L("mostly \($0)") } ?? "")))
+            m.append(ReportMark(level: p.top >= 95 ? 1 : 0, text: L("Highest CPU: \(pct(p.top)) on \(span(p.at, p.at))") + (p.app.map { " · " + L("mostly \(AppMonitor.title($0))") } ?? "")))
         } else if let top = log.max(by: { $0.cpu < $1.cpu }), top.cpu >= 50 {
             m.append(ReportMark(level: 0, text: L("Highest CPU: \(pct(top.cpu)) on \(span(top.time, top.time))"), detail: L("Average of that minute")))
         }
@@ -847,8 +850,8 @@ enum Analysis {
         // ---- top-apps ----
         if !r.topCPU.isEmpty || !r.topRAM.isEmpty {
             doc.section(L("Top apps"))
-            doc.hbars(L("Top 5 CPU"), r.topCPU.map { (label: $0.name, value: $0.cpu, text: pct($0.cpu)) }, ReportPDF.accent)
-            doc.hbars(L("Top 5 RAM"), r.topRAM.map { (label: $0.name, value: $0.mem, text: one($0.mem) + " GB") }, ReportPDF.accent.tint(0.6))
+            doc.hbars(L("Top 5 CPU"), r.topCPU.map { (label: AppMonitor.title($0.name), value: $0.cpu, text: pct($0.cpu)) }, ReportPDF.accent)
+            doc.hbars(L("Top 5 RAM"), r.topRAM.map { (label: AppMonitor.title($0.name), value: $0.mem, text: one($0.mem) + " GB") }, ReportPDF.accent.tint(0.6))
         }
 
         // ---- crashes ----
@@ -1087,6 +1090,11 @@ enum Analysis {
         let none = appHistory("Quillo", days: [(fm.date(from: "2026-11-16 12:00:00")!, mon)])
         precondition(none.share == nil && none.avgGPU == nil && none.since == nil && none.minutes == 1, "oude log")
         precondition(appHistory("Nobody", days: [(Date(), tue)]).minutes == 0, "onbekende app")
+        // Twee processen met dezelfde naam in één meting: samen één minuut
+        var twin = Day()
+        parseApps(AppUsage.csvHeader + "2026-11-17 14:00:05,Twin,macos,10.0,1.00,1.00,4.0,9.00\n2026-11-17 14:00:05,Twin,macos,20.0,2.00,1.00,2.0,9.00\n", busy: [], into: &twin)
+        let tw = appHistory("Twin", days: [(fm.date(from: "2026-11-17 12:00:00")!, twin)])
+        precondition(tw.minutes == 1 && tw.avgCPU == 30 && tw.peakCPU == 30 && tw.avgMem == 3 && tw.avgGPU == 6 && tw.avgW == 2, "zelfde naam \(tw)")
         precondition(batteryWords(avgW: 0.2).hasPrefix("Barely") && batteryWords(avgW: 2.8).hasPrefix("Noticeable") && batteryWords(avgW: 9).hasPrefix("Big"), "accu-woorden")
         precondition(AppMonitor.creatorPid("pid 35649, WindowServer") == 35649 && AppMonitor.creatorPid("kernel") == nil, "gpu-client pid")
         precondition(AppAbout.signer("Developer ID Application: Quillo Labs B.V. (AB12CD34EF)") == "Quillo Labs B.V. (AB12CD34EF)"
@@ -1216,7 +1224,7 @@ private struct AnalysisPage: View, Equatable {
     private func groups(_ r: Report) -> [Group] {
         var g: [Group] = []
         if ["tops", "busy", "peaks", "background"].contains(where: shown) {
-            let top = r.topCPU.first.map { L("\($0.name) busiest") } ?? L("No app data yet")
+            let top = r.topCPU.first.map { L("\(AppMonitor.title($0.name)) busiest") } ?? L("No app data yet")
             let peaks = r.peaks.isEmpty ? L("no peaks") : r.peaks.count == 1 ? L("1 peak") : L("\(r.peaks.count) peaks")
             let busy = r.busy.isEmpty ? [] : [r.busy.count == 1 ? L("1 busy moment") : L("\(r.busy.count) busy moments")]
             g.append(Group(id: "perf", title: L("Performance"), icon: "gauge.with.dots.needle.67percent",
@@ -1317,7 +1325,7 @@ private struct AnalysisPage: View, Equatable {
             if shown("tops") { part(r, tips, .tops) }
             cols { if shown("peaks") { part(r, tips, .peaks) } } right: {
                 if shown("busy") { part(r, tips, .busy) }
-                if shown("background") { BackgroundSection(apps: meter.minuteApps.apps.map { ($0.name, $0.cpu) }, seen: r.jobMinutes, when: r.when, index: 11) }
+                if shown("background") { BackgroundSection(apps: meter.minuteApps.apps.map { ($0.name, $0.cpu) }, seen: r.jobMinutes, when: r.when, index: 11, reload: reload) }
             }
         case "power":
             cols {
@@ -1331,10 +1339,10 @@ private struct AnalysisPage: View, Equatable {
         case "stability":
             // Smal: updates, crashes, 30 dagen onder elkaar. Breed: de lange Crashes-kaart alleen in de rechterkolom.
             if columns == 2 {
-                cols { if shown("updates") { updatesCard(r) }; if shown("crashes") { StabilityStrip(index: 9) } } right: { if shown("crashes") { crashCard(r, tips) } }
+                cols { if shown("updates") { updatesCard(r) }; if shown("crashes") { StabilityStrip(index: 9, reload: reload) } } right: { if shown("crashes") { crashCard(r, tips) } }
             } else {
                 if shown("updates") { updatesCard(r) }
-                if shown("crashes") { crashCard(r, tips); StabilityStrip(index: 9) }
+                if shown("crashes") { crashCard(r, tips); StabilityStrip(index: 9, reload: reload) }
             }
         case "storage":
             cols { if shown("startup") { StartupSection(index: 9) } } right: { if shown("disk") { DiskSection(index: 10); SSDHealthCard(index: 11) }; if shown("ssdBench") { SSDSpeedCard(index: 12) } }
@@ -1563,7 +1571,7 @@ fileprivate struct ReportSections: View {
             ForEach(list) { a in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        Text(a.name).lineLimit(1).truncationMode(.tail).foregroundStyle(theme.onRow())
+                        Text(AppMonitor.title(a.name)).lineLimit(1).truncationMode(.tail).foregroundStyle(theme.onRow())
                         Spacer(minLength: 2)
                         Text(value(a)).font(theme.number(12)).foregroundStyle(theme.onRow())
                     }

@@ -205,7 +205,7 @@ struct MenuContent: View {
         if p.contains("top"), !meter.minuteApps.apps.isEmpty {
             Divider()
             Text("Heaviest (last minute)")
-            ForEach(meter.minuteApps.apps.prefix(3)) { a in Text("\(a.name)   \(pct(a.cpu))") }
+            ForEach(meter.minuteApps.apps.prefix(3)) { a in Text("\(a.title)   \(pct(a.cpu))") }
         }
         Divider()
         MenuButtons()
@@ -370,7 +370,7 @@ struct ClassicPanel: View {
             if p.contains("top"), !meter.minuteApps.apps.isEmpty {
                 Divider()
                 ForEach(meter.minuteApps.apps.prefix(3)) { a in
-                    HStack { Text(a.name).lineLimit(1); Spacer(); Text(pct(a.cpu)).monospacedDigit() }
+                    HStack { Text(a.title).lineLimit(1); Spacer(); Text(pct(a.cpu)).monospacedDigit() }
                 }
             }
             Divider()

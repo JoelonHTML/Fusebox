@@ -198,6 +198,7 @@ struct MeterkastApp: App {
         Peaks.selfTest()
         PeakAlert.selfTest()
         Installed.selfTest()
+        AppAbout.selfTest()
         Efficiency.selfTest()
         AppMonitor.selfTest()
         NetConnection.selfTest()
