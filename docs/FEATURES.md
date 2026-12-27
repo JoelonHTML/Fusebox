@@ -480,7 +480,7 @@ Layout: `ScrollView` → `VStack(alignment leading, spacing 12)`, padding 14 h /
   * CPU: "23%" / "1.8 of 8 cores busy"
   * RAM: "12.4" + "GB" / "78% of 16 GB"
   * SSD: "412" + "GB free" / "58% used of 994 GB"
-  * others: the card value/unit and its `detail` text (GPU: "temperature 38°"; NET: "internet response time" or "response time check is off"; I/O: "reading and writing to the SSD"; BAT: "full in 1h 12m" / "2h 35m left" / "charging" / "on power adapter" / "no battery"; FAN: "average of 2 fans" / "no fans").
+  * others: the card value/unit and its `detail` text (GPU: "temperature 38°"; NET: "internet response time" or "response time check is off"; I/O: "reading and writing on all disks"; BAT: "full in 1h 12m" / "2h 35m left" / "charging" / "on power adapter" / "no battery"; FAN: "average of 2 fans" / "no fans").
 * **Range picker**: segmented: "5 min" (actually "‹shortMinutes› min"), "1 hour", "Today". Default short range; when opened via a peak, chosen automatically: peak younger than short range − 10 s → short, < 3590 s → 1 hour, else Today. Data: short = last N minutes at 2-s resolution, 1 hour = all of `recent`, Today = per-minute averages since midnight + current partial minute.
 * **Graph card** (`DetailCard` = theme row with padding 10): SparkView without gliding (re-drawn instantly when the range changes), `fill 1`; 20-pt hover band; full peak hover (§3.9). Selected peak highlighted as a vertical band: accent 22 %, width ≥4 pt, spanning the peak's start…end samples. Fewer than 2 points → centred "Collecting data…" (label 12, secondary). Height `max(110, viewHeight × 0.34)`.
 * **Stats**: three equal cards "Min", "Average", "Max" (label 11 secondary over number 16 pt, shrink to 60 %), formatted per metric (% / "x.x GB" / rate / rpm / ° when the graph shows temperature); "–" when empty.
@@ -4205,7 +4205,7 @@ Section header `Charge limit`:
 | 1 | `Measurement history` | pop-up `Keep logs` | `1 week` (7) · `30 days` (30) · `3 months` (90) · `1 year` (365) · `Forever` (0) | `keepDays` (30) |
 | 2 | | read-only row | `Folder` = log folder path with home replaced by `~` | |
 | 3 | | buttons | `Open log folder` (creates it if needed) · destructive `Delete all logs…` | |
-| 3b | | confirmation | title `Delete all logs?`, message `All CSV files in the log folder will be removed. This can't be undone.`, button `Delete` | |
+| 3b | | confirmation | title `Delete all logs?`, message `All daily logs will be removed. The battery health history (one line per day) is kept. This can't be undone.`, button `Delete` | |
 | footer | | caption | `Fusebox always saves a small file per day on your Mac, so Checkup can look back.` | |
 | 4 | `Internet` | PingToggle | `Measure internet latency (ping)` (on = host `1.1.1.1`, off = empty string) | `pingHost` (`1.1.1.1`) |
 | 5 | | text field (only if on) | `Measure to` (editable host) | `pingHost` |
@@ -4788,7 +4788,7 @@ Robustness rules: non-finite doubles → `0`; integer columns clamped to 0…1e1
 
 **Peaks CSV**: `tijd,eind,soort,hoogte,app,app_waarde` (start, end, kind, height, culprit app, app's value) — details in the Live/peaks section.
 
-**Retention** (`keepDays`, default **30**; Settings › Data): at startup (background) delete `meterkast-`, `apps-`, `peaks-`, `self-` CSVs whose filename date is older than start-of-today − keepDays. `keepDays` 0 = keep forever (no deletion at startup). `deleteLogs(nil)` = wipe all (the "delete all" button in Settings, with confirmation). `battery-health.csv` is never auto-deleted. `keepDays` is a local-only setting (never imported from a shared settings file — so nobody can make you wipe history).
+**Retention** (`keepDays`, default **30**; Settings › Data): once a calendar day (at startup or when the day changes, in the background; the last day is stored in `logsTidied`) delete `meterkast-`, `apps-`, `peaks-`, `self-` CSVs whose filename date is older than start-of-today − keepDays. `keepDays` 0 = keep forever (no deletion). A shorter period never deletes right away, only on the next day. `Meter.wipeLogs()` = wipe all (the "delete all" button in Settings, with confirmation). `battery-health.csv` is never auto-deleted. `keepDays` is a local-only setting (never imported from a shared settings file — so nobody can make you wipe history).
 
 ---
 

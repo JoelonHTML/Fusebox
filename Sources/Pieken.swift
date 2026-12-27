@@ -386,7 +386,8 @@ extension Metric {
         return switch self {
         case .cpu, .gpu, .battery: pct(v)
         case .ram, .ssd: "\(one(v)) GB"
-        case .net, .io: rate(v)
+        case .net: netRate(v)
+        case .io: rate(v)
         case .fan: "\(Int(v.rounded())) rpm"
         }
     }
@@ -530,7 +531,7 @@ final class PeakHoverView: NSView {
         let time = Peaks.clock.string(from: ctx.times[i])
         let value: String
         if i < second.count, ctx.metric == .net || ctx.metric == .io {
-            value = ctx.metric == .net ? "↓\(rate(values[i])) ↑\(rate(second[i]))" : "R \(rate(values[i])) W \(rate(second[i]))"
+            value = ctx.metric == .net ? "↓\(netRate(values[i])) ↑\(netRate(second[i]))" : "R \(rate(values[i])) W \(rate(second[i]))"
         } else {
             value = ctx.metric.format(values[i], temp: temp)
         }
@@ -696,7 +697,7 @@ enum PeakAlert {
     /// Melden? Piek lang genoeg en deze app niet al binnen `cooldown` gemeld. Puur (zelftest).
     static func due(_ p: Peak, app: String, now: Date, minutes: Int, cooldown: TimeInterval, last: [String: Date]) -> Bool {
         // 10 s speling: de minuutronde valt anders net op 119 s en de melding komt pas een minuut later
-        p.seconds >= max(1, minutes) * 60 - 10 && now.timeIntervalSince(last[app] ?? .distantPast) >= cooldown
+        p.seconds >= max(1, minutes) * 60 - 10 && abs(now.timeIntervalSince(last[app] ?? .distantPast)) >= cooldown
     }
 
     static func text(_ p: Peak, app: String) -> (title: String, body: String) {

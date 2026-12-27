@@ -387,14 +387,16 @@ struct LiveSettings: View {
                 Text("Your download speed from your last speed test (Network tab). Empty until you run one.")
             }
             OptionPreview(label: "NET", icon: "wifi", side: [netPing ? "17 ms" : nil, netSpeed ? "412 Mbit" : nil].compactMap { $0 }.joined(separator: " · "), value: "↓8 ↑2", unit: "KB/s")
-            Toggle(isOn: $batteryTime) {
-                Text("Battery time")
-                Text("Next to BAT: on battery, how long until empty; while charging (battery with a bolt), how long until full. macOS's own estimate.")
-            }
-            OptionPreview(label: "BAT", icon: "battery.75percent", side: batteryTime ? "2:35" : "", value: "81%")
-            Toggle(isOn: $learnedBattery) {
-                Text("Learn battery time from my use")
-                Text("On battery, \"time left\" comes from how fast your battery drained over the last 7 days, mixed with the last 15 minutes. Needs 2 hours on battery first; until then macOS's estimate.")
+            if Power.hasBattery {
+                Toggle(isOn: $batteryTime) {
+                    Text("Battery time")
+                    Text("Next to BAT: on battery, how long until empty; while charging (battery with a bolt), how long until full. macOS's own estimate.")
+                }
+                OptionPreview(label: "BAT", icon: "battery.75percent", side: batteryTime ? "2:35" : "", value: "81%")
+                Toggle(isOn: $learnedBattery) {
+                    Text("Learn battery time from my use")
+                    Text("On battery, \"time left\" comes from how fast your battery drained over the last 7 days, mixed with the last 15 minutes. Needs 2 hours on battery first; until then macOS's estimate.")
+                }
             }
         }
         Section("Units") {
@@ -523,7 +525,7 @@ struct AlertSettings: View {
             }
         }
         Section("Per kind: limit and how many minutes in a row") {
-            ForEach(Alert.allCases) { AlertRow(alert: $0) }
+            ForEach(Alert.offered) { AlertRow(alert: $0) }
             PeakAlertRow()
         }
         .disabled(!notify)
@@ -631,12 +633,13 @@ struct DataSettings: View {
                 Button("Delete all logs…", role: .destructive) { confirmWipe = true }
             }
             .confirmationDialog("Delete all logs?", isPresented: $confirmWipe) {
-                Button("Delete", role: .destructive) { meter.deleteLogs(olderThan: nil) }
-            } message: { Text("All CSV files in the log folder will be removed. This can't be undone.") }
+                Button("Delete", role: .destructive) { meter.wipeLogs() }
+            } message: { Text("All daily logs will be removed. The battery health history (one line per day) is kept. This can't be undone.") }
         } header: {
             Text("Measurement history")
         } footer: {
             Text("Fusebox always saves a small file per day on your Mac, so Checkup can look back.").font(.caption).foregroundStyle(.secondary)
+            Text("Logs older than the period you choose are removed once a day, never right away.").font(.caption).foregroundStyle(.secondary)
         }
         Section("Internet") {
             PingToggle()

@@ -97,7 +97,7 @@ struct SetupView: View {
             // Profiel: alleen hier bij de eerste start (en via "Run setup again"); de volgende stappen stellen het verder bij
             Section("Start with a profile (you can still change everything afterwards)") {
                 HStack(spacing: 8) {
-                    ForEach(Prefs.presets) { p in
+                    ForEach(Prefs.presets.filter { $0.id != "laptop" || Power.hasBattery }) { p in
                         PresetCard(preset: p) {
                             Prefs.applyPreset(p); message = L("Profile \(p.title) is on")
                             if let meter { prefsChanged(meter, open: openWindow, dismiss: dismissWindow) }
@@ -123,7 +123,7 @@ struct SetupView: View {
                 Toggle("Show notifications", isOn: $notify).onChange(of: notify) { _, on in if on { Notify.ask() } }
             }
             Section {
-                ForEach(Alert.allCases) { AlertRow(alert: $0, compact: true) }
+                ForEach(Alert.offered) { AlertRow(alert: $0, compact: true) }
             } footer: {
                 Text("You can change the limits later in Settings › Notifications.").font(.caption).foregroundStyle(.secondary)
             }
@@ -460,7 +460,7 @@ private struct Summary: View {
             LabeledContent("Look", value: L("\(Theme.named(themeID).name), \(([1.0: L("normal"), 1.15: L("large"), 1.3: L("extra large")][textScale] ?? L("custom"))) text"))
             LabeledContent("Measurements", value: Metric.enabled(metrics).map(\.abbr).joined(separator: ", "))
             LabeledContent("Menu bar", value: menubar.title)
-            LabeledContent("Notifications", value: notify ? L("\(Alert.allCases.filter { UserDefaults.standard.bool(forKey: $0.key("on")) }.count) kinds on") : L("Off"))
+            LabeledContent("Notifications", value: notify ? L("\(Alert.offered.filter { UserDefaults.standard.bool(forKey: $0.key("on")) }.count) kinds on") : L("Off"))
             LabeledContent("Data", value: (keepDays == 0 ? L("History kept forever") : L("History kept \(keepDays) days"))
                            + " · " + (pingHost.isEmpty ? L("internet check off") : L("internet check on")))
         } footer: {
