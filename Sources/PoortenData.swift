@@ -890,7 +890,7 @@ enum PortReader {
     /// USB-netwerkadapters: afgesproken snelheid en wat de adapter kan (zelfde ioctl als `ifconfig -m`).
     private static func ether(_ d: USBDev) -> USBDev {
         var d = d
-        if let b = d.bsd { d.ether = EtherMedia.read(b) }
+        if let b = d.bsd { d.ether = EtherMedia.read(b)?.capped(name: d.name) }
         d.children = d.children.map(ether)
         return d
     }
