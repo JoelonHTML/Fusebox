@@ -190,6 +190,7 @@ public class CheckupAnalysisTests
             Assert.Equal(2, d.Files.Count);
             Assert.Same(DayLoader.Load(Day, dir).Minutes, d.Minutes);   // unchanged file: same parsed list
             Assert.Empty(DayLoader.Load(Day.AddDays(-1), dir).Minutes);
+            Assert.DoesNotContain(d.Minutes, m => m.Offline);           // no ping in the whole file: not measured, not offline
             // A one-off period stores nothing, minutes only leaves the apps alone, and a week later the apps have left the cache
             File.Copy(CsvLog.FileFor(Day, "apps", dir), CsvLog.FileFor(Day.AddDays(7), "apps", dir));
             Assert.NotSame(DayLoader.Load(Day.AddDays(7), dir, keep: false).Apps, DayLoader.Load(Day.AddDays(7), dir, keep: false).Apps);
@@ -252,6 +253,20 @@ public class CheckupAnalysisTests
         Assert.Equal(["stability", "power", "perf", "storage"], new[] { "loopbad", "battery", "uptime", "disk" }.Select(id => tips.First(t => t.Id == id).Group));
         Assert.Equal("storage", tips[^1].Group);
         Assert.Equal("ms-settings:startupapps", tips[^1].Action!.Uri);
+    }
+
+    [Fact]
+    public void Windows_itself_gets_no_tip_and_offline_needs_a_ping()
+    {
+        var minutes = Enumerable.Range(0, 100).Select(i => Min(Day.AddMinutes(i))).ToList();
+        var apps = minutes.SelectMany(m => new[] { Row(m.Time, KnownProcesses.WindowsName, 8, 4.2, "macos"), Row(m.Time, "Chrome", 5, 3) }).ToList();
+        var r = Build(minutes, apps);
+        Assert.Equal(["appChrome", "login"], Tips.Build(r, new()).Select(t => t.Id));
+        Assert.Equal("Chrome", r.TopCpu.First(a => !a.Windows).Name);
+
+        string Line(int min, string ping) => $"2026-11-21 10:{min:00}:00,5.0,50.0,8.0,1,0.0,,,0,0,{ping},400.0,,900.0,0,0,0.00,,\n";
+        Assert.DoesNotContain(Build(CsvLog.ReadMinutes(CsvLog.Header + Line(0, "") + Line(1, "") + Line(2, ""))).Events, e => e.Text == "Internet down");
+        Assert.Equal([false, false, true, false], CsvLog.ReadMinutes(CsvLog.Header + Line(0, "") + Line(1, "12.0") + Line(2, "") + Line(3, "-")).Select(m => m.Offline));
     }
 
     [Fact]
@@ -327,6 +342,12 @@ public class CheckupAnalysisTests
         Assert.Equal("OneDrive is syncing", Housekeeping.JobFor("Microsoft OneDrive"));
         Assert.Equal("Windows Update is installing updates", Housekeeping.JobFor("TiWorker"));
         Assert.Null(Housekeeping.JobFor("Chrome"));
+        foreach (var (exe, job) in new[] { ("searchindexer", 0), ("searchprotocolhost", 0), ("searchfilterhost", 0), ("tiworker", 2), ("trustedinstaller", 2), ("msmpeng", 3) })
+        {
+            Assert.Equal(Housekeeping.Jobs[job].Text, Housekeeping.JobFor(KnownProcesses.FriendlyName(exe)!));   // the name in the apps log
+            Assert.Equal(Housekeeping.Jobs[job].Text, Housekeeping.JobFor(exe + ".exe"));                        // the running process
+        }
+        Assert.Null(Housekeeping.JobFor("Windows Update Blocker"));
         Assert.Equal(["Windows Search is indexing"], Housekeeping.Busy([("SearchIndexer", 10), ("OneDrive", 1)], 4));
     }
 }

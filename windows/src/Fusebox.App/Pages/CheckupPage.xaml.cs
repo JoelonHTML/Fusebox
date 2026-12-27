@@ -97,7 +97,11 @@ public sealed partial class CheckupPage : Page
         _ = ReloadAsync();
     }
 
-    void OnReload(object sender, RoutedEventArgs e) => _ = ReloadAsync();
+    void OnReload(object sender, RoutedEventArgs e)
+    {
+        StartupCard.Expire();
+        _ = ReloadAsync();
+    }
 
     async Task ReloadAsync()
     {
@@ -198,7 +202,7 @@ public sealed partial class CheckupPage : Page
         switch (id)
         {
             case "perf":
-                var busiest = r.TopCpu.FirstOrDefault(a => a.Name != "Windows");
+                var busiest = r.TopCpu.FirstOrDefault(a => !a.Windows);
                 return (L("Performance"), "", r.Busy.Count > 0, Join(new[]
                 {
                     busiest != null ? L("%@ busiest", busiest.Name) : L("No app data yet"),

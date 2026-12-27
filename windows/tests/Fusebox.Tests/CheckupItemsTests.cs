@@ -258,6 +258,9 @@ public class CheckupItemsTests
         var row = new DiskRow("Dev", @"C:\Users\x\Dev", 20_000_000_000, [("node_modules", 12_000_000_000), ("src", 50_000_000), ("assets", 3_000_000_000), ("bin", 2_000_000_000), ("obj", 1_500_000_000)]);
         Assert.Equal("Biggest inside: node_modules 12.0 GB (can go) · assets 3.0 GB · bin 2.0 GB", DiskAdvice.BiggestInside(row, "Dev"));
         Assert.Null(DiskAdvice.BiggestInside(new DiskRow("x", "x", 1, [("a", 10)]), "x"));
+        Assert.Null(DiskAdvice.BiggestInside(row with { Partial = true }, "Dev"));
+        Assert.True(ReparseTag.IsCloud(0x9000001A)); Assert.True(ReparseTag.IsCloud(0x9000601A));
+        Assert.False(ReparseTag.IsCloud(0xA0000003)); Assert.False(ReparseTag.IsCloud(0xA000000C)); Assert.False(ReparseTag.IsCloud(0x9000001C));   // junction, symlink, ProjFS
     }
 
     // ---- power ----
@@ -309,6 +312,12 @@ public class CheckupItemsTests
         Assert.Equal((Day.AddMinutes(10), 80.0, 70.0), (w.Start, w.PctStart, w.PctEnd));
         Assert.Equal(Day.Date, Drain.Window(s, false, Day.AddHours(1))!.Value.Start);
         Assert.Null(Drain.Window([(Day, 50.0)], true, Day));
+        // Full at 0:20, then hours on the charger: the battery time starts when the % first drops.
+        var full = new List<(DateTime, double)> { (Day, 95), (Day.AddMinutes(20), 100) };
+        for (int i = 1; i <= 300; i++) full.Add((Day.AddMinutes(20 + i), 100));
+        full.Add((Day.AddMinutes(321), 99)); full.Add((Day.AddMinutes(400), 85));
+        Assert.Equal((Day.AddMinutes(320), 100.0, 85.0), Drain.Window(full, true, Day.AddHours(8)) is { } f ? (f.Start, f.PctStart!.Value, f.PctEnd!.Value) : default);
+        Assert.Equal(Day.AddMinutes(320), Drain.Window(full.Skip(1).ToList(), true, Day.AddHours(8))!.Value.Start);   // no rise at all
         var rows = new List<AppsLog.Row>
         {
             new(Day.AddMinutes(15), "Zoom", "app", 30, 0, 0, 0, 0), new(Day.AddMinutes(16), "Zoom", "app", 30, 0, 0, 0, 0),
@@ -341,6 +350,35 @@ public class CheckupItemsTests
         Assert.Equal("lid opened", SleepSpans.WakeReason("Lid"));
         Assert.Equal("unknown", SleepSpans.WakeReason(""));
         Assert.Equal("network access (Wi-Fi/Bluetooth)", SleepSpans.WakeReason("Wake on Wi-Fi"));
+    }
+
+    [Fact]
+    public void Modern_standby_is_sleep_too()
+    {
+        static EventInfo K(int id, DateTime t) => new(t, "Microsoft-Windows-Kernel-Power", id, []);
+        var night = Day.AddHours(-8);
+        var bat = new List<(DateTime, double)> { (night.AddMinutes(-1), 80), (Day.AddMinutes(1), 68) };
+        var hibernated = Wake(Day.AddDays(-2).AddHours(1).ToUniversalTime().ToString("o"), Day.AddDays(-2).AddHours(7).ToUniversalTime().ToString("o"), "Lid");
+        var spans = SleepSpans.Build(
+        [
+            K(507, Day), K(506, night),                                                      // newest first, as the Event Log gives them
+            K(507, Day.AddHours(-9)), K(506, Day.AddHours(-9).AddMinutes(-5)),               // screen off for a moment
+            K(506, Day.AddHours(-20)),                                                       // never ended (switched off)
+            K(507, Day.AddDays(-2).AddHours(7)), K(506, Day.AddDays(-2)), hibernated,        // standby that became hibernation
+        ], bat);
+        Assert.Equal([(night, Day, ""), (Day.AddDays(-2), Day.AddDays(-2).AddHours(7), "lid opened")], spans.Select(s => (s.Sleep, s.Wake, s.Reason)));
+        Assert.Equal(12, spans[0].Loss);
+        Assert.True(spans[0].Heavy);
+    }
+
+    [Fact]
+    public void Windows_own_programs_do_not_name_a_startup_item()
+    {
+        const string win = @"C:\WINDOWS";
+        Assert.False(StartupParse.NamesProduct(@"C:\Windows\System32\cmd.exe", "Microsoft Corporation", win));
+        Assert.True(StartupParse.NamesProduct(@"C:\Windows\System32\RtkAudUService64.exe", "Realtek Semiconductor", win));
+        Assert.True(StartupParse.NamesProduct(@"C:\Program Files\Microsoft OneDrive\OneDrive.exe", "Microsoft Corporation", win));
+        Assert.Equal("Windows Security", StartupParse.Friendly("SecurityHealth", @"C:\Windows\System32\SecurityHealthSystray.exe", null));
     }
 
     [Fact]

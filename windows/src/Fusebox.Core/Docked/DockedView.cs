@@ -29,8 +29,9 @@ public sealed record Chip(string Glyph, string Value, string Label, string? Tip)
 /// <summary>Header card: Big (+ Unit, Caption) = watts into the PC when Windows reports a charge rate, else just the state.</summary>
 public sealed record Header(string Big, string? Unit, string? Caption, string? Percent, string? BatteryText, IReadOnlyList<Chip> Chips, string? Footnote);
 
+/// <summary><paramref name="Signature"/> covers everything below the header; the header has its own: its watts change at nearly every read while charging.</summary>
 public sealed record DockedView(Header Header, IReadOnlyList<Group> Ports, string? EmptyLine, IReadOnlyList<Group> Wireless,
-    IReadOnlyList<TreeRow> Paired, Group? Other, string? EmptyState, string Signature)
+    IReadOnlyList<TreeRow> Paired, Group? Other, string? EmptyState, string Signature, string HeaderSignature)
 {
     public IEnumerable<TreeRow> AllRows => Ports.Concat(Wireless).SelectMany(g => g.Rows).Concat(Paired).Concat(Other?.Rows ?? []);
 }
@@ -102,12 +103,18 @@ public static class DockedText
 /// <summary>Stable text form of a view: two views with the same signature draw the same, so the page skips the redraw.</summary>
 static class ViewSig
 {
-    public static string Of(Header h, IEnumerable<TreeRow> rows, string? empty, string? emptyLine)
+    public static string Head(Header h)
     {
         var sb = new StringBuilder();
         sb.Append(h.Big).Append('|').Append(h.Unit).Append('|').Append(h.Caption).Append('|').Append(h.Percent).Append('|').Append(h.BatteryText).Append('|').Append(h.Footnote).Append('\n');
         foreach (var c in h.Chips) sb.Append(c.Value).Append(c.Label).Append(c.Tip).Append(';');
-        sb.Append('\n').Append(empty).Append('|').Append(emptyLine).Append('\n');
+        return sb.ToString();
+    }
+
+    public static string Of(IEnumerable<TreeRow> rows, string? empty, string? emptyLine)
+    {
+        var sb = new StringBuilder();
+        sb.Append(empty).Append('|').Append(emptyLine).Append('\n');
         foreach (var r in rows)
         {
             sb.Append(r.Id).Append('|').Append(string.Concat(r.Cols.Select(c => (char)('0' + (int)c)))).Append('|').Append(r.Glyph).Append(r.Title).Append('|').Append(r.Dim).Append(r.Port).Append(r.Info)

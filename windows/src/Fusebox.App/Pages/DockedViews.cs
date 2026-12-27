@@ -174,6 +174,7 @@ static class DockedUi
             btn.Click += (_, _) => click(r);
             ToolTipService.SetToolTip(btn, null);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, r.Title + (r.Facts.Count > 0 ? ", " + string.Join(", ", r.Facts) : ""));
+            btn.Tag = r.Id;
             buttons[r.Id] = btn;
             body = btn;
         }
@@ -198,7 +199,8 @@ static class DockedUi
     }
 
     // ----- detail panel (spec §7.10) -----
-    public static UIElement DetailPanel(Detail d)
+    /// <param name="rawOpen">"All values" is open; <paramref name="remember"/> hears when that changes, so a redraw keeps it.</param>
+    public static UIElement DetailPanel(Detail d, bool rawOpen, Action<bool> remember)
     {
         var sp = new StackPanel { Spacing = 8 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
@@ -222,7 +224,7 @@ static class DockedUi
             foreach (var f in g.Facts) sec.Children.Add(Fact(f));
             sp.Children.Add(sec);
         }
-        if (d.Raw.Count > 0) sp.Children.Add(Raw(d.Raw));
+        if (d.Raw.Count > 0) sp.Children.Add(Raw(d.Raw, rawOpen, remember));
         return sp;
     }
 
@@ -254,7 +256,7 @@ static class DockedUi
         return g;
     }
 
-    static UIElement Raw(IReadOnlyList<(string Key, string Value)> raw)
+    static UIElement Raw(IReadOnlyList<(string Key, string Value)> raw, bool open, Action<bool> remember)
     {
         var lines = new StackPanel { Spacing = 1, Margin = new Thickness(0, 4, 0, 0) };
         foreach (var (k, v) in raw)
@@ -264,7 +266,10 @@ static class DockedUi
             t.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = v, Foreground = B("FuseboxOnRow") });
             lines.Children.Add(t);
         }
-        return new Expander { Header = Label(L("All values"), 11, "FuseboxOnRowSecondary"), Content = lines, IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var ex = new Expander { Header = Label(L("All values"), 11, "FuseboxOnRowSecondary"), Content = lines, IsExpanded = open, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        ex.Expanding += (_, _) => remember(true);
+        ex.Collapsed += (_, _) => remember(false);
+        return ex;
     }
 
     // ----- header card (spec §7.3) -----

@@ -59,6 +59,9 @@ public class DockedViewTests
         Assert.Equal("480", row.Right.Big);
         Assert.Equal("Mbit/s of 10 Gbit/s", row.Right.Suffix);
         Assert.Equal("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.", row.Warning);
+        // A 10 Gbit/s SSD in a 5 Gbit/s port: nothing wrong with the cable, so no "try another cable".
+        var fast = new UsbNode("SSD", null, 0, false, "USB 3", "USB 3 (10 Gb/s)", true, true, 5_000_000_000, 10_000_000_000, Path: "0/1");
+        Assert.Equal("Runs slower than the device allows. Its port or cable may not go faster.", DockedBuilder.Build(Snap([fast]), new DockedOptions()).Ports[0].Rows[0].Warning);
     }
 
     [Fact]
@@ -77,6 +80,37 @@ public class DockedViewTests
         var c = DockedBuilder.Build(Snap([Dev("A", 0, "0/1", 5_000_000_000)]), new DockedOptions());
         Assert.Equal(a.Signature, b.Signature);
         Assert.NotEqual(a.Signature, c.Signature);
+        var w1 = DockedBuilder.Build(Snap([Dev("A", 0, "0/1")], new PowerInfo(true, 82, true, true, 61.4, 65)), new DockedOptions());
+        var w2 = DockedBuilder.Build(Snap([Dev("A", 0, "0/1")], new PowerInfo(true, 82, true, true, 61.6, 64)), new DockedOptions());
+        Assert.Equal(w1.Signature, w2.Signature);               // charging changes only the header
+        Assert.NotEqual(w1.HeaderSignature, w2.HeaderSignature);
+    }
+
+    [Fact]
+    public void TwinsGetTheirOwnId()
+    {
+        var mon = new DisplayInfo("Dell", "HDMI", 2560, 1440, 60, null, 5);
+        var v = DockedBuilder.Build(Snap([], disp: [mon, mon with { Hz = 144 }], bt: [new BtDevice("Buds", true, 50), new BtDevice("Buds", true, null), new BtDevice("Buds", false, null)]), new DockedOptions());
+        var ids = v.AllRows.Select(r => r.Id).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.Contains("disp:Dell:2560x1440", ids);            // the first keeps the plain id
+    }
+
+    [Fact]
+    public void BothHalvesOfAUsb3HubAreOnePort()
+    {
+        UsbNode[] Hub(int companionOfSlow, int companionOfFast) =>
+        [
+            Dev("USB2 Hub", 0, "0/2", hub: true, connectable: true, typeC: true) with { Companion = companionOfSlow },
+            Dev("Keyboard", 1, "0/2/1", 12_000_000),
+            Dev("USB3 Hub", 0, "0/14", 5_000_000_000, hub: true, connectable: true) with { Companion = companionOfFast },
+            Dev("SSD", 1, "0/14/1", 5_000_000_000),
+        ];
+        var rows = DockedBuilder.Build(Snap(Hub(14, 2)), new DockedOptions()).Ports.Single().Rows;
+        Assert.Equal(new[] { "USB-C port 1", "Hub", "SSD", "Keyboard" }, rows.Select(r => r.Title));
+        Assert.Equal("5", rows[0].Right!.Big);
+        Assert.Equal(2, DockedBuilder.Build(Snap(Hub(14, 0)), new DockedOptions()).Ports.Count);   // only one side says so
+        Assert.Equal(2, DockedBuilder.Build(Snap(Hub(0, 0)), new DockedOptions()).Ports.Count);
     }
 
     [Fact]
@@ -190,7 +224,10 @@ public class DockedViewTests
     public void UsbPowerAndRanks()
     {
         Assert.Equal(200, UsbSpeed.PowerMa(100, 2)); Assert.Equal(896, UsbSpeed.PowerMa(112, 3)); Assert.Null(UsbSpeed.PowerMa(0, 2));
-        Assert.Equal((2, 3), UsbSpeed.Ranks(2, UsbSpeed.FlagCapableSuper, 0));
+        Assert.Equal((2, 3), UsbSpeed.Ranks(2, UsbSpeed.FlagCapableSuper));
+        Assert.Equal((3, 3), UsbSpeed.Ranks(2, UsbSpeed.FlagRunsSuper | UsbSpeed.FlagCapableSuper));   // "high speed" with the SuperSpeed flag
+        Assert.Equal((1, 1), UsbSpeed.Ranks(1, 0));
+        Assert.Equal((2, 2), UsbSpeed.Ranks(2, UsbSpeed.FlagCapableSuper, hub: true));                 // USB 2 half of a USB 3 hub
         Assert.Equal("USB 2", UsbSpeed.Family(480_000_000));
     }
 }

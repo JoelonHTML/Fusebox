@@ -12,8 +12,13 @@ namespace Fusebox.App.Pages;
 internal static class StartupCard
 {
     static List<StartupItem>? items;
+    static DateTime itemsAt = DateTime.MinValue;
     static bool loading;
+    static int toggling, toggles;   // switches waiting for Windows now; switches ever used
     static Action? redraw;
+
+    /// <summary>Reload: the next build reads the list again (Windows' own Startup apps page may have changed it). The old list stays until then.</summary>
+    public static void Expire() => itemsAt = DateTime.MinValue;
 
     public static int? Count => items == null ? null : StartupParse.CountAtLogin(items);
     public static int Orphans => items?.Where(i => i.Orphan).Select(i => i.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() ?? 0;
@@ -21,24 +26,28 @@ internal static class StartupCard
     public static UIElement Build(CardCtx c)
     {
         var body = new StackPanel { Spacing = 6 };
-        void Fill() { if (body.XamlRoot != null) Render(body, c, Fill); }
-        redraw = Fill;
-        Render(body, c, Fill);
-        if (items == null && !loading) Load(c);
+        redraw = () => { if (body.XamlRoot != null) Render(body, c); c.Summaries(); };
+        Render(body, c);
+        if (!loading && toggling == 0 && (items == null || DateTime.Now - itemsAt > TimeSpan.FromMinutes(1))) Load();
         return body;
     }
 
-    static async void Load(CardCtx c)
+    static async void Load()
     {
         loading = true;
-        try { items = await Task.Run(StartupScanner.Scan); }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { items = []; }
+        var started = DateTime.Now;
+        int before = toggles;
+        List<StartupItem>? found = null;
+        try { found = await Task.Run(StartupScanner.Scan); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         loading = false;
+        if (toggles != before && items != null) return;   // a switch was used meanwhile: this list may already be wrong
+        items = found ?? items ?? [];
+        itemsAt = started;
         redraw?.Invoke();
-        c.Summaries();
     }
 
-    static void Render(StackPanel body, CardCtx c, Action again)
+    static void Render(StackPanel body, CardCtx c)
     {
         body.Children.Clear();
         body.Children.Add(Ui.CardTitle("\uE7BA", L("Startup & background items"), Orphans > 0 ? 1 : 0));
@@ -53,25 +62,25 @@ internal static class StartupCard
             var h = Ui.Label(L("Left behind by deleted apps"), 12, bold: true); h.Foreground = Ui.Tone(1, false); h.Margin = new Thickness(0, 8, 0, 0);
             body.Children.Add(h);
             body.Children.Add(Ui.Small(L("These try to start every time but their app is gone. Safe to remove.")));
-            foreach (var o in gone) body.Children.Add(Row(o, c, again, orphan: true));
+            foreach (var o in gone) body.Children.Add(Row(o, orphan: true));
         }
-        Group(body, L("Apps that start at login"), StartupParse.Merge(items.Where(i => !i.Orphan && i.AtLogin)), c, again);
-        Group(body, L("Background helpers"), StartupParse.Merge(items.Where(i => !i.Orphan && !i.AtLogin)), c, again);
+        Group(body, L("Apps that start at login"), StartupParse.Merge(items.Where(i => !i.Orphan && i.AtLogin)));
+        Group(body, L("Background helpers"), StartupParse.Merge(items.Where(i => !i.Orphan && !i.AtLogin)));
         var open = Ui.Link(L("Open Startup apps"), () => Shell.Launch("ms-settings:startupapps"));
         open.Margin = new Thickness(0, 6, 0, 0);
         body.Children.Add(open);
     }
 
-    static void Group(StackPanel body, string title, List<StartupItem> list, CardCtx c, Action again)
+    static void Group(StackPanel body, string title, List<StartupItem> list)
     {
         var h = Ui.Label(title, 12, bold: true); h.Margin = new Thickness(0, 8, 0, 0);
         body.Children.Add(h);
         if (list.Count == 0) { body.Children.Add(Ui.Small(L("None"))); return; }
-        body.Children.Add(Ui.Capped(list.Select(i => (UIElement)Row(i, c, again, false)).ToList(), spacing: 8));
+        body.Children.Add(Ui.Capped(list.Select(i => (UIElement)Row(i, false)).ToList(), spacing: 8));
     }
 
     /// <summary>One line like a Windows Settings toggle row: (warning icon) name with usage below it, state word, switch, all centred.</summary>
-    static Grid Row(StartupItem it, CardCtx c, Action again, bool orphan)
+    static Grid Row(StartupItem it, bool orphan)
     {
         var g = new Grid { ColumnSpacing = 10, MinHeight = 32 };
         g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -105,18 +114,22 @@ internal static class StartupCard
             {
                 if (busy || sw.IsOn == it.Enabled) return;
                 busy = true;
+                toggling++; toggles++;
                 bool on = sw.IsOn, ok = true;
-                foreach (var m in it.Members.Where(m => m.CanToggle))
+                try
                 {
-                    if (m.CanToggleDirect) { try { ok &= StartupScanner.SetDirect(m, on); } catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException) { ok = false; } }
-                    else ok &= await StartupScanner.SetElevatedAsync(m, on);
-                    if (ok) m.Enabled = on;
+                    foreach (var m in it.Members.Where(m => m.CanToggle))
+                    {
+                        if (m.CanToggleDirect) { try { ok &= StartupScanner.SetDirect(m, on); } catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException) { ok = false; } }
+                        else ok &= await StartupScanner.SetElevatedAsync(m, on);
+                        if (ok) m.Enabled = on;
+                    }
                 }
+                finally { toggling--; }
                 if (ok) it.Enabled = on;
                 else sw.IsOn = it.Enabled;
                 busy = false;
-                again();
-                c.Summaries();
+                redraw?.Invoke();
             };
             Add(sw, 3);
         }
@@ -187,6 +200,7 @@ internal static class DiskCard
             body.Children.Add(rows);
             if (last.NotCounted.Count > 0)
                 body.Children.Add(Ui.Small(L("Not counted (Windows protects these): %@. Sizes are too small without administrator rights.", string.Join(", ", last.NotCounted))));
+            if (last.OnlineOnly.Count > 0) body.Children.Add(Ui.Small(L("Online only, not counted: %@", string.Join(", ", last.OnlineOnly))));
         }
         body.Children.Add(Ui.Link(last == null ? L("Find large folders") : L("Check again"), () => Scan(c)));
     }
@@ -210,7 +224,8 @@ internal static class DiskCard
         v.Children.Add(top);
         var size = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         size.Children.Add(Ui.Bar(r.Bytes / largest, 120));
-        size.Children.Add(Ui.Num(Fmt.Bytes(r.Bytes), 11, secondary: true));
+        var bytes = r.Partial ? L("at least %@", Fmt.Bytes(r.Bytes)) : Fmt.Bytes(r.Bytes);
+        size.Children.Add(Ui.Num(bytes, 11, secondary: true));
         v.Children.Add(size);
         var text = advice?.Text ?? (inside == null ? DiskAdvice.Fallback : "");
         if (text.Length > 0) v.Children.Add(Ui.Label(text, 11, secondary: true));
@@ -220,7 +235,7 @@ internal static class DiskCard
         var path = r.Path;
         b.Click += (_, _) => Shell.Reveal(path);
         Ui.Tip(b, L("Show in Explorer"));
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, $"{r.Title}, {Fmt.Bytes(r.Bytes)}. {L("Show in Explorer")}");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, $"{r.Title}, {bytes}. {L("Show in Explorer")}");
         return b;
     }
 
@@ -250,49 +265,52 @@ internal static class SsdHealthCard
     static DateTime disksAt = DateTime.MinValue;
     static (List<DiskReliability> Counters, string? Error)? detail;
     static bool loading, asking;
+    static Action? redraw;
 
     public static UIElement Build(CardCtx c)
     {
         var body = new StackPanel { Spacing = 0 };
-        void Fill() { if (body.XamlRoot != null) Render(body, Fill); }
-        Render(body, Fill);
-        if ((disks == null || DateTime.Now - disksAt > TimeSpan.FromHours(1)) && !loading) Load(Fill);
+        redraw = () => { if (body.XamlRoot != null) Render(body); };
+        Render(body);
+        if ((disks == null || DateTime.Now - disksAt > TimeSpan.FromHours(1)) && !loading) Load();
         return body;
     }
 
-    static async void Load(Action fill)
+    static async void Load()
     {
         loading = true;
         try { disks = await Task.Run(CheckupReader.Disks); }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { disks = []; }
         disksAt = DateTime.Now; loading = false;
-        fill();
+        redraw?.Invoke();
     }
 
-    static void Render(StackPanel body, Action fill)
+    static void Render(StackPanel body)
     {
         body.Children.Clear();
         // Shown only when Windows reports a health status for an SSD without admin rights; otherwise nothing at all.
         var ssds = (disks ?? []).Where(d => d.MediaType == "SSD" && d.Health.Length > 0).ToList();
         if (ssds.Count == 0) return;
-        var rel = detail?.Counters ?? [];
-        bool warn = ssds.Any(d => d.Health != "Healthy") || rel.Any(r => r.Wear >= 80 || r.ReadErrors > 0);
+        var worst = SsdCounters.Worst(ssds, detail?.Counters ?? []);
+        bool warn = ssds.Any(d => d.Health != "Healthy") || worst is { Counters.Bad: true };
         var s = new StackPanel { Spacing = 4 };
         s.Children.Add(Ui.CardTitle("", L("SSD health"), warn ? 1 : 3));
         var small = new List<string>();
-        if (rel.Count > 0)
+        if (worst != null)
         {
-            var r = rel[0];
+            var r = worst.Counters;
+            if (ssds.Count > 1) small.Add(worst.Disk.Name);
             if (r.Wear is { } w) small.Add(L("Wear %lld%%", w));
             if (r.PowerOnHours is { } h) small.Add(L("%@ hours on", h.ToString("#,0", CultureInfoEn)));
             if (r.ReadErrors is > 0) small.Add(L("%lld read errors", r.ReadErrors.Value));
         }
         else small.Add(ssds.Count == 1 ? L("Windows reports this drive as healthy") : L("Windows reports these drives as healthy"));
-        if (warn && rel.Count == 0) small[0] = string.Join(", ", ssds.Where(d => d.Health != "Healthy").Select(d => L("%@ reports its health as %@", d.Name, d.Health)));
+        if (warn && worst == null) small[0] = string.Join(", ", ssds.Where(d => d.Health != "Healthy").Select(d => L("%@ reports its health as %@", d.Name, d.Health)));
         s.Children.Add(Ui.Headline(warn ? L("Check soon") : L("OK"), string.Join(" · ", small), warn ? 1 : 3));
         if (warn) s.Children.Add(Ui.Label(L("The SSD is wearing out or reports errors. Keep a recent backup."), 11));
-        if (detail == null)
+        if (worst == null)
         {
+            if (detail != null) s.Children.Add(Ui.Small(L("Windows gives no details for this drive")));
             var more = Ui.Link(L("Show details"), async () =>
             {
                 if (asking) return;
@@ -300,7 +318,7 @@ internal static class SsdHealthCard
                 var json = await Elevated.RequestAsync("ssd");   // UAC; null = declined
                 asking = false;
                 if (json != null) { var p = CheckupParsers.ParseSsd(json); detail = (p.Counters, p.Error); }
-                fill();
+                redraw?.Invoke();
             }, L("Needs administrator permission"));
             s.Children.Add(more);
         }

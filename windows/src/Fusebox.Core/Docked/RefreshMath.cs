@@ -15,6 +15,20 @@ public static class RefreshMath
         return best > now.Hz + 1 ? best : null;
     }
 
+    /// <summary>The highest refresh rate a monitor offers at this size, 0 when the size is not in the list.</summary>
+    public static int Top(IEnumerable<RefreshMode> modes, int width, int height) =>
+        modes.Where(m => !m.Interlaced && m.Width == width && m.Height == height).Select(m => m.Hz).DefaultIfEmpty(0).Max();
+
+    /// <summary>
+    /// The monitor's own resolution from its preferred mode, turned with the screen. (0, 0) = unknown: nothing reported, or less than it shows now
+    /// (some TVs prefer 1080p). Never the largest mode in the list: TVs also take 4096 × 2160 and graphics drivers add sizes above the panel.
+    /// </summary>
+    public static (int W, int H) Native(int preferredW, int preferredH, int width, int height)
+    {
+        if (preferredW <= 0 || preferredH <= 0 || (long)preferredW * preferredH < (long)width * height) return (0, 0);
+        return preferredW > preferredH == width > height ? (preferredW, preferredH) : (preferredH, preferredW);
+    }
+
     /// <summary>
     /// A monitor that loses its picture on the higher rate (weak cable) goes away and comes back: don't try again within half a minute,
     /// or it would keep switching.

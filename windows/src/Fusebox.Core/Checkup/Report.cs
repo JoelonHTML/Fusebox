@@ -20,7 +20,7 @@ public static class Periods
     public static string FileName(Period p) => p switch { Period.Today => "today", Period.Yesterday => "yesterday", _ => "7-days" };
 }
 
-public sealed record AppStat(string Name, double Cpu, double MemGb, int Minutes, double PeakCpu, double PeakMemGb);
+public sealed record AppStat(string Name, double Cpu, double MemGb, int Minutes, double PeakCpu, double PeakMemGb, bool Windows = false);
 public sealed record BusyMoment(DateTime Start, DateTime End, double Cpu, string? App);
 public sealed record LeakInfo(string App, double From, double To, int Hours, DateTime Start, DateTime End)
 {

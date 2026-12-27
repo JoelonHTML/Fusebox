@@ -16,6 +16,7 @@ internal static class BatteryHealthCard
     static List<BatteryTrend.Point>? trend;
     static BatteryHealth? fromReport;
     static bool loading;
+    static Action? redraw;   // fills the card built last: the page may be drawn again while this loads
     static DateTime loadedAt = DateTime.MinValue;
 
     public static int? Percent => Now?.Percent;
@@ -36,13 +37,13 @@ internal static class BatteryHealthCard
     public static UIElement Build(CardCtx c)
     {
         var body = new StackPanel { Spacing = 6 };
-        void Fill() { if (body.XamlRoot != null) Render(body); }
+        redraw = () => { if (body.XamlRoot != null) Render(body); c.Summaries(); };
         Render(body);
-        if (!loading && DateTime.Now - loadedAt > TimeSpan.FromMinutes(30)) Load(Fill, c);
+        if (!loading && DateTime.Now - loadedAt > TimeSpan.FromMinutes(30)) Load();
         return body;
     }
 
-    static async void Load(Action fill, CardCtx c)
+    static async void Load()
     {
         loading = true;
         var (csv, report) = await Task.Run(() =>
@@ -58,8 +59,7 @@ internal static class BatteryHealthCard
         trend = BatteryTrend.Merge(csv, report?.Item2 ?? []);
         fromReport = report?.Item1;
         loadedAt = DateTime.Now; loading = false;
-        fill();
-        c.Summaries();
+        redraw?.Invoke();
     }
 
     static void Render(StackPanel body)
@@ -89,18 +89,19 @@ internal static class DrainCard
     sealed record Data((DateTime Start, DateTime? End, double? PctStart, double? PctEnd) Window, List<Drain.Share> Shares, bool OnBattery);
     static Data? data;
     static bool loading;
+    static Action? redraw;
     static DateTime loadedAt = DateTime.MinValue;
 
     public static UIElement Build(CardCtx c)
     {
         var body = new StackPanel { Spacing = 6 };
-        void Fill() { if (body.XamlRoot != null) Render(body); }
+        redraw = () => { if (body.XamlRoot != null) Render(body); };
         Render(body);
-        if (!loading && DateTime.Now - loadedAt > TimeSpan.FromMinutes(5)) Load(Fill);
+        if (!loading && DateTime.Now - loadedAt > TimeSpan.FromMinutes(5)) Load();
         return body;
     }
 
-    static async void Load(Action fill)
+    static async void Load()
     {
         loading = true;
         bool onBattery = App.Live.Last is { OnAc: false };
@@ -118,7 +119,7 @@ internal static class DrainCard
             catch (IOException) { return null; }
         });
         loadedAt = DateTime.Now; loading = false;
-        fill();
+        redraw?.Invoke();
     }
 
     static void Render(StackPanel body)
@@ -152,6 +153,7 @@ internal static class SleepCard
 {
     static List<SleepSpans.Span>? spans;
     static bool loading;
+    static Action? redraw;
     static DateTime loadedAt = DateTime.MinValue;
 
     /// <summary>Loss of the last span with a known loss (group summary), null when none.</summary>
@@ -161,13 +163,13 @@ internal static class SleepCard
     public static UIElement Build(CardCtx c)
     {
         var body = new StackPanel { Spacing = 6 };
-        void Fill() { if (body.XamlRoot != null) Render(body); }
+        redraw = () => { if (body.XamlRoot != null) Render(body); c.Summaries(); };
         Render(body);
-        if (!loading && DateTime.Now - loadedAt > TimeSpan.FromHours(1)) Load(Fill, c);
+        if (!loading && DateTime.Now - loadedAt > TimeSpan.FromHours(1)) Load();
         return body;
     }
 
-    static async void Load(Action fill, CardCtx c)
+    static async void Load()
     {
         loading = true;
         var now = DateTime.Now;
@@ -181,8 +183,7 @@ internal static class SleepCard
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return []; }
         });
         loadedAt = DateTime.Now; loading = false;
-        fill();
-        c.Summaries();
+        redraw?.Invoke();
     }
 
     static void Render(StackPanel body)
@@ -207,7 +208,7 @@ internal static class SleepCard
             var loss = Ui.Num(s.Charger ? L("on charger") : s.Loss is { } l ? (l > 0 ? "−" + Fmt.Pct(l) : "0%") : "–", 11, color: s.Heavy ? Ui.Tone(1, false) : null);
             Grid.SetColumn(loss, 1); g.Children.Add(loss);
             v.Children.Add(g);
-            v.Children.Add(Ui.Label(L("Woken by %@", s.Reason), 10, secondary: true));
+            if (s.Reason.Length > 0) v.Children.Add(Ui.Label(L("Woken by %@", s.Reason), 10, secondary: true));
             body.Children.Add(v);
         }
     }
@@ -217,24 +218,25 @@ internal static class AwakeCard
 {
     static List<AwakeRequests.Hold>? holds;
     static bool asking, declined;
+    static Action? redraw;
 
     public static UIElement Build(CardCtx c)
     {
         var body = new StackPanel { Spacing = 6 };
-        void Fill() { if (body.XamlRoot != null) Render(body, () => Run(Fill)); }
-        Render(body, () => Run(Fill));
+        redraw = () => { if (body.XamlRoot != null) Render(body, Run); };
+        Render(body, Run);
         return body;
     }
 
-    static async void Run(Action fill)
+    static async void Run()
     {
         if (asking) return;
-        asking = true; declined = false; fill();
+        asking = true; declined = false; redraw?.Invoke();
         // powercfg /requests needs administrator rights: a UAC prompt, only when the user asks.
         var text = await Elevated.RequestAsync("requests");
         asking = false;
         if (text == null) declined = true; else holds = AwakeRequests.From(CheckupParsers.ParsePowercfgRequests(text));
-        fill();
+        redraw?.Invoke();
     }
 
     static void Render(StackPanel body, Action run)

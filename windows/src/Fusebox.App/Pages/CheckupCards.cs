@@ -107,6 +107,8 @@ internal static class CheckupCards
     {
         public static string? Text, Culprit;
         public static bool NoApps, Checking;
+        /// <summary>Fills the card built last: the page may have been drawn again while a check ran.</summary>
+        public static Action? Redraw;
     }
 
     public static UIElement Why(CardCtx c)
@@ -129,7 +131,13 @@ internal static class CheckupCards
         }
         async void Run()
         {
-            WhyState.Checking = true; Fill();
+            if (WhyState.Checking) return;
+            WhyState.Checking = true; WhyState.Redraw?.Invoke();
+            try { await Check(); }
+            finally { WhyState.Checking = false; WhyState.Redraw?.Invoke(); }
+        }
+        async Task Check()
+        {
             var live = App.Live;
             var last = live.Last;
             double cpu = double.IsFinite(live.Cpu30) ? live.Cpu30 : last?.Cpu ?? 0;
@@ -142,9 +150,9 @@ internal static class CheckupCards
             var cores = Environment.ProcessorCount;
             input.JobsNow = await Task.Run(() => { try { return WindowsJobs.Busy(cores); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return []; } });
             var d = Diagnose.Run(input);
-            WhyState.Text = d.Text; WhyState.Culprit = d.Culprit; WhyState.NoApps = d.NoAppData; WhyState.Checking = false;
-            if (c.Alive()) Fill();
+            WhyState.Text = d.Text; WhyState.Culprit = d.Culprit; WhyState.NoApps = d.NoAppData;
         }
+        WhyState.Redraw = () => { if (c.Alive()) Fill(); };
         Fill();
         return body;
     }

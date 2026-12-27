@@ -8,7 +8,7 @@ namespace Fusebox.Platform.Checkup;
 /// <summary>
 /// "What takes my disk space?" (§5.B.2 on Windows): the biggest folders of the user profile and of AppData\Local, Roaming and LocalLow, plus
 /// the Recycle Bin, Windows Update downloads and Delivery Optimization cache when readable. Nothing is deleted. Runs on its own low-priority
-/// thread, cancellable; every folder gets at most 15 s; cloud placeholders (OneDrive "online only") and reparse points are never entered.
+/// thread, cancellable; every folder gets at most 15 s (then its row says "at least"); cloud placeholders (OneDrive "online only") and links are never entered.
 /// Sizes are the logical file sizes (the size on disk would cost one more call per file; ponytail: switch to GetCompressedFileSize if people compare with Explorer).
 /// </summary>
 public static unsafe class DiskScanner
@@ -16,8 +16,9 @@ public static unsafe class DiskScanner
     /// <summary>WIN32_FIND_DATAW must match Windows (592 bytes); the CI probe fails otherwise.</summary>
     public static bool LayoutOk => sizeof(CheckupNative.WIN32_FIND_DATAW) == 592;
 
-    public sealed record Root(string Title, string Path, string Relative);
-    public sealed record Result(List<DiskRow> Rows, List<string> NotCounted);
+    /// <param name="Skip">Online only: opening it could start a download, so it is only named.</param>
+    public sealed record Root(string Title, string Path, string Relative, bool Skip = false);
+    public sealed record Result(List<DiskRow> Rows, List<string> NotCounted, List<string> OnlineOnly);
 
     static readonly TimeSpan PerFolder = TimeSpan.FromSeconds(15);
 
@@ -34,10 +35,9 @@ public static unsafe class DiskScanner
                 {
                     var name = System.IO.Path.GetFileName(d);
                     if (skipAppData && name.Equals("AppData", StringComparison.OrdinalIgnoreCase)) continue;
-                    var attrs = File.GetAttributes(d);
-                    if ((attrs & FileAttributes.ReparsePoint) != 0 || CheckupNative.IsPlaceholder((uint)attrs)) continue;   // "Application Data" junctions, cloud folders
+                    if (CheckupNative.Entry(d) is not { } e || CheckupNative.IsLink(e.Attrs, e.Tag)) continue;   // "Application Data" junctions
                     var r = rel.Length == 0 ? name : rel + "\\" + name;
-                    roots.Add(new(DiskAdvice.Title(r), d, r));
+                    roots.Add(new(DiskAdvice.Title(r), d, r, CheckupNative.IsPlaceholder(e.Attrs)));
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -60,31 +60,32 @@ public static unsafe class DiskScanner
             CheckupNative.SetThreadPriority(CheckupNative.GetCurrentThread(), CheckupNative.ThreadModeBackgroundBegin);
             try
             {
-                var rows = new List<DiskRow>(); var skipped = new List<string>();
+                var rows = new List<DiskRow>(); var skipped = new List<string>(); var online = new List<string>();
                 for (int i = 0; i < roots.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
                     progress.Report((i, roots.Count, roots[i].Title));
+                    if (roots[i].Skip) { online.Add(roots[i].Title); continue; }
                     var m = Measure(roots[i].Path, ct);
                     if (m == null) { skipped.Add(roots[i].Title); continue; }
-                    if (m.Value.Total > 0) rows.Add(new(roots[i].Title, roots[i].Path, m.Value.Total, m.Value.Children.OrderByDescending(c => c.Bytes).Take(8).ToList(), roots[i].Relative));
+                    if (m.Value.Total > 0) rows.Add(new(roots[i].Title, roots[i].Path, m.Value.Total, m.Value.Children.OrderByDescending(c => c.Bytes).Take(8).ToList(), roots[i].Relative, m.Value.Partial));
                 }
                 progress.Report((roots.Count, roots.Count, ""));
-                return new Result(rows.OrderByDescending(r => r.Bytes).Take(10).ToList(), skipped);
+                return new Result(rows.OrderByDescending(r => r.Bytes).Take(10).ToList(), skipped, online);
             }
             finally { CheckupNative.SetThreadPriority(CheckupNative.GetCurrentThread(), CheckupNative.ThreadModeBackgroundEnd); }
         }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    /// <summary>Total bytes and the totals of the direct sub-folders; null when the folder cannot be opened or takes longer than 15 s.</summary>
-    static (long Total, List<(string Name, long Bytes)> Children)? Measure(string root, CancellationToken ct)
+    /// <summary>Total bytes and the totals of the direct sub-folders; null when the folder cannot be opened. Partial = 15 s were not enough.</summary>
+    static (long Total, List<(string Name, long Bytes)> Children, bool Partial)? Measure(string root, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + PerFolder;
         long total = 0, files = 0;
         var children = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         var stack = new Stack<(string Dir, string? Top)>();
         stack.Push((root, null));
-        bool first = true;
-        while (stack.Count > 0)
+        bool first = true, late = false;
+        while (stack.Count > 0 && !late)
         {
             var (dir, top) = stack.Pop();
             var h = CheckupNative.FindFirstFileExW(@"\\?\" + dir + @"\*", CheckupNative.FindExInfoBasic, out var d, CheckupNative.FindExSearchNameMatch, IntPtr.Zero, CheckupNative.FindFirstExLargeFetch);
@@ -97,12 +98,12 @@ public static unsafe class DiskScanner
                     if ((++files & 2047) == 0)
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (DateTime.UtcNow > deadline) return null;
+                        if (DateTime.UtcNow > deadline) { late = true; break; }
                     }
                     var name = new string(d.cFileName);
                     if (name is "." or "..") continue;
                     var attrs = d.dwFileAttributes;
-                    if ((attrs & CheckupNative.AttrReparsePoint) != 0 || CheckupNative.IsPlaceholder(attrs)) continue;
+                    if (CheckupNative.IsLink(attrs, d.dwReserved0) || CheckupNative.IsPlaceholder(attrs)) continue;
                     if ((attrs & CheckupNative.AttrDirectory) != 0) { stack.Push((dir + "\\" + name, top ?? name)); continue; }
                     long size = ((long)d.nFileSizeHigh << 32) | d.nFileSizeLow;
                     total += size;
@@ -111,6 +112,6 @@ public static unsafe class DiskScanner
             }
             finally { CheckupNative.FindClose(h); }
         }
-        return (total, children.Select(kv => (kv.Key, kv.Value)).ToList());
+        return (total, children.Select(kv => (kv.Key, kv.Value)).ToList(), late);
     }
 }

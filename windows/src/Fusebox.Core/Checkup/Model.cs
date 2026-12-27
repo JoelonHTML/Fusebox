@@ -26,6 +26,21 @@ public sealed record BatteryHealth(int? Percent, int? Cycles)
     public bool Worn => Percent is < 80;
 }
 
-public sealed record DiskInfo(string Name, string MediaType, string Health, long Size);
-public sealed record DiskReliability(string Disk, int? Wear, double? Temperature, long? ReadErrors, long? PowerOnHours);
+public sealed record DiskInfo(string Name, string MediaType, string Health, long Size, string Id = "");
+public sealed record DiskReliability(string Disk, int? Wear, double? Temperature, long? ReadErrors, long? PowerOnHours)
+{
+    public bool Bad => Wear >= 80 || ReadErrors > 0;
+}
+
+/// <summary>Links the reliability counters (of every drive in the PC) to the SSDs the card shows, by Windows' DeviceId.</summary>
+public sealed record SsdCounters(DiskInfo Disk, DiskReliability Counters)
+{
+    /// <summary>The SSD that needs attention most: wearing out or with read errors first, then the most worn. Null when Windows gives no numbers for any of them.</summary>
+    public static SsdCounters? Worst(IEnumerable<DiskInfo> ssds, IReadOnlyList<DiskReliability> counters) =>
+        (from d in ssds
+         from c in counters
+         where d.Id.Length > 0 && c.Disk == d.Id && (c.Wear != null || c.ReadErrors != null || c.PowerOnHours != null)
+         orderby c.Bad descending, c.Wear ?? 0 descending
+         select new SsdCounters(d, c)).FirstOrDefault();
+}
 public sealed record WakeRequest(string Section, string Who, string Reason);

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using static Fusebox.Core.Strings;
 
 namespace Fusebox.Core.Checkup;
 
@@ -68,8 +69,15 @@ public static partial class StartupParse
         var n = HashSuffix().Replace(raw, "").Trim();
         if (n.Length == 0 || GuidLike().IsMatch(n))
             n = exe != null ? FileStem(exe) : raw;
-        return n;
+        return n == "SecurityHealth" ? L("Windows Security") : n;
     }
+
+    /// <summary>
+    /// False for Windows' own programs (cmd, powershell, rundll32, SecurityHealthSystray …): they all carry the product name of Windows itself,
+    /// which would put unrelated items in one row with one switch. Drivers of other makers in the Windows folder keep their product name.
+    /// </summary>
+    public static bool NamesProduct(string exe, string? company, string windowsDir) =>
+        !(exe.StartsWith(windowsDir.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) && company?.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase) == true);
 
     /// <summary>File name without extension, for either kind of path separator.</summary>
     public static string FileStem(string path)

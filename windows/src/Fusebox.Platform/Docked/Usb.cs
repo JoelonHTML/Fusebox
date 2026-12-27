@@ -16,7 +16,7 @@ internal static unsafe class Usb
     struct PortInfo
     {
         public string? Now, Max; public bool Slow; public bool? TypeC, Connectable;
-        public long Bps, MaxBps; public int? Vid, Pid, Ma; public int Class;
+        public long Bps, MaxBps; public int? Vid, Pid, Ma; public int Class, Companion; public string? Link;
     }
 
     sealed class Node
@@ -87,9 +87,10 @@ internal static unsafe class Usb
             {
                 var pi = hubs.TryGetValue(n.Parent, out var hubPath) ? Port(hubPath, n.Port, handles) : default;
                 var maker = n.Maker is { Length: > 0 } m && !m.StartsWith('(') && !n.Name.Contains(m, StringComparison.OrdinalIgnoreCase) ? m : null;
+                if (pi.Link != null) n.Raw.Add(("Link", pi.Link));
                 bool hub = n.Kids.Count > 0 || hubs.ContainsKey(k) || pi.Class == 9;
                 res.Add(new UsbNode(n.Name, maker, depth, hub, pi.Now, pi.Max, pi.Slow, pi.TypeC, pi.Bps, pi.MaxBps, pi.Vid, pi.Pid, pi.Class == 0 ? -1 : pi.Class,
-                    pi.Ma, pi.Connectable, path, root, n.Raw));
+                    pi.Ma, pi.Connectable, path, root, n.Raw, pi.Companion));
             }
             foreach (var c in n.Kids.OrderBy(c => nodes[c].Port)) Walk(c, n.RootHub ? 0 : depth + 1, root, n.RootHub ? $"{root}/{nodes[c].Port}" : $"{path}/{nodes[c].Port}");
         }
@@ -120,24 +121,27 @@ internal static unsafe class Usb
         r.Class = ex[8]; r.Vid = *(ushort*)(ex + 12); r.Pid = *(ushort*)(ex + 14);
         if (ex[24] != 0) r.Class = 9;
 
-        // _V2: index u32 @0, Length u32 @4 (=16), SupportedUsbProtocols u32 @8, Flags u32 @12. Older stacks fail: then speed alone decides.
+        // _V2: index u32 @0, Length u32 @4 (=16), SupportedUsbProtocols u32 @8 (in: bit2 "Usb300" must be set or the call fails; out: what the port
+        // supports), Flags u32 @12. Older stacks fail: then speed alone decides.
         byte* v2 = stackalloc byte[16];
         new Span<byte>(v2, 16).Clear();
-        *(uint*)v2 = port; *(uint*)(v2 + 4) = 16;
+        *(uint*)v2 = port; *(uint*)(v2 + 4) = 16; *(uint*)(v2 + 8) = 4;
         uint protocols = 0, flags = 0;
         if (DeviceIoControl(h, IoctlConnExV2, v2, 16, v2, 16, &ret, IntPtr.Zero)) { protocols = *(uint*)(v2 + 8); flags = *(uint*)(v2 + 12); }
-        (r.Now, r.Max, r.Slow) = UsbSpeed.Describe(speed, flags, protocols);
-        var (nowRank, maxRank) = UsbSpeed.Ranks(speed, flags, protocols);
+        bool isHub = ex[24] != 0;
+        (r.Now, r.Max, r.Slow) = UsbSpeed.Describe(speed, flags, isHub);
+        var (nowRank, maxRank) = UsbSpeed.Ranks(speed, flags, isHub);
+        r.Link = $"speed {speed}, flags {flags}, protocols {protocols}";
         r.Bps = UsbSpeed.Bps(nowRank); r.MaxBps = UsbSpeed.Bps(maxRank);
 
-        // USB_PORT_CONNECTOR_PROPERTIES: index u32 @0, ActualLength u32 @4, UsbPortProperties u32 @8 (bit0 user connectable, bit3 connector is Type-C)
+        // USB_PORT_CONNECTOR_PROPERTIES: index u32 @0, ActualLength u32 @4, UsbPortProperties u32 @8 (bit0 user connectable, bit3 connector is Type-C), CompanionIndex u16 @12, CompanionPortNumber u16 @14
         byte* pp = stackalloc byte[128];
         new Span<byte>(pp, 128).Clear();
         *(uint*)pp = port;
         if (DeviceIoControl(h, IoctlPortProps, pp, 128, pp, 128, &ret, IntPtr.Zero))
         {
             uint props = *(uint*)(pp + 8);
-            r.TypeC = (props & 8) != 0; r.Connectable = (props & 1) != 0;
+            r.TypeC = (props & 8) != 0; r.Connectable = (props & 1) != 0; r.Companion = *(ushort*)(pp + 14);
         }
 
         // Configuration descriptor (9 bytes) through the hub: bMaxPower @8 = the power the device asks for, not what it draws now.
@@ -146,7 +150,7 @@ internal static unsafe class Usb
         new Span<byte>(dr, 21).Clear();
         *(uint*)dr = port; dr[4] = 0x80; dr[5] = 6; *(ushort*)(dr + 6) = 0x0200; *(ushort*)(dr + 10) = 9;
         if (DeviceIoControl(h, IoctlDescriptor, dr, 21, dr, 21, &ret, IntPtr.Zero) && ret >= 21 && dr[13] == 2)
-            r.Ma = UsbSpeed.PowerMa(dr[12 + 8], speed);
+            r.Ma = UsbSpeed.PowerMa(dr[12 + 8], nowRank);
         return r;
     }
 }

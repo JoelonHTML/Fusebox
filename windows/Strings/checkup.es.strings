@@ -147,3 +147,7 @@
 "mostly %@" = "sobre todo %@";
 "of %@" = "de %@";
 "upload %@" = "subida %@";
+"at least %@" = "al menos %@";
+"Windows gives no details for this drive" = "Windows no da detalles de esta unidad";
+"Windows Security" = "Seguridad de Windows";
+"Online only, not counted: %@" = "Solo en línea, no contados: %@";

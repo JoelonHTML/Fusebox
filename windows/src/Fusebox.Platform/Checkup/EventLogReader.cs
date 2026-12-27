@@ -56,7 +56,7 @@ public static unsafe class EventLogReader
 
     static string Decode(byte[] buf, int used) => System.Text.Encoding.Unicode.GetString(buf, 0, Math.Max(0, used - 2));   // minus the terminating NUL
 
-    const string Days30 = "2592000000", Days7 = "604800000";
+    const string Days30 = "2592000000", Days7 = "604800000", Days3 = "259200000";
     static string Within(string ms) => $"TimeCreated[timediff(@SystemTime) <= {ms}]";
 
     /// <summary>Last 30 days: app crashes (1000), hangs (1002), blue screens (WER 1001), unexpected shutdowns (Kernel-Power 41), low memory (Resource-Exhaustion-Detector 2004). Works from day one: Windows keeps this history itself.</summary>
@@ -69,8 +69,15 @@ public static unsafe class EventLogReader
         return all.OrderByDescending(e => e.Time).ToList();
     }
 
-    /// <summary>Last 7 days: entering sleep (Kernel-Power 42) and wake-ups (Power-Troubleshooter 1).</summary>
-    public static List<EventInfo> Sleep() =>
-        Query("System",
+    /// <summary>
+    /// Last 7 days: entering sleep (Kernel-Power 42) and wake-ups (Power-Troubleshooter 1). Last 3 days: start and end of Modern Standby
+    /// (Kernel-Power 506 and 507; also logged each time the screen goes off, so there can be many).
+    /// </summary>
+    public static List<EventInfo> Sleep()
+    {
+        var all = Query("System",
             $"*[System[((Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=42) or (Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1)) and {Within(Days7)}]]");
+        all.AddRange(Query("System", $"*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and (EventID=506 or EventID=507) and {Within(Days3)}]]", 2000));
+        return all;
+    }
 }

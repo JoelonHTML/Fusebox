@@ -110,7 +110,8 @@ public static class Drain
     public sealed record Result(DateTime Start, DateTime? End, double? PctStart, double? PctEnd, List<Share> Shares, bool OnBattery);
 
     /// <summary>
-    /// The last stretch on battery from the battery % column of the main log: it starts after the last time the % rose and runs to the end.
+    /// The last stretch on battery from the battery % column of the main log: it starts after the last time the % rose, at the end of the
+    /// time it then stayed level (full or at a charge limit, still on the charger), and runs to the end.
     /// Null when there is no battery data. <paramref name="onBattery"/> is the live state; when the PC is on the charger the window is today from midnight.
     /// </summary>
     public static (DateTime Start, DateTime? End, double? PctStart, double? PctEnd)? Window(IReadOnlyList<(DateTime T, double Pct)> samples, bool onBattery, DateTime now)
@@ -119,6 +120,7 @@ public static class Drain
         if (s.Count < 2) return null;
         int start = 0;
         for (int i = s.Count - 1; i > 0; i--) if (s[i].Pct > s[i - 1].Pct + 0.05) { start = i; break; }
+        while (start + 1 < s.Count && s[start + 1].Pct >= s[start].Pct - 0.05) start++;
         if (!onBattery) return (now.Date, null, null, null);   // "Today · on the charger now"
         return (s[start].T, null, s[start].Pct, s[^1].Pct);
     }
@@ -132,9 +134,13 @@ public static class Drain
     }
 }
 
-/// <summary>"Battery use while asleep" (§5.B.5.2) from the Event Log (Power-Troubleshooter 1 carries sleep and wake time) and the battery % around it.</summary>
+/// <summary>
+/// "Battery use while asleep" (§5.B.5.2) from the Event Log and the battery % around it. Power-Troubleshooter 1 carries sleep and wake time (classic
+/// sleep, hibernation); Modern Standby logs Kernel-Power 506 when it starts and 507 when it ends.
+/// </summary>
 public static class SleepSpans
 {
+    /// <param name="Reason">What woke the PC; empty for Modern Standby (Windows only logs a number).</param>
     public sealed record Span(DateTime Sleep, DateTime Wake, string Reason, double? Loss, bool Charger)
     {
         public int Minutes => (int)(Wake - Sleep).TotalMinutes;
@@ -145,15 +151,38 @@ public static class SleepSpans
     /// <summary>Spans of ≥ 30 minutes, newest first. <paramref name="battery"/> = (time, %) samples of the main log, used within 5 minutes of sleep and wake.</summary>
     public static List<Span> Build(IEnumerable<EventInfo> events, IReadOnlyList<(DateTime T, double Pct)> battery, int max = 4)
     {
-        var list = new List<Span>();
-        foreach (var e in events.Where(e => e.Provider == "Microsoft-Windows-Power-Troubleshooter" && e.Id == 1))
+        var sleeps = new List<(DateTime Sleep, DateTime Wake, string Reason)>();
+        var standby = new List<(DateTime Sleep, DateTime Wake)>();
+        DateTime? entered = null;
+        foreach (var e in events.OrderBy(e => e.Time))
+            switch (e.Provider, e.Id)
+            {
+                case ("Microsoft-Windows-Power-Troubleshooter", 1):
+                    if (!Utc(e.Get("SleepTime"), out var s) || !Utc(e.Get("WakeTime"), out var w)) break;
+                    sleeps.Add((s, w, WakeReason(e.Data.FirstOrDefault(d => d.Name?.StartsWith("WakeSourceText", StringComparison.OrdinalIgnoreCase) == true).Value ?? e.Get("WakeSource") ?? "")));
+                    break;
+                case ("Microsoft-Windows-Kernel-Power", 506): entered = e.Time; break;
+                case ("Microsoft-Windows-Kernel-Power", 507):
+                    if (entered is { } from) standby.Add((from, e.Time));
+                    entered = null;
+                    break;
+            }
+        // Standby that turned into hibernation is in the log twice: keep the whole standby, with the wake reason of the part inside.
+        var slack = TimeSpan.FromMinutes(1);
+        foreach (var (from, to) in standby)
         {
-            if (!Utc(e.Get("SleepTime"), out var sleep) || !Utc(e.Get("WakeTime"), out var wake) || wake <= sleep) continue;
+            var inside = sleeps.Where(x => x.Sleep >= from - slack && x.Wake <= to + slack).ToList();
+            sleeps.RemoveAll(inside.Contains);
+            sleeps.Add((from, to, inside.Count > 0 ? inside[^1].Reason : ""));
+        }
+
+        var list = new List<Span>();
+        foreach (var (sleep, wake, reason) in sleeps)
+        {
             if ((wake - sleep).TotalMinutes < 30) continue;
-            var src = e.Data.FirstOrDefault(d => d.Name?.StartsWith("WakeSourceText", StringComparison.OrdinalIgnoreCase) == true).Value ?? e.Get("WakeSource") ?? "";
             double? before = Near(battery, sleep, before: true), after = Near(battery, wake, before: false);
             bool charger = before is { } b && after is { } a && a > b + 0.05;
-            list.Add(new(sleep, wake, WakeReason(src), before is { } b2 && after is { } a2 && !charger ? Math.Max(0, Math.Round(b2 - a2)) : null, charger));
+            list.Add(new(sleep, wake, reason, before is { } b2 && after is { } a2 && !charger ? Math.Max(0, Math.Round(b2 - a2)) : null, charger));
         }
         return list.OrderByDescending(s => s.Wake).Take(max).ToList();
     }

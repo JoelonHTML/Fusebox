@@ -30,7 +30,24 @@ public static class DockedBuilder
             if (stack.Count == 0) roots.Add(u); else stack[^1].Kids.Add(u);
             stack.Add(u);
         }
-        return roots;
+        return Halves(roots);
+    }
+
+    /// <summary>A USB 3 hub in one connector is two devices, each on its own port number: one port. Only when both ports name each other.</summary>
+    static List<U> Halves(List<U> roots)
+    {
+        static int Port(U u) => int.TryParse(u.D.Path[(u.D.Path.LastIndexOf('/') + 1)..], out int p) ? p : -1;
+        var res = new List<U>();
+        foreach (var u in roots)
+        {
+            int i = !u.D.IsHub || u.D.Companion == 0 ? -1
+                : res.FindIndex(x => x.D.IsHub && x.D.Root == u.D.Root && x.D.Companion == Port(u) && u.D.Companion == Port(x));
+            if (i < 0) { res.Add(u); continue; }
+            var (fast, slow) = u.D.Bps > res[i].D.Bps ? (u, res[i]) : (res[i], u);
+            bool? Either(bool? a, bool? b) => a == true || b == true ? true : a ?? b;
+            res[i] = new U { D = fast.D with { Connectable = Either(fast.D.Connectable, slow.D.Connectable), TypeC = Either(fast.D.TypeC, slow.D.TypeC), Companion = 0 }, Kids = [.. fast.Kids, .. slow.Kids] };
+        }
+        return res;
     }
 
     static bool IsBillboard(UsbNode d) => d.Class == 0x11 || d.Name.Contains("Billboard", StringComparison.OrdinalIgnoreCase);
@@ -119,8 +136,16 @@ public static class DockedBuilder
         string? emptyLine = o.Empty && jack.Present && !jack.Plugged ? L("Headphone jack") + L(" · empty") : null;
         string? emptyState = ports.Count == 0 && wireless.Count == 0 && paired.Count == 0 && other == null && emptyLine == null ? L("No USB devices found.") : null;
 
-        var view = new DockedView(header, ports, emptyLine, wireless, paired, other, emptyState, "");
-        return view with { Signature = ViewSig.Of(header, view.AllRows, emptyState, emptyLine) };
+        // Twins (two of the same monitor, a headset that is listed twice) must not share an id: the page selects by it.
+        var seen = new Dictionary<string, int>();
+        List<TreeRow> Unique(IReadOnlyList<TreeRow> rows) => rows.Select(r => (seen[r.Id] = seen.GetValueOrDefault(r.Id) + 1) is var n && n > 1 ? r with { Id = $"{r.Id}#{n}" } : r).ToList();
+        ports = ports.Select(g => g with { Rows = Unique(g.Rows) }).ToList();
+        wireless = wireless.Select(g => g with { Rows = Unique(g.Rows) }).ToList();
+        paired = Unique(paired);
+        if (other != null) other = other with { Rows = Unique(other.Rows) };
+
+        var view = new DockedView(header, ports, emptyLine, wireless, paired, other, emptyState, "", ViewSig.Head(header));
+        return view with { Signature = ViewSig.Of(view.AllRows, emptyState, emptyLine) };
     }
 
     static IEnumerable<U> All(U u) { yield return u; foreach (var k in u.Kids) foreach (var x in All(k)) yield return x; }
@@ -152,7 +177,8 @@ public static class DockedBuilder
     }
 
     // ----- ports -----
-    static string SlowText(UsbNode d) => d.Bps <= 480_000_000 && d.MaxBps >= 5_000_000_000 ? L("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.") : L("Runs slower than the port, cable and device allow. Try another cable.");
+    // Windows says what the device can do, not whether the port takes 10 Gbit/s: don't blame the cable alone.
+    static string SlowText(UsbNode d) => d.Bps <= 480_000_000 && d.MaxBps >= 5_000_000_000 ? L("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.") : L("Runs slower than the device allows. Its port or cable may not go faster.");
 
     static N PortNode(U r, int number, DockedOptions o, U? link, List<DisplayInfo>? viaLink)
     {
@@ -284,7 +310,7 @@ public static class DockedBuilder
     public static string? DisplayWarning(DisplayInfo d)
     {
         if (d.MaxHz > d.Hz + 1 && d.Hz > 0)
-            return L("Runs at %@ but can do %@. The cable, adapter or port may limit %@.", DisplayMap.HzText(d.Hz), DisplayMap.HzText(d.MaxHz), DockedText.ModeName(d.NativeW > 0 ? d.NativeW : d.Width, d.NativeH > 0 ? d.NativeH : d.Height, d.MaxHz));
+            return L("Runs at %@ but can do %@. The cable, adapter or port may limit %@.", DisplayMap.HzText(d.Hz), DisplayMap.HzText(d.MaxHz), DockedText.ModeName(d.Width, d.Height, d.MaxHz));
         if (d.Width > 0 && d.NativeW > 0 && (long)d.Width * d.Height < (long)d.NativeW * d.NativeH)
             return L("Runs at %@ pixels but the display has %@, so text looks soft. Check Settings › System › Display, the cable or the port.", $"{d.Width} × {d.Height}", $"{d.NativeW} × {d.NativeH}");
         return null;
