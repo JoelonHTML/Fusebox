@@ -91,6 +91,8 @@ sealed partial class ProcRowView
     readonly Border cpuTrack = new() { CornerRadius = new CornerRadius(1.5), Opacity = 0.2 };
     readonly Border cpuFill = new() { CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left };
     ProcDetails? details;
+    string? namedAs;      // what the automation names and tooltip were last set for
+    bool? stoppable;
     bool pointerOver, focusWithin;
     double cpuColWidth = 58;
     double cpu;
@@ -207,7 +209,6 @@ sealed partial class ProcRowView
     {
         Expanded = open;
         if (details != null) details.Root.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetName(hit, name.Text);
     }
 
     /// <summary>Show exactly these columns (Cpu is always first), each at its width; the rest are collapsed.</summary>
@@ -224,7 +225,8 @@ sealed partial class ProcRowView
         UpdateBar();
     }
 
-    public void Update(AppGroup g, DateTime now)
+    /// <param name="warm">False: the measurement has no rates yet, so CPU shows a dash instead of 0.</param>
+    public void Update(AppGroup g, DateTime now, bool warm = true)
     {
         Group = g;
         string nm = ProcessText.NameOf(g);
@@ -235,7 +237,7 @@ sealed partial class ProcRowView
         ProcUi.SetIcon(icon, iconFallback, g);
 
         cpu = g.Cpu;
-        ProcUi.Set(cells[Col.Cpu], ProcessText.Pct(g.Cpu));
+        ProcUi.Set(cells[Col.Cpu], warm ? ProcessText.Pct(g.Cpu) : "–");
         ProcUi.Set(cells[Col.Gpu], g.Gpu >= 0.5 ? ProcessText.Pct(Math.Min(g.Gpu, 100)) : "–");
         ProcUi.Set(cells[Col.Ram], ProcessText.Mem(g.Ram));
         double io = g.DiskRead + g.DiskWrite;
@@ -245,13 +247,22 @@ sealed partial class ProcRowView
         ProcUi.Set(cells[Col.Running], g.StartedLocal is { } s ? ProcessText.Duration(Math.Max((int)(now - s).TotalMinutes, 1)) : "–");
         UpdateBar();
 
-        bool canStop = g.CanStop;
-        stop.IsHitTestVisible = stop.IsTabStop = canStop;
-        AutomationProperties.SetAccessibilityView(stop, canStop ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        string stopName = Strings.L("Stop %@", nm);
-        AutomationProperties.SetName(stop, stopName);
-        ToolTipService.SetToolTip(stop, stopName);
-        UpdateStop();
+        if (namedAs != nm)
+        {
+            namedAs = nm;
+            AutomationProperties.SetName(hit, nm);
+            string stopName = Strings.L("Stop %@", nm);
+            AutomationProperties.SetName(stop, stopName);
+            ToolTipService.SetToolTip(stop, stopName);
+        }
+        if (stoppable != g.CanStop)
+        {
+            bool canStop = g.CanStop;
+            stoppable = canStop;
+            stop.IsHitTestVisible = stop.IsTabStop = canStop;
+            AutomationProperties.SetAccessibilityView(stop, canStop ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            UpdateStop();
+        }
     }
 
     void UpdateBar()

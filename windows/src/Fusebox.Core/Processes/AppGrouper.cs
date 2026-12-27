@@ -69,6 +69,7 @@ public static class AppGrouper
                 if (windowPids.Contains(root.Pid)) g.Kind = AppKind.App;
             }
             g.Pids.Add(p.Pid);
+            g.Created[p.Pid] = p.CreateTime;
             g.Cpu += cpu.GetValueOrDefault(p.Pid);
             g.Gpu += gpu.GetValueOrDefault(p.Pid);
             g.Ram += p.WorkingSet;
@@ -84,6 +85,26 @@ public static class AppGrouper
         }
         return groups.Values.ToList();
     }
+
+    /// <summary>The processes of <paramref name="app"/> (possibly an old measurement) that really run now, according to a fresh one: the group with
+    /// the same key, plus the original processes that still exist (same pid and create time) but became their own group. Anything we act on goes
+    /// through here, so a reused pid of another program is never touched.</summary>
+    public static List<int> LivePids(AppGroup app, IEnumerable<AppGroup> fresh)
+    {
+        var pids = new List<int>();
+        foreach (var g in fresh)
+        {
+            if (!g.CanStop) continue;
+            foreach (var pid in g.Pids)
+                if (g.Key == app.Key || (app.Created.TryGetValue(pid, out var t) && g.Created.TryGetValue(pid, out var now) && t == now)) pids.Add(pid);
+        }
+        return pids;
+    }
+
+    /// <summary>Is a visible, titled top-level window an app's window? <paramref name="cloaked"/> = DWMWA_CLOAKED: 0 = on screen, 2 = hidden by the
+    /// shell, which it also does with normal windows on another virtual desktop. Store apps use 2 for suspended windows too, so those don't count.</summary>
+    public static bool CountsAsWindow(int cloaked, string windowClass) =>
+        cloaked == 0 || (cloaked == 2 && windowClass is not ("ApplicationFrameWindow" or "Windows.UI.Core.CoreWindow"));
 
     /// <summary>The leftover "Windows itself" row (Mac "macOS itself"): total CPU / used memory minus what the apps account for, never below
     /// what the system processes measured themselves. The minute monitor and the list both go through the sampler, so they agree.</summary>

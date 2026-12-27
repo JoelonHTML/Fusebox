@@ -13,6 +13,8 @@ public sealed partial class ProcessesSettingsPage : Page
         InitializeComponent();
         SettingsUi.TranslateOnce(this);
 
+        if (Prefs.Str("procSort") == "energy") Prefs.Set("procSort", "cpu");   // a Mac choice (imported settings); Windows has no energy per app
+
         Body.Children.Add(Section("When you open Processes"));
         Body.Children.Add(Card("Show", "", Choice("procFilter", [("all", L("All")), ("apps", L("Apps")), ("background", L("Background")), ("macos", "Windows")]), ""));
         Body.Children.Add(Card("Sort by", "", Choice("procSort", [("cpu", "CPU"), ("ram", L("Memory")), ("gpu", "GPU"), ("name", L("Name"))]), ""));

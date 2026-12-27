@@ -14,6 +14,7 @@ public sealed class AppGroup
     public string ImageName { get; init; } = "";
     public AppKind Kind { get; set; }
     public List<int> Pids { get; init; } = [];
+    public Dictionary<int, long> Created { get; } = [];   // create time per pid: a pid alone can be reused by another program
     public double Cpu { get; set; }          // % of the whole PC (Task Manager style)
     public double Gpu { get; set; }          // % of the busiest engine
     public long Ram { get; set; }            // bytes (private working set)
@@ -27,4 +28,8 @@ public sealed class AppGroup
     public DateTime? StartedLocal => Started > 0 ? DateTime.FromFileTime(Started) : null;
 }
 
-public sealed record ProcessSnapshot(IReadOnlyList<AppGroup> Groups, int ProcessCount, double OwnCpu, long OwnRam, int Cpus, DateTime Time);
+public sealed record ProcessSnapshot(IReadOnlyList<AppGroup> Groups, int ProcessCount, double OwnCpu, long OwnRam, int Cpus, DateTime Time)
+{
+    /// <summary>False when there was no recent sample to compare with: CPU, GPU and I/O say nothing yet.</summary>
+    public bool Warm { get; init; } = true;
+}

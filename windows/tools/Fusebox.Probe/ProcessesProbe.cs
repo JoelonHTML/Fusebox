@@ -50,7 +50,9 @@ public static class ProcessesProbe
             bool isOff = ProcessControl.IsEfficient(pids);
             o["efficiency"] = new JsonObject { ["set"] = on, ["readOn"] = isOn, ["readOffAfter"] = isOff };
             if (on == 0 || !isOn) failures.Add("efficiency mode: could not switch EcoQoS on for an own process");
-            try { child.Kill(); } catch { }
+            bool stopped = ProcessControl.Terminate(pids) && child.WaitForExit(5000);
+            if (!stopped || !ProcessControl.AllExited(pids)) failures.Add("stop: an own process couldn't be stopped, or still counts as running");
+            if (ProcessControl.AllExited([4])) failures.Add("stop: a process we may not touch counts as gone");
         }
     }
 }

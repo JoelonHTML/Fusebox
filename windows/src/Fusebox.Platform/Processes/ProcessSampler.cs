@@ -50,28 +50,55 @@ public sealed unsafe class ProcessReader
     }
 }
 
-/// <summary>Visible top-level app windows (what Task Manager counts as "Apps"): visible, no owner, not a tool window, not cloaked, has a title.</summary>
+/// <summary>Visible top-level app windows (what Task Manager counts as "Apps"): visible, no owner, not a tool window, has a title, on this or another virtual
+/// desktop. The window of a Store app belongs to ApplicationFrameHost; it counts for the app inside it.</summary>
 public static unsafe class WindowScanner
 {
-    [ThreadStatic] static List<(IntPtr, int)>? found;
+    [ThreadStatic] static List<(IntPtr Hwnd, int Pid, bool Away)>? found;
+    [ThreadStatic] static HashSet<IntPtr>? frames;              // Store app frames seen in this scan
+    static readonly Dictionary<IntPtr, int> FramePid = [];      // frame -> app, because a minimized frame has no CoreWindow inside (lock)
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static int Callback(IntPtr hwnd, IntPtr lParam)
     {
         if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != 0) return 1;
         if ((GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & WS_EX_TOOLWINDOW) != 0) return 1;
-        if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, 4) == 0 && cloaked != 0) return 1;
-        if (GetWindowTextLength(hwnd) == 0) return 1;
-        GetWindowThreadProcessId(hwnd, out int pid);
-        found!.Add((hwnd, pid));
+        if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, 4) != 0) cloaked = 0;
+        if (cloaked is not (0 or 2) || GetWindowTextLength(hwnd) == 0) return 1;
+        char* buf = stackalloc char[128];
+        var cls = new string(buf, 0, GetClassName(hwnd, buf, 128));
+        bool frame = cls == "ApplicationFrameWindow";
+        if (frame) frames!.Add(hwnd);   // before the check below: one on another desktop still exists, so its app stays known
+        if (!AppGrouper.CountsAsWindow(cloaked, cls)) return 1;
+        int pid;
+        if (frame) { if ((pid = FrameApp(hwnd)) == 0) return 1; }
+        else GetWindowThreadProcessId(hwnd, out pid);
+        found!.Add((hwnd, pid, cloaked != 0));
         return 1;
     }
 
+    /// <summary>The process of the Store app inside a frame window; 0 = unknown.</summary>
+    static int FrameApp(IntPtr frame)
+    {
+        var core = FindWindowEx(frame, 0, "Windows.UI.Core.CoreWindow", null);
+        if (core != 0 && GetWindowThreadProcessId(core, out int pid) != 0)
+        {
+            lock (FramePid) FramePid[frame] = pid;
+            return pid;
+        }
+        lock (FramePid) if (!FramePid.TryGetValue(frame, out pid)) return 0;
+        return ProcessControl.Gone(pid) ? 0 : pid;
+    }
+
+    /// <summary>All app windows, front to back; the ones on another virtual desktop last.</summary>
     public static List<(IntPtr Hwnd, int Pid)> Windows()
     {
         found = [];
+        frames = [];
         EnumWindows(&Callback, 0);
-        var r = found; found = null;
+        lock (FramePid) foreach (var f in FramePid.Keys.Where(f => !frames.Contains(f)).ToList()) FramePid.Remove(f);
+        var r = found.OrderBy(w => w.Away).Select(w => (w.Hwnd, w.Pid)).ToList();
+        found = null; frames = null;
         return r;
     }
 }
@@ -100,17 +127,31 @@ public static class ProcessControl
         return false;
     }
 
-    public static bool AllExited(IReadOnlyCollection<int> pids)
+    public static bool AllExited(IReadOnlyCollection<int> pids) => pids.All(Gone);
+
+    /// <summary>Did the process end? One we may not open (a service, an elevated app) is still there: only "no such pid" means gone.</summary>
+    internal static bool Gone(int pid)
     {
+        var h = OpenProcess(SYNCHRONIZE, false, pid);
+        if (h == 0) return Marshal.GetLastPInvokeError() == ERROR_INVALID_PARAMETER;
+        bool ended = WaitForSingleObject(h, 0) == 0;
+        CloseHandle(h);
+        return ended;
+    }
+
+    /// <summary>The processes to wait for after a polite close: the ones we could also stop. An elevated helper or service that stays must not keep us
+    /// waiting (Windows may let us watch it, but never stop it). All of them when we may stop none.</summary>
+    public static List<int> Watchable(IReadOnlyCollection<int> pids)
+    {
+        var l = new List<int>();
         foreach (var pid in pids)
         {
-            var h = OpenProcess(SYNCHRONIZE, false, pid);
-            if (h == 0) continue;   // gone (or no access: treat as gone)
-            bool alive = WaitForSingleObject(h, 0) != 0;
+            var h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, false, pid);
+            if (h == 0) continue;
             CloseHandle(h);
-            if (alive) return false;
+            l.Add(pid);
         }
-        return true;
+        return l.Count > 0 ? l : pids.ToList();
     }
 
     /// <summary>Kills every pid; true when none refused.</summary>
@@ -121,14 +162,12 @@ public static class ProcessControl
         {
             if (pid <= 4 || pid == Environment.ProcessId) continue;
             var h = OpenProcess(PROCESS_TERMINATE, false, pid);
-            if (h == 0) { ok &= !ProcessAlive(pid); continue; }
+            if (h == 0) { ok &= Marshal.GetLastPInvokeError() == ERROR_INVALID_PARAMETER; continue; }
             ok &= TerminateProcess(h, 1);
             CloseHandle(h);
         }
         return ok;
     }
-
-    static bool ProcessAlive(int pid) => !AllExited([pid]);
 
     /// <summary>Efficiency mode like Task Manager: EcoQoS (power throttling) plus idle priority; off restores the system default and normal priority.
     /// Returns how many processes accepted it (protected or elevated ones refuse).</summary>

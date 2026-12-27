@@ -32,18 +32,7 @@ public static class InstalledApps
             catch { }
         }
 
-        var result = new List<InstalledApp>();
-        foreach (var name in StartMenuNames())
-        {
-            // A shortcut name and a registry name that contain each other are the same app ("Visual Studio Code" / "Microsoft Visual Studio Code").
-            var match = fromRegistry.FirstOrDefault(r => r.Path != null && (r.Name.Contains(name, StringComparison.CurrentCultureIgnoreCase) || name.Contains(r.Name, StringComparison.CurrentCultureIgnoreCase)));
-            result.Add(new(name, match?.Path));
-        }
-        foreach (var r in fromRegistry)
-            if (!result.Any(a => a.Name.Contains(r.Name, StringComparison.CurrentCultureIgnoreCase) || r.Name.Contains(a.Name, StringComparison.CurrentCultureIgnoreCase)))
-                result.Add(r);
-        return result.GroupBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.OrderByDescending(a => a.Path != null).First())
-            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return InstalledList.Merge(StartMenu(), fromRegistry);
     }
 
     /// <summary>DisplayIcon is usually <c>"C:\x\app.exe",0</c>; only an existing .exe counts.</summary>
@@ -57,9 +46,9 @@ public static class InstalledApps
         return p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p) ? p : null;
     }
 
-    static IEnumerable<string> StartMenuNames()
+    static List<InstalledApp> StartMenu()
     {
-        var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+        var apps = new List<InstalledApp>();
         foreach (var dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Environment.GetFolderPath(Environment.SpecialFolder.Programs) })
         {
             try
@@ -69,12 +58,19 @@ public static class InstalledApps
                 {
                     var n = Path.GetFileNameWithoutExtension(f);
                     if (n.Contains("uninstall", StringComparison.OrdinalIgnoreCase) || n.Contains("readme", StringComparison.OrdinalIgnoreCase)) continue;
-                    names.Add(n);
+                    apps.Add(new(n, TargetOf(f)));
                 }
             }
             catch { }
         }
-        return names;
+        return apps;
+    }
+
+    /// <summary>The shortcut's exe; null when it points at something else or the file is gone.</summary>
+    static string? TargetOf(string lnk)
+    {
+        try { return ShellLink.Target(File.ReadAllBytes(lnk)) is { } p && p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p) ? p : null; }
+        catch { return null; }
     }
 }
 

@@ -32,7 +32,7 @@ public sealed partial class AppPage : Page
     AppUsage? usage;
     int period = 1;
     long loadTicket;
-    bool built;
+    bool built, refilling;
 
     // header
     Button back = null!, bring = null!, quit = null!, force = null!, reveal = null!;
@@ -67,7 +67,9 @@ public sealed partial class AppPage : Page
         path = args.Path;
         name = args.Name ?? args.Key;
         period = Prefs.Str("appPeriod") is "7" ? 7 : Prefs.Str("appPeriod") is "30" ? 30 : 1;
-        cpuHist = new(300); ramHist = new(300); lastRecorded = default;
+        cpuHist = new(300); ramHist = new(300);
+        // An old snapshot (the page was closed for a while) is shown, but is no first point for the graphs.
+        lastRecorded = ProcessMonitor.Last is { } old && DateTime.Now - old.Time > TimeSpan.FromSeconds(15) ? old.Time : default;
         App.Live.Updated += OnTick;
         ProcessMonitor.Changed += OnChanged;
         ThemeService.ThemeChanged += OnTheme;
@@ -109,7 +111,9 @@ public sealed partial class AppPage : Page
         running = false;
         cards.RemoveAll(c => c.Card.Parent == null);
         UpdatePeriodChips();
+        refilling = true;   // both loads follow here
         RenderNow();
+        refilling = false;
         _ = LoadHistory();
         _ = LoadAbout();
     }
@@ -296,13 +300,13 @@ public sealed partial class AppPage : Page
     void RenderNow()
     {
         if (!built) return;
-        var live = ProcessMonitor.FindRunning(args.Key, name);
+        var live = ProcessMonitor.FindRunning(args.Key, name, path);
         running = live != null;
         if (live != null)
         {
             app = live;
-            if (path == null && live.ExePath != null) { path = live.ExePath; _ = LoadAbout(); }   // opened by name: the path is known once it runs
-            if (!string.IsNullOrEmpty(live.Name)) name = live.Name;
+            if (path == null && live.ExePath != null) { path = live.ExePath; if (!refilling) _ = LoadAbout(); }   // opened by name: the path is known once it runs
+            if (!string.IsNullOrEmpty(live.Name) && live.Name != name) { name = live.Name; if (!refilling) _ = LoadHistory(); }   // the log uses this name
         }
         var g = app;
 
@@ -334,12 +338,13 @@ public sealed partial class AppPage : Page
         if (!running || g == null) return;
 
         // record one sample per new snapshot (Changed also fires when an icon arrives)
-        if (ProcessMonitor.Last is { } snap && snap.Time != lastRecorded) { lastRecorded = snap.Time; cpuHist.Add(g.Cpu); ramHist.Add(g.Ram); }
+        if (ProcessMonitor.Last is { Warm: true } snap && snap.Time != lastRecorded) { lastRecorded = snap.Time; cpuHist.Add(g.Cpu); ramHist.Add(g.Ram); }
 
-        ProcUi.Set(cpuNow, ProcessText.Pct(g.Cpu));
+        string cpuText = ProcessMonitor.Last is { Warm: false } ? "–" : ProcessText.Pct(g.Cpu);
+        ProcUi.Set(cpuNow, cpuText);
         ProcUi.Set(memNow, ProcessText.Mem(g.Ram));
         ProcUi.Set(gpuNow, g.Gpu >= 0.5 ? ProcessText.Pct(Math.Min(g.Gpu, 100)) : "–");
-        ProcUi.Set(cpuTitleVal, ProcessText.Pct(g.Cpu));
+        ProcUi.Set(cpuTitleVal, cpuText);
         ProcUi.Set(ramTitleVal, ProcessText.Mem(g.Ram));
         bool blocks = ThemeService.Current.RowStyle == RowStyle.Blocks;
         cpuSpark.Stroke = ramSpark.Stroke = ThemeService.Brush(blocks ? "FuseboxOnRow" : "FuseboxAccent");

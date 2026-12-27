@@ -55,12 +55,13 @@ public static class ProcessList
         return c;
     }
 
-    /// <summary>Installed apps for a query: not already running (by name), prefix matches first, then the rest, max <paramref name="max"/>.</summary>
-    public static List<InstalledApp> Installed(IEnumerable<InstalledApp> installed, IEnumerable<string> runningNames, string query, int max = 30)
+    /// <summary>Installed apps for a query: not already running (by name or exe), prefix matches first, then the rest, max <paramref name="max"/>.</summary>
+    public static List<InstalledApp> Installed(IEnumerable<InstalledApp> installed, IEnumerable<string> runningNames, string query, int max = 30, IEnumerable<string>? runningPaths = null)
     {
         if (string.IsNullOrWhiteSpace(query)) return [];
         var running = new HashSet<string>(runningNames, StringComparer.CurrentCultureIgnoreCase);
-        var hits = installed.Where(a => !running.Contains(a.Name) && a.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+        var paths = new HashSet<string>(runningPaths ?? [], StringComparer.OrdinalIgnoreCase);
+        var hits = installed.Where(a => !running.Contains(a.Name) && (a.Path == null || !paths.Contains(a.Path)) && a.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase))
             .GroupBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.First());
         return hits.OrderBy(a => a.Name.StartsWith(query, StringComparison.CurrentCultureIgnoreCase) ? 0 : 1)
             .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).Take(max).ToList();
@@ -88,7 +89,7 @@ public sealed record AppUsage(int Minutes, double AvgCpu, double PeakCpu, double
                 CsvLog.WritePending(file);
                 using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var rd = new StreamReader(fs);
-                rows.AddRange(AppsLog.Parse(rd.ReadToEnd()));
+                rows.AddRange(AppsLog.Read(rd, LogName(name)));
             }
             catch { /* unreadable day: skip it */ }
         }
