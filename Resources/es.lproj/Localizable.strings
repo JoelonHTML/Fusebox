@@ -1975,9 +1975,6 @@
 "The helper couldn't set the fans. macOS controls them now." = "El auxiliar no pudo controlar los ventiladores. Ahora los gestiona macOS.";
 "Not needed on this Mac" = "No hace falta en este Mac";
 "Couldn't be measured (no response from macOS): %@." = "No se pudo medir (macOS no responde): %@.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates." = "Cada 10 segundos Fusebox hace una pequeña conexión a 1.1.1.1 para cronometrarla. No se envía nada sobre ti. Desactivado significa sin comprobación de internet; Fusebox sigue buscando actualizaciones.";
-"Off: no internet check" = "Desactivado: sin comprobación de internet";
-"Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself." = "Desactivado: sin comprobación de internet. Fusebox sigue buscando actualizaciones y se conecta cuando tú inicias una prueba.";
 "About one ping every two seconds while the Network page was open. A lost reply repeats the value before it." = "Aproximadamente un ping cada dos segundos mientras la página Red estaba abierta. Una respuesta perdida repite el valor anterior.";
 "The network changed during the test, so there is no result." = "La red cambió durante la prueba, así que no hay resultado.";
 "The test server refused the test or gave no usable answer. Try again later." = "El servidor de prueba rechazó la prueba o no dio una respuesta útil. Inténtalo más tarde.";
@@ -1985,6 +1982,3 @@
 "plugged in" = "conectado";
 "Runs at USB 2 speed. If this drive supports USB 3, try another cable or port." = "Funciona a velocidad USB 2. Si esta unidad admite USB 3, prueba otro cable o puerto.";
 "Bluetooth is off. Turn it on to listen." = "Bluetooth está desactivado. Actívalo para escuchar.";
-"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Una conexión breve a este servidor cada 10 s, puerto 443. Fusebox también busca actualizaciones en GitHub.";
-"Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them." = "Desactivado: Fusebox no mide tu internet. Sigue buscando actualizaciones en GitHub; las pruebas de velocidad y la consulta de la IP pública solo se hacen cuando tú las inicias.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means Fusebox doesn't measure your internet." = "Cada 10 segundos Fusebox hace una pequeña conexión a 1.1.1.1 para cronometrarla. No se envía nada sobre ti. Desactivado significa que Fusebox no mide tu internet.";

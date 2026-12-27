@@ -1160,10 +1160,10 @@ enum Analysis {
         precondition(none.share == nil && none.avgGPU == nil && none.since == nil && none.minutes == 1, "oude log")
         precondition(appHistory("Nobody", days: [(Date(), tue)]).minutes == 0, "onbekende app")
         // Twee processen met dezelfde naam in één meting: samen één minuut
-        var twin = Day()
-        parseApps(AppUsage.csvHeader + "2026-11-17 14:00:05,Twin,macos,10.0,1.00,1.00,4.0,9.00\n2026-11-17 14:00:05,Twin,macos,20.0,2.00,1.00,2.0,9.00\n", busy: [], into: &twin)
-        let tw = appHistory("Twin", days: [(fm.date(from: "2026-11-17 12:00:00")!, twin)])
-        precondition(tw.minutes == 1 && tw.avgCPU == 30 && tw.peakCPU == 30 && tw.avgMem == 3 && tw.avgGPU == 6 && tw.avgW == 2, "zelfde naam \(tw)")
+        var pair = Day()
+        parseApps(AppUsage.csvHeader + "2026-11-17 14:00:05,Twin,macos,10.0,1.00,1.00,4.0,9.00\n2026-11-17 14:00:05,Twin,macos,20.0,2.00,1.00,2.0,9.00\n", busy: [], into: &pair)
+        let pw = appHistory("Twin", days: [(fm.date(from: "2026-11-17 12:00:00")!, pair)])
+        precondition(pw.minutes == 1 && pw.avgCPU == 30 && pw.peakCPU == 30 && pw.avgMem == 3 && pw.avgGPU == 6 && pw.avgW == 2, "zelfde naam \(pw)")
         precondition(batteryWords(avgW: 0.2).hasPrefix("Barely") && batteryWords(avgW: 2.8).hasPrefix("Noticeable") && batteryWords(avgW: 9).hasPrefix("Big"), "accu-woorden")
         precondition(AppMonitor.creatorPid("pid 35649, WindowServer") == 35649 && AppMonitor.creatorPid("kernel") == nil, "gpu-client pid")
         precondition(AppAbout.signer("Developer ID Application: Quillo Labs B.V. (AB12CD34EF)") == "Quillo Labs B.V. (AB12CD34EF)"

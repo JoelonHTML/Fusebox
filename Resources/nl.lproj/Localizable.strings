@@ -1975,9 +1975,6 @@
 "The helper couldn't set the fans. macOS controls them now." = "De helper kon de ventilatoren niet instellen. macOS regelt ze nu.";
 "Not needed on this Mac" = "Niet nodig op deze Mac";
 "Couldn't be measured (no response from macOS): %@." = "Kon niet gemeten worden (geen antwoord van macOS): %@.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Uit betekent geen internetcontrole; Fusebox kijkt nog wel of er een update is.";
-"Off: no internet check" = "Uit: geen internetcontrole";
-"Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself." = "Uit: geen internetcontrole. Fusebox kijkt nog wel of er een update is, en maakt verbinding als je zelf een test start.";
 "About one ping every two seconds while the Network page was open. A lost reply repeats the value before it." = "Ongeveer één ping per twee seconden zolang de Netwerk-pagina open was. Een gemist antwoord herhaalt de waarde ervoor.";
 "The network changed during the test, so there is no result." = "Het netwerk veranderde tijdens de test, dus er is geen uitslag.";
 "The test server refused the test or gave no usable answer. Try again later." = "De testserver weigerde de test of gaf geen bruikbaar antwoord. Probeer het later opnieuw.";
@@ -1985,6 +1982,3 @@
 "plugged in" = "aangesloten";
 "Runs at USB 2 speed. If this drive supports USB 3, try another cable or port." = "Draait op USB 2-snelheid. Kan deze schijf USB 3, probeer dan een andere kabel of poort.";
 "Bluetooth is off. Turn it on to listen." = "Bluetooth staat uit. Zet het aan om te luisteren.";
-"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Eén korte verbinding met deze server elke 10 s, poort 443. Fusebox kijkt ook bij GitHub of er updates zijn.";
-"Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them." = "Uit: Fusebox meet je internet niet. Het kijkt nog wel bij GitHub of er updates zijn; een snelheidstest of je openbare IP opvragen gebeurt alleen als je het zelf start.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means Fusebox doesn't measure your internet." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Uit betekent dat Fusebox je internet niet meet.";
