@@ -199,7 +199,10 @@ import CryptoKit
 
     /// Een vraag, naamveld of bewaarvenster open (iets anders dan "Wat is er nieuw")? Dan wacht een automatische update tot de volgende controle.
     private var dialogOpen: Bool {
-        NSApp.modalWindow != nil || (WhatsNew.shared.item == nil && NSApp.windows.contains { $0.attachedSheet != nil })
+        // "Wat is er nieuw" hangt aan het hoofdvenster, en staat ook klaar (item gezet) als dat venster dicht is
+        NSApp.modalWindow != nil || NSApp.windows.contains {
+            $0.attachedSheet != nil && !(WhatsNew.shared.item != nil && $0.identifier?.rawValue.hasPrefix("main") == true)
+        }
     }
 
     /// Downloaden (eerst de handtekening, dan de zip), controleren, vervangen en opnieuw starten.
@@ -263,8 +266,9 @@ import CryptoKit
         try? fm.removeItem(at: tmp)   // lege tijdelijke map opruimen
         let build = latest?.build ?? 0
         try? JSONEncoder().encode(Marker(build: build, from: Self.currentBuild, at: Int(Date().timeIntervalSince1970))).write(to: p.marker)
+        let w = BringBack.main
+        let quiet = quiet && !(NSApp.isActive && w?.isVisible == true)   // je keek net naar Fusebox: dan komt het venster ook vooraan terug
         if quiet {
-            let w = BringBack.main
             UserDefaults.standard.set(w?.isVisible == true || w?.isMiniaturized == true ? "open" : "closed", forKey: "quietRelaunch")
         }
         Self.relaunch(p, failedNote: latest?.tag ?? String(build), quiet: quiet)

@@ -1084,7 +1084,7 @@ final class PortWatcher: ObservableObject {
     private var timer: Timer?
     private var pending = false
     private var screensChanged: NSObjectProtocol?
-    private var jack: JackWatch?
+    private var jackChanged: NSObjectProtocol?
     private let queue = DispatchQueue(label: "fusebox.ports", qos: .utility)
 
     func start() {
@@ -1112,26 +1112,29 @@ final class PortWatcher: ObservableObject {
                 }
             }
         }
-        jack = JackWatch(queue: queue) { [weak self] in DispatchQueue.main.async { self?.soon() } }
+        jackChanged = NotificationCenter.default.addObserver(forName: JackWatch.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.soon() }
+        }
+        queue.async { _ = JackWatch.register }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
         timer?.tolerance = 1
     }
 
     deinit {   // vangnet als onDisappear niet kwam: geen IOKit-melding naar een opgeruimd object
         timer?.invalidate()
-        jack?.stop()
         iterators.forEach { IOObjectRelease($0) }
         if let notify { IONotificationPortDestroy(notify) }
     }
 
     func stop() {
         timer?.invalidate(); timer = nil
-        jack?.stop(); jack = nil
         iterators.forEach { IOObjectRelease($0) }; iterators = []
         if let notify { IONotificationPortDestroy(notify) }
         notify = nil
         if let o = screensChanged { NotificationCenter.default.removeObserver(o) }
         screensChanged = nil
+        if let o = jackChanged { NotificationCenter.default.removeObserver(o) }
+        jackChanged = nil
     }
 
     private func readDisplays() {
@@ -1170,21 +1173,19 @@ final class PortWatcher: ObservableObject {
 // (tientallen ms) en hoort daarom op de achtergrondwachtrij: gewoon bij elke vernieuwing van Docked (PortReader.read).
 
 /// Meldt dat er een geluidsapparaat bij kwam of wegging (de jack is er een), of dat het geluid ergens anders heen gaat.
-/// Aan- en afmelden op de wachtrij van de lezer: op de hoofdthread zou CoreAudio daar opstarten.
-private final class JackWatch: @unchecked Sendable {
-    private let queue: DispatchQueue, block: AudioObjectPropertyListenerBlock   // hetzelfde blok is nodig om af te melden
-    init(queue: DispatchQueue, changed: @escaping @Sendable () -> Void) {
-        self.queue = queue
-        block = { _, _ in changed() }
-        queue.async { [self] in each { AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), $0, queue, block) } }
-    }
-    func stop() { queue.async { [self] in each { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), $0, queue, block) } } }
-    private func each(_ body: (UnsafePointer<AudioObjectPropertyAddress>) -> OSStatus) {
+/// Eén keer aanmelden en nooit afmelden: Swift maakt van een closure bij elke aanroep een nieuw blok, waardoor
+/// AudioObjectRemovePropertyListenerBlock niets vindt en er bij elk openen een luisteraar bij zou komen.
+private enum JackWatch {
+    static let changed = Notification.Name("fusebox.jackChanged")
+    /// Aanroepen op de wachtrij van de lezer: op de hoofdthread zou CoreAudio daar opstarten.
+    static let register: Void = {
         for sel in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
             var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            _ = body(&a)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { _, _ in
+                NotificationCenter.default.post(name: changed, object: nil)
+            }
         }
-    }
+    }()
 }
 
 struct AudioJack: Hashable {
