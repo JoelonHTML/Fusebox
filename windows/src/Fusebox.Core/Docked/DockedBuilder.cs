@@ -177,7 +177,8 @@ public static class DockedBuilder
     }
 
     // ----- ports -----
-    static string SlowText(UsbNode d) => d.Bps <= 480_000_000 && d.MaxBps >= 5_000_000_000 ? L("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.") : L("Runs slower than the port, cable and device allow. Try another cable.");
+    // Windows says what the device can do, not whether the port takes 10 Gbit/s: don't blame the cable alone.
+    static string SlowText(UsbNode d) => d.Bps <= 480_000_000 && d.MaxBps >= 5_000_000_000 ? L("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.") : L("Runs slower than the device allows. Its port or cable may not go faster.");
 
     static N PortNode(U r, int number, DockedOptions o, U? link, List<DisplayInfo>? viaLink)
     {

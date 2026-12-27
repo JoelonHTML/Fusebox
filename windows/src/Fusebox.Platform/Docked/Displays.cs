@@ -123,6 +123,7 @@ internal static unsafe class Displays
         if (gdiName == null) return [];
         lock (modeCache) if (modeCache.TryGetValue((gdiName, monitor, upright), out var c)) return c;
         var modes = RefreshRate.Modes(gdiName);
+        if (modes.Count == 0) return modes;   // just connected: ask again at the next read
         lock (modeCache) return modeCache[(gdiName, monitor, upright)] = modes;
     }
 

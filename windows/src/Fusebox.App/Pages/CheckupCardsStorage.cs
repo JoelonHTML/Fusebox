@@ -200,6 +200,7 @@ internal static class DiskCard
             body.Children.Add(rows);
             if (last.NotCounted.Count > 0)
                 body.Children.Add(Ui.Small(L("Not counted (Windows protects these): %@. Sizes are too small without administrator rights.", string.Join(", ", last.NotCounted))));
+            if (last.OnlineOnly.Count > 0) body.Children.Add(Ui.Small(L("Online only, not counted: %@", string.Join(", ", last.OnlineOnly))));
         }
         body.Children.Add(Ui.Link(last == null ? L("Find large folders") : L("Check again"), () => Scan(c)));
     }

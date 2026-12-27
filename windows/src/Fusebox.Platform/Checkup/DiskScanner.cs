@@ -18,7 +18,7 @@ public static unsafe class DiskScanner
 
     /// <param name="Skip">Online only: opening it could start a download, so it is only named.</param>
     public sealed record Root(string Title, string Path, string Relative, bool Skip = false);
-    public sealed record Result(List<DiskRow> Rows, List<string> NotCounted);
+    public sealed record Result(List<DiskRow> Rows, List<string> NotCounted, List<string> OnlineOnly);
 
     static readonly TimeSpan PerFolder = TimeSpan.FromSeconds(15);
 
@@ -60,17 +60,18 @@ public static unsafe class DiskScanner
             CheckupNative.SetThreadPriority(CheckupNative.GetCurrentThread(), CheckupNative.ThreadModeBackgroundBegin);
             try
             {
-                var rows = new List<DiskRow>(); var skipped = new List<string>();
+                var rows = new List<DiskRow>(); var skipped = new List<string>(); var online = new List<string>();
                 for (int i = 0; i < roots.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
                     progress.Report((i, roots.Count, roots[i].Title));
-                    var m = roots[i].Skip ? null : Measure(roots[i].Path, ct);
+                    if (roots[i].Skip) { online.Add(roots[i].Title); continue; }
+                    var m = Measure(roots[i].Path, ct);
                     if (m == null) { skipped.Add(roots[i].Title); continue; }
                     if (m.Value.Total > 0) rows.Add(new(roots[i].Title, roots[i].Path, m.Value.Total, m.Value.Children.OrderByDescending(c => c.Bytes).Take(8).ToList(), roots[i].Relative, m.Value.Partial));
                 }
                 progress.Report((roots.Count, roots.Count, ""));
-                return new Result(rows.OrderByDescending(r => r.Bytes).Take(10).ToList(), skipped);
+                return new Result(rows.OrderByDescending(r => r.Bytes).Take(10).ToList(), skipped, online);
             }
             finally { CheckupNative.SetThreadPriority(CheckupNative.GetCurrentThread(), CheckupNative.ThreadModeBackgroundEnd); }
         }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);

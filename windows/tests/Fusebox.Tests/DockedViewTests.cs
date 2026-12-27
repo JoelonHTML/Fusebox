@@ -59,6 +59,9 @@ public class DockedViewTests
         Assert.Equal("480", row.Right.Big);
         Assert.Equal("Mbit/s of 10 Gbit/s", row.Right.Suffix);
         Assert.Equal("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.", row.Warning);
+        // A 10 Gbit/s SSD in a 5 Gbit/s port: nothing wrong with the cable, so no "try another cable".
+        var fast = new UsbNode("SSD", null, 0, false, "USB 3", "USB 3 (10 Gb/s)", true, true, 5_000_000_000, 10_000_000_000, Path: "0/1");
+        Assert.Equal("Runs slower than the device allows. Its port or cable may not go faster.", DockedBuilder.Build(Snap([fast]), new DockedOptions()).Ports[0].Rows[0].Warning);
     }
 
     [Fact]

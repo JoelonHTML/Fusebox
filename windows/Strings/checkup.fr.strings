@@ -150,3 +150,4 @@
 "at least %@" = "au moins %@";
 "Windows gives no details for this drive" = "Windows ne fournit pas de détails sur ce disque";
 "Windows Security" = "Sécurité Windows";
+"Online only, not counted: %@" = "En ligne uniquement, non comptés : %@";
