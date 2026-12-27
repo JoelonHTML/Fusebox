@@ -199,7 +199,7 @@ struct InternetCards: View {
         }
         .onAppear { stats.start(); findIfAsked() }
         .onDisappear { stats.stop() }
-        .onChange(of: pingHost) { stats.start() }
+        .onChange(of: pingHost) { stats.restartSoon() }
         .onChange(of: findNow) { findIfAsked() }
     }
 

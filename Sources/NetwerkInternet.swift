@@ -416,6 +416,15 @@ final class InternetStats: ObservableObject {
         }
     }
 
+    /// Ander adres getypt in Instellingen: pas meten als het typen even stil is, dus geen DNS-vragen en pings voor halve namen.
+    func restartSoon() {
+        task?.cancel()
+        task = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { self?.start() }
+        }
+    }
+
     private func liveTick(router: UInt32?, target: UInt32?, viaTCP: Bool) async {
         if let c = conn, c.kind == "Wi-Fi" { wifi = WifiDetail.current(c.iface) }
         let icmp = [router, viaTCP ? nil : target].compactMap { $0 }

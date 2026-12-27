@@ -420,7 +420,6 @@
 "Earbuds" = "Oordopjes";
 "Energy" = "Energie";
 "Esc cancels, ⌫ turns it off. Use ⌘, ⌥ or ⌃." = "Esc annuleert, ⌫ zet hem uit. Gebruik ⌘, ⌥ of ⌃.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Uit betekent helemaal geen internetverbindingen.";
 "Every process is listed." = "Elk proces wordt getoond.";
 "Everything is back to default" = "Alles staat weer op standaard";
 "Everything stays on your Mac." = "Alles blijft op je Mac.";
@@ -772,8 +771,6 @@
 "Number changes" = "Wijzigende getallen";
 "OK" = "OK";
 "Off" = "Uit";
-"Off: Fusebox makes no internet connections" = "Uit: Fusebox maakt geen internetverbindingen";
-"Off: Fusebox makes no internet connections at all." = "Uit: Fusebox maakt helemaal geen internetverbindingen.";
 "Off: Fusebox only looks for devices on your network when you press Scan." = "Uit: Fusebox zoekt alleen naar apparaten op je netwerk als je op Scan drukt.";
 "Offered profiles" = "Aangeboden profielen";
 "Offers" = "Biedt";
@@ -783,7 +780,6 @@
 "On, to %@" = "Aan, naar %@";
 "One app hogging" = "Eén app slokt alles op";
 "One line at the bottom, like \"USB-C 2 · USB-C 3 · empty\"." = "Eén regel onderaan, zoals \"USB-C 2 · USB-C 3 · leeg\".";
-"One short connection to this server every 10 s, port 443. Nothing else goes to the internet." = "Eén korte verbinding met deze server elke 10 s, poort 443. Verder gaat er niets naar het internet.";
 "Online" = "Online";
 "Only %lld GB free on your SSD" = "Nog maar %lld GB vrij op je SSD";
 "Open" = "Open";
@@ -928,7 +924,6 @@
 "Runs %lld threads (tasks at the same time)." = "Draait %lld threads (taken tegelijk).";
 "Runs at %@ but can do %@. The cable, adapter or port may limit %@." = "Draait op %@ maar kan %@. De kabel, adapter of poort beperkt mogelijk %@.";
 "Runs at %@ pixels but the display has %@, so text looks soft. Check System Settings › Displays, the cable or the port." = "Draait op %@ pixels maar het beeldscherm heeft er %@, dus tekst oogt wazig. Controleer Systeeminstellingen › Beeldschermen, de kabel of de poort.";
-"Runs at USB 2 speed, but it can do USB 3. Try another cable or port." = "Draait op USB 2-snelheid, maar kan USB 3. Probeer een andere kabel of poort.";
 "Runs slower than the port, cable and device allow. Try another cable." = "Draait langzamer dan poort, kabel en apparaat toelaten. Probeer een andere kabel.";
 "Safari has been using %lld%% processor for %lld min" = "Safari gebruikt al %2$lld min %1$lld%% processor";
 "Same kind at most once every %lld min" = "Zelfde soort hoogstens eens per %lld min";
@@ -1949,3 +1944,9 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "De download viel halverwege stil, dus er is geen eerlijke uitslag. Er is niets bewaard; probeer het opnieuw.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld verbindingen";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Snel duurt ongeveer 10 seconden en klopt voor de meeste lijnen. Volledig duurt 20 tot 30 seconden, gebruikt meer verbindingen en past beter bij snelle of onrustige lijnen.";
+"plugged in" = "aangesloten";
+"Runs at USB 2 speed. If this drive supports USB 3, try another cable or port." = "Draait op USB 2-snelheid. Kan deze schijf USB 3, probeer dan een andere kabel of poort.";
+"Bluetooth is off. Turn it on to listen." = "Bluetooth staat uit. Zet het aan om te luisteren.";
+"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Eén korte verbinding met deze server elke 10 s, poort 443. Fusebox kijkt ook bij GitHub of er updates zijn.";
+"Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them." = "Uit: Fusebox meet je internet niet. Het kijkt nog wel bij GitHub of er updates zijn; een snelheidstest of je openbare IP opvragen gebeurt alleen als je het zelf start.";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means Fusebox doesn't measure your internet." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Uit betekent dat Fusebox je internet niet meet.";

@@ -420,7 +420,6 @@
 "Earbuds" = "Écouteurs";
 "Energy" = "Énergie";
 "Esc cancels, ⌫ turns it off. Use ⌘, ⌥ or ⌃." = "Échap annule, ⌫ désactive. Utilisez ⌘, ⌥ ou ⌃.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all." = "Toutes les 10 secondes, Fusebox établit une minuscule connexion vers 1.1.1.1 pour la chronométrer. Rien vous concernant n’est envoyé. Désactivé signifie aucune connexion Internet.";
 "Every process is listed." = "Tous les processus sont listés.";
 "Everything is back to default" = "Tout est revenu par défaut";
 "Everything stays on your Mac." = "Tout reste sur votre Mac.";
@@ -772,8 +771,6 @@
 "Number changes" = "Changement des chiffres";
 "OK" = "OK";
 "Off" = "Désactivé";
-"Off: Fusebox makes no internet connections" = "Désactivé : Fusebox n’établit aucune connexion Internet";
-"Off: Fusebox makes no internet connections at all." = "Désactivé : Fusebox n’établit aucune connexion Internet.";
 "Off: Fusebox only looks for devices on your network when you press Scan." = "Désactivé : Fusebox ne cherche des appareils sur votre réseau que lorsque vous appuyez sur Analyser.";
 "Offered profiles" = "Profils proposés";
 "Offers" = "Services";
@@ -783,7 +780,6 @@
 "On, to %@" = "Activé, vers %@";
 "One app hogging" = "Une app accapare tout";
 "One line at the bottom, like \"USB-C 2 · USB-C 3 · empty\"." = "Une ligne en bas, comme « USB-C 2 · USB-C 3 · vide ».";
-"One short connection to this server every 10 s, port 443. Nothing else goes to the internet." = "Une brève connexion vers ce serveur toutes les 10 s, port 443. Rien d’autre ne part sur Internet.";
 "Online" = "En ligne";
 "Only %lld GB free on your SSD" = "Seulement %lld GB libres sur votre SSD";
 "Open" = "Ouvrir";
@@ -928,7 +924,6 @@
 "Runs %lld threads (tasks at the same time)." = "Exécute %lld threads (tâches simultanées).";
 "Runs at %@ but can do %@. The cable, adapter or port may limit %@." = "Tourne à %@ mais peut atteindre %@. Le câble, l’adaptateur ou le port peut limiter %@.";
 "Runs at %@ pixels but the display has %@, so text looks soft. Check System Settings › Displays, the cable or the port." = "Tourne à %@ pixels mais l’écran en a %@, le texte paraît donc flou. Vérifiez Réglages Système › Moniteurs, le câble ou le port.";
-"Runs at USB 2 speed, but it can do USB 3. Try another cable or port." = "Tourne à la vitesse USB 2, mais peut faire USB 3. Essayez un autre câble ou port.";
 "Runs slower than the port, cable and device allow. Try another cable." = "Plus lent que ce que permettent le port, le câble et l’appareil. Essayez un autre câble.";
 "Safari has been using %lld%% processor for %lld min" = "Safari utilise %lld %% du processeur depuis %lld min";
 "Same kind at most once every %lld min" = "Même type au plus une fois toutes les %lld min";
@@ -1949,3 +1944,9 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "Le téléchargement s'est arrêté en cours de route, il n'y a donc pas de résultat fiable. Rien n'a été enregistré ; réessayez.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld connexions";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Rapide prend environ 10 secondes et est précis pour la plupart des lignes. Complet prend 20 à 30 secondes, utilise plus de connexions et convient mieux aux lignes rapides ou instables.";
+"plugged in" = "branché";
+"Runs at USB 2 speed. If this drive supports USB 3, try another cable or port." = "Tourne à la vitesse USB 2. Si ce disque prend en charge l’USB 3, essayez un autre câble ou port.";
+"Bluetooth is off. Turn it on to listen." = "Bluetooth est désactivé. Activez-le pour écouter.";
+"One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates." = "Une brève connexion vers ce serveur toutes les 10 s, port 443. Fusebox cherche aussi les mises à jour sur GitHub.";
+"Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them." = "Désactivé : Fusebox ne mesure pas votre connexion Internet. Il cherche toujours les mises à jour sur GitHub ; les tests de débit et la recherche de l’IP publique ne se lancent que si vous le demandez.";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means Fusebox doesn't measure your internet." = "Toutes les 10 secondes, Fusebox établit une minuscule connexion vers 1.1.1.1 pour la chronométrer. Rien vous concernant n’est envoyé. Désactivé signifie que Fusebox ne mesure pas votre connexion Internet.";

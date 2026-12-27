@@ -642,10 +642,10 @@ struct DataSettings: View {
             PingToggle()
             if !pingHost.isEmpty {
                 TextField("Measure to", text: $pingHost)
-                Text("One short connection to this server every 10 s, port 443. Nothing else goes to the internet.")
+                Text("One short connection to this server every 10 s, port 443. Fusebox also checks GitHub for updates.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("Off: Fusebox makes no internet connections at all.").font(.caption).foregroundStyle(.secondary)
+                Text("Off: Fusebox doesn't measure your internet. It still checks GitHub for updates; speed tests and the public IP lookup only run when you start them.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

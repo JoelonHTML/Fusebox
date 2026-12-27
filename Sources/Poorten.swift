@@ -11,6 +11,7 @@ struct PortsView: View {
     @StateObject private var watcher = PortWatcher()
     @StateObject private var wireless = WirelessWatcher()
     @AppStorage("dockedWireless") private var showWireless = true
+    @Environment(\.windowVisible) private var visible
     var body: some View {
         let wl = showWireless ? WirelessTree.build(bt: wireless.bt, uplink: wireless.uplink, down: wireless.down, up: wireless.up) : ([], [])
         ScrollView {
@@ -20,8 +21,18 @@ struct PortsView: View {
         .clipped()   // niet onder de doorzichtige werkbalk doorschuiven
         .onAppear { watcher.start(); if showWireless { wireless.start() } }
         .onDisappear { watcher.stop(); wireless.stop() }
-        .onChange(of: showWireless) { _, on in if on { wireless.start() } else { wireless.stop() } }
+        .onChange(of: showWireless) { _, on in if on && visible { wireless.start() } else { wireless.stop() } }
+        // Venster bedekt of geminimaliseerd: niets lezen. Terug in beeld: start() leest meteen opnieuw.
+        .onChange(of: visible) { _, on in
+            if on { watcher.start(); if showWireless { wireless.start() } } else { watcher.stop(); wireless.stop() }
+        }
     }
+}
+
+private struct WindowVisibleKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+    /// Is het hoofdvenster te zien? Anders dan `onScreen` ook waar bij low impact (daar staan alleen de animaties uit).
+    var windowVisible: Bool { get { self[WindowVisibleKey.self] } set { self[WindowVisibleKey.self] = newValue } }
 }
 
 struct PortsContent: View {
@@ -36,10 +47,10 @@ struct PortsContent: View {
     var body: some View {
         let sums = PortSum.all(snap), displays = showDisplays ? snap.displays : []
         VStack(alignment: .leading, spacing: 14) {
-            let jack = AudioJack.read()
+            let jack = snap.jack
             let groups = PortTree.build(sums, internals: internals, displays: displays) + (jack.plugged ? [Self.jackNode(jack)] : [])
-            IntoMac(snap: snap, sums: sums, displays: displays, bt: btCount,
-                    words: PortTree.build(sums, internals: false, displays: displays).map(PortTree.describe)).padding(.top, 2)
+            IntoMac(snap: snap, loaded: loaded, sums: sums, displays: displays, bt: btCount,
+                    words: PortTree.build(sums, internals: false, displays: displays).filter { !$0.children.isEmpty }.map(PortTree.describe)).padding(.top, 2)
             // Bovenaan (onder de kop): hubs en interne onderdelen van een dock tonen/verbergen
             HStack(spacing: 14) {
                 Spacer(minLength: 0)
@@ -53,7 +64,7 @@ struct PortsContent: View {
                 Text("No USB-C or MagSafe ports found on this Mac.").font(theme.label(12)).foregroundStyle(theme.secondary).padding(.vertical, 20)
             }
             DockedList(groups: groups,
-                       empty: showEmpty ? sums.filter { !$0.port.connected } : [], emptyExtra: showEmpty && !jack.plugged ? [L("Headphone jack")] : [], sums: sums,
+                       empty: showEmpty ? sums.filter { !$0.port.connected && !$0.port.liquid } : [], emptyExtra: showEmpty && !jack.plugged ? [L("Headphone jack")] : [], sums: sums,
                        wireless: wireless.groups, paired: wireless.paired)
             otherDevices
         }
@@ -89,7 +100,7 @@ struct PortsContent: View {
 // MARK: - Kop: wat er nu de Mac in gaat
 
 private struct IntoMac: View {
-    let snap: PortsSnapshot, sums: [PortSum], displays: [DisplayInfo]
+    let snap: PortsSnapshot, loaded: Bool, sums: [PortSum], displays: [DisplayInfo]
     var bt = 0
     var words: [String] = []   // per poort één zin in gewone woorden (altijd zonder hubs, ook als die zichtbaar zijn)
     @Environment(\.theme) private var theme
@@ -97,21 +108,23 @@ private struct IntoMac: View {
     var body: some View {
         let n = snap.power
         let screens = displays.filter { $0.link != .builtIn }.count
-        let inW = n.flatMap { $0.external ? $0.mW : nil }.map { Double($0) / 1000 }
+        let input = Ports.powerIn(n, loaded: loaded)
         let charger = sums.compactMap(\.port.charger).max { $0.maxW < $1.maxW }
         let fastest = sums.filter { $0.port.links.contains { $0.type != "DisplayPort" } }.compactMap(\.dataBps).max()
         let devices = sums.map(\.deviceCount).reduce(0, +)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    BigNum(value: inW.map { trim($0) } ?? "0", unit: "W", size: 34)
-                    Text(inW == nil ? "on battery" : "into this Mac").font(theme.label(10)).foregroundStyle(theme.onRow(true))
-                }
-                Spacer(minLength: 8)
-                if let n, let pc = n.percent {
-                    VStack(alignment: .trailing, spacing: 0) {
-                        BigNum(value: "\(Int(pc.rounded()))", unit: "%", size: 24)
-                        Text(batteryText(n)).font(theme.label(10)).foregroundStyle(theme.onRow(true)).lineLimit(1)
+            if Power.hasBattery {   // een Mac zonder batterij meldt niet wat er binnenkomt
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        BigNum(value: input.value, unit: "W", size: 34)
+                        Text(input.caption).font(theme.label(10)).foregroundStyle(theme.onRow(true))
+                    }
+                    Spacer(minLength: 8)
+                    if let n, let pc = n.percent {
+                        VStack(alignment: .trailing, spacing: 0) {
+                            BigNum(value: "\(Int(pc.rounded()))", unit: "%", size: 24)
+                            Text(batteryText(n)).font(theme.label(10)).foregroundStyle(theme.onRow(true)).lineLimit(1)
+                        }
                     }
                 }
             }
@@ -163,6 +176,7 @@ struct TNode: Identifiable {
     var warn: String? = nil         // één gewone zin onder de regel
     var info: String? = nil         // ⓘ met uitleg bij aanwijzen
     var dim = false
+    var feeds = false               // lader die de Mac nu echt voedt (maar één tegelijk)
     var children: [TNode] = []
     var portID: String? = nil
     var usb: USBDev? = nil
@@ -172,9 +186,9 @@ struct TNode: Identifiable {
 }
 
 enum PortTree {
-    /// Per aangesloten poort één groep. `internals`: ook hubs (ook die in een dock) en de Billboard tonen.
+    /// Per aangesloten poort (of poort met vocht) één groep. `internals`: ook hubs (ook die in een dock) en de Billboard tonen.
     static func build(_ sums: [PortSum], internals: Bool, displays: [DisplayInfo] = []) -> [TNode] {
-        var groups = sums.filter(\.port.connected).map { port($0, internals: internals) }
+        var groups = sums.filter { $0.port.connected || $0.port.liquid }.map { port($0, internals: internals) }
         var left = displays.filter { $0.link != .builtIn }
         // DisplayLink: onder het DisplayLink-apparaat; zit dat als enige apparaat in de poort, dan is dat de bronregel
         let vid = Displays.displayLinkVID
@@ -255,6 +269,7 @@ enum PortTree {
                          main: p.port.isMagSafe || p.dataBps == nil ? p.nowW.map { LinkLoad(now: $0, max: nil, power: true) } : LinkLoad(now: p.dataBps, max: pmax, slow: slow),
                          facts: [kind, p.port.isMagSafe ? nil : p.nowW.map { L("\(trim($0)) W in") }].compactMap { $0 },
                          warn: n.warn ?? (slow ? L("Runs slower than the port, cable and device allow. Try another cable.") : nil), info: n.info, portID: p.id)
+        guard p.port.connected else { return node }   // leeg, maar met vocht: alleen de waarschuwing
         let src = source(p, internals: internals)
         node.children = p.port.isMagSafe ? [src] : [cable(p, src)]
         return node
@@ -262,12 +277,12 @@ enum PortTree {
 
     private static func cable(_ p: PortSum, _ src: TNode) -> TNode {
         let c = p.port.cable
-        var facts = [c == nil ? L("no e-marker") : p.cableKind, "\(p.cableW ?? 60) W"]
+        var facts = [c == nil ? L("no e-marker") : p.cableKind, "\(p.cableMaxW) W"]
         if let l = c?.latency, (1...8).contains(l) { facts.append(l == 8 ? L("over 7 m") : "~\(l) m") }
         let data = !p.port.links.isEmpty && p.cableBps != nil
         let n = notes(p, [.cable])
         return TNode(id: "cable:" + p.id, kind: .cable, icon: "cable.connector.horizontal", title: L("Cable"),
-                     main: data ? LinkLoad(now: p.dataBps, max: p.cableBps) : LinkLoad(now: nil, max: Double(p.cableW ?? 60), power: true),
+                     main: data ? LinkLoad(now: p.dataBps, max: p.cableBps) : LinkLoad(now: nil, max: Double(p.cableMaxW), power: true),
                      facts: data ? facts : [facts[0]] + facts.dropFirst(2), warn: n.warn, info: n.info, children: [src], portID: p.id)
     }
 
@@ -284,20 +299,19 @@ enum PortTree {
         let n = notes(p, [.power, .devices])
         return TNode(id: "src:" + p.id, kind: .source, icon: p.what.icon, title: p.what.name,
                      main: p.port.charger.map { LinkLoad(now: $0.maxW, max: nil, power: true) } ?? p.dataBps.map { LinkLoad(now: $0, max: nil) },
-                     facts: facts, warn: n.warn, info: n.info, children: kids, portID: p.id)
+                     facts: facts, warn: n.warn, info: n.info, feeds: p.now != nil, children: kids, portID: p.id)
     }
 
     /// Apparaat in de gewone weergave: naam, snelheid, maker en USB-soort.
     private static func device(_ d: USBDev) -> TNode {
-        // USB 3-apparaat dat op USB 2-snelheid hangt: betrouwbaar teken van een rem (kabel, hub of poort)
-        let slow = (d.bcd ?? 0) >= 0x300 && (d.bps ?? 0) > 0 && (d.bps ?? 0) <= 480e6
+        // Een USB 3-schijf op USB 2-snelheid meldt zich als versie 2.1. Sommige echte USB 2-sticks ook, dus een weetje en geen waarschuwing
+        let slow = d.disk && d.bcd == 0x210 && d.bps == 480e6
         let power = Ports.powerNote(d)   // vroeg meer stroom dan de poort geeft, of krijgt duidelijk minder dan het kan
         let net = d.ether?.note()        // netwerkadapter: kabel loopt onder wat de adapter kan
-        let infos = [power?.serious == false ? power?.text : nil, net?.serious == false ? net?.text : nil].compactMap { $0 }
-        return TNode(id: "usb:\(d.id)", kind: .device, icon: deviceIcon(d), title: d.name, main: LinkLoad(now: d.bps, max: nil, slow: slow),
+        let infos = [slow ? L("Runs at USB 2 speed. If this drive supports USB 3, try another cable or port.") : nil, power?.serious == false ? power?.text : nil, net?.serious == false ? net?.text : nil].compactMap { $0 }
+        return TNode(id: "usb:\(d.id)", kind: .device, icon: deviceIcon(d), title: d.name, main: LinkLoad(now: d.bps, max: nil),
                      facts: [d.maker, d.bps.map(shortSpeed)].compactMap { $0 },
-                     warn: slow ? L("Runs at USB 2 speed, but it can do USB 3. Try another cable or port.")
-                         : net?.serious == true ? L("Network cable: ") + (net?.text ?? "") : power?.serious == true ? power?.text : nil,
+                     warn: net?.serious == true ? L("Network cable: ") + (net?.text ?? "") : power?.serious == true ? power?.text : nil,
                      info: infos.isEmpty ? nil : infos.joined(separator: "\n\n"), usb: d)
     }
 
@@ -342,7 +356,7 @@ enum PortTree {
         }
         let what = word(src).one
         var out = cable == nil ? "\(g.title): \(what)." : L("\(g.title): cable to \(what).")
-        if src.main?.power == true { out += " " + L("It charges the Mac.") }
+        if src.feeds { out += " " + L("It charges the Mac.") }
         let on = list(src.children)
         if !on.isEmpty { out += " " + L("Connected to it: \(on).") }
         return out
@@ -372,7 +386,7 @@ enum PortTree {
     }
 
     static func describeSelfTest() {
-        var dock = TNode(id: "src", kind: .source, icon: "dock.rectangle", title: "Dock", main: LinkLoad(now: 90, max: nil, power: true))
+        var dock = TNode(id: "src", kind: .source, icon: "dock.rectangle", title: "Dock", main: LinkLoad(now: 90, max: nil, power: true), feeds: true)
         var hub = TNode(id: "h", kind: .hub, icon: "", title: "Hub")
         hub.children = [TNode(id: "k", kind: .device, icon: "keyboard", title: "Logi K120"), TNode(id: "b", kind: .device, icon: "info.circle", title: "Billboard", dim: true),
                         TNode(id: "e", kind: .device, icon: "network", title: "AX88179")]
@@ -382,6 +396,17 @@ enum PortTree {
         var cable = TNode(id: "c", kind: .cable, icon: "", title: "Cable"); cable.children = [dock]
         var port = TNode(id: "p", kind: .port, icon: "", title: "USB-C"); port.children = [cable]
         precondition(describe(port) == "USB-C: cable to dock. It charges the Mac. Connected to it: 2 monitors, keyboard, internet cable.", "docked tekst \(describe(port))")
+        // Tweede lader die de Mac niet voedt; poort met vocht en niets erin; schijf op USB 2-snelheid achter een hub
+        func sum(_ p: PortInfo, _ roots: [USBDev] = [], now: PowerNow? = nil) -> PortSum { PortSum(port: p, roots: roots, tb: [], tbLink: nil, notes: Ports.notes(p, roots: roots, tb: nil), now: now) }
+        let ch = Charger(options: [PDO(mV: 20000, mA: 3000, mW: 60000)], winning: PDO(mV: 20000, mA: 3000, mW: 60000))
+        let two = build([sum(PortInfo(id: "a", kind: "USB-C", number: 1, connected: true, charger: ch)),
+                         sum(PortInfo(id: "b", kind: "MagSafe 3", connected: true, charger: ch), now: PowerNow(external: true))], internals: false).map(describe)
+        precondition(two == ["USB-C port 1: cable to charger.", "MagSafe 3: charger. It charges the Mac."], "twee laders \(two)")
+        let wet = build([sum(PortInfo(id: "w", kind: "USB-C", number: 2, liquid: true)), sum(PortInfo(id: "e", kind: "USB-C", number: 3))], internals: false)
+        precondition(wet.count == 1 && wet[0].warn?.hasPrefix("Liquid") == true && wet[0].children.isEmpty, "vocht in lege poort")
+        let disks = [0x210, 0x200].enumerated().map { USBDev(id: UInt64($0 + 1), bps: 480e6, disk: true, bcd: $1) }
+        let behind = build([sum(PortInfo(id: "h", kind: "USB-C", number: 1, connected: true), [USBDev(id: 9, bps: 5e9, hub: true, children: disks)])], internals: false)
+        precondition(find("usb:1", in: behind)?.info?.hasPrefix("Runs at USB 2 speed.") == true && find("usb:2", in: behind).map { $0.info == nil && $0.warn == nil } == true, "schijf op USB 2")
     }
 
     static func find(_ id: String, in nodes: [TNode]) -> TNode? {
@@ -645,7 +670,12 @@ struct PortSum: Identifiable {
         return (port.partnerKind?.capitalized ?? L("Device"), "cable.connector.horizontal")
     }
     var cableW: Int? { port.cable?.watts }
-    var cableBps: Double? { port.cable?.speed.map { Ports.cableMax($0, thunderbolt: tbLink != nil) } }
+    /// Wat de kabel aankan: volgens zijn e-marker, anders 60 W of wat er al over is afgesproken.
+    var cableMaxW: Int { cableW ?? max(60, Int((chargerW ?? 0).rounded())) }
+    /// E-marker, of de gemeten Thunderbolt-snelheid als die hoger is.
+    var cableBps: Double? {
+        port.cable?.speed.map { max(Ports.cableMax($0, thunderbolt: tbLink != nil), Double(tbLink?.gbps ?? 0) * 1e9) }
+    }
     var cableKind: String {
         guard let c = port.cable else { return L("no e-marker") }
         return port.optical ? L("optical") : (c.active || port.activeCable) ? L("active") : L("passive")
@@ -747,6 +777,7 @@ final class BLENearby: NSObject, ObservableObject, CBCentralManagerDelegate {
     @Published private(set) var seen: [Seen]?
     @Published private(set) var busy = false
     @Published private(set) var denied = false
+    @Published private(set) var off = false   // Bluetooth staat uit (of ontbreekt): dan is er niet geluisterd
     private var central: CBCentralManager?
     private var found: [UUID: Seen] = [:]
 
@@ -760,7 +791,7 @@ final class BLENearby: NSObject, ObservableObject, CBCentralManagerDelegate {
     private func start(_ c: CBCentralManager) {
         c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            guard let self else { return }
+            guard let self, self.busy, c.state == .poweredOn else { return }   // Bluetooth ging tussendoor uit
             c.stopScan()
             self.seen = self.found.values.sorted { $0.rssi > $1.rssi }
             self.busy = false
@@ -770,9 +801,9 @@ final class BLENearby: NSObject, ObservableObject, CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ c: CBCentralManager) {
         MainActor.assumeIsolated {
             switch c.state {
-            case .poweredOn: if busy { start(c) }
+            case .poweredOn: off = false; denied = false; if busy { start(c) }
             case .unauthorized: denied = true; busy = false
-            case .poweredOff, .unsupported: busy = false; seen = []
+            case .poweredOff, .unsupported: off = true; busy = false; seen = nil
             default: break
             }
         }
@@ -800,6 +831,8 @@ private struct BLENearbyView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if ble.denied {
                     Text("Fusebox may not use Bluetooth. Allow it under Privacy & Security › Bluetooth.").foregroundStyle(theme.warn)
+                } else if ble.off {
+                    Text("Bluetooth is off. Turn it on to listen.").foregroundStyle(theme.onRow())
                 } else if let seen = ble.seen {
                     let close = seen.filter { $0.rssi >= -60 }.count
                     Text(seen.isEmpty ? "Nothing nearby is sending Bluetooth signals" : "\(seen.count) devices nearby, \(close) of them close (within a few metres)")

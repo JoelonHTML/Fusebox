@@ -202,7 +202,7 @@ struct NetworkSettings: View {
                 Button("Change in Privacy") { tab = .data }
             } label: {
                 Text("Ping")
-                Text(pingHost.isEmpty ? "Off: Fusebox makes no internet connections" : "On, to \(pingHost)")
+                Text(pingHost.isEmpty ? "Off" : "On, to \(pingHost)")
             }
         }
     }

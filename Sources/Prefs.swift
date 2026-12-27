@@ -93,12 +93,12 @@ enum Prefs {
     static func reset(_ keys: some Sequence<String>, in d: UserDefaults = .standard) { keys.forEach(d.removeObject) }
 
     /// Dock-icoon aan/uit; nooit Dock én menubalk tegelijk weg (dan is de app onvindbaar).
-    @MainActor static func applyDock(_ d: UserDefaults = .standard) {
+    @MainActor static func applyDock(_ d: UserDefaults = .standard, activate: Bool = true) {
         if !d.bool(forKey: "dockIcon") && d.string(forKey: "menubarStyle") == "off" { d.set(true, forKey: "dockIcon") }
         let policy: NSApplication.ActivationPolicy = d.bool(forKey: "dockIcon") ? .regular : .accessory
         guard NSApp.activationPolicy() != policy else { return }
         NSApp.setActivationPolicy(policy)
-        NSApp.activate()
+        if activate { NSApp.activate() }
     }
 
     // MARK: Profielen

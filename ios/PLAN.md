@@ -214,7 +214,7 @@ Regel: gedeelde rekenregels en teksten blijven op één plek (`Sources/` en `Res
 | `Resources/oui.tsv` | Niet nodig | Zonder MAC geen merk. Komt terug als het iOS 27-recht werkt. |
 | Opmaak van getallen (`pct`, `bytes`, `rate`…) | **Ja** | Staat nu in `Meten.swift` tussen Mac-meetcode; krijgt een markering. |
 | `Prefs.swift` | Zelfde opzet | Eigen, kortere lijst voor de iPhone. |
-| Alle overige (Processes, Checkup, Docked-gegevens, menubalk, venster, updater, ventilatoren, accu) | **Nee** | Mac-only. Docked op de iPhone is eigen code (`ios/Fusebox/DockedScreen.swift`). |
+| Alle overige (Processes, Checkup, Docked-gegevens, menubalk, venster, updater, ventilatoren, accu) | **Nee** | Mac-only. Docked staat niet op de iPhone. |
 
 Verder:
 
@@ -325,4 +325,4 @@ Mac-app gecontroleerd na de wijzigingen: bouwt, `--selftest` slaagt, `scripts/st
 3. Open dat project in Xcode, kies bij Signing & Capabilities je eigen team (je Apple ID), kies je iPhone bovenin en druk op Run.
 4. Na 7 dagen opnieuw stap 3.
 
-Je team staat al in `project.yml`, dus kiezen in stap 3 is niet meer nodig.
+Zet je team-ID in `ios/Local.xcconfig` (zie `ios/Team.xcconfig`; niet in git), dan is kiezen in stap 3 niet nodig.

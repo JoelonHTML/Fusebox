@@ -89,6 +89,7 @@ struct USBDev: Identifiable, Hashable {
     var poolMA: Int?                 // hub: wat hij in totaal te verdelen heeft
     var viaHub = false
     var ether: EtherMedia?           // USB-netwerkadapter: afgesproken snelheid en wat hij kan
+    var disk = false                 // schijf of stick (blok-apparaat erachter)
     var bsd: String?                 // netwerkinterface erachter ("en7"), alleen om `ether` te lezen
     var bcd: Int?                    // USB-versie van het apparaat (0x0200 = 2.0, 0x0310 = 3.1)
     var children: [USBDev] = []
@@ -129,6 +130,7 @@ struct PortsSnapshot: Hashable {
     var tb: [TBDev] = []
     var tbLinks: [TBLink] = []
     var power: PowerNow?
+    var jack = AudioJack()
     var displays: [DisplayInfo] = []   // apart bijgewerkt (bij openen en als schermen wijzigen)
 }
 
@@ -274,7 +276,7 @@ enum Ports {
     }
 
     /// Stroomgrenzen die een controller of hub-driver meldt (IOUSBHostFamilyDefinitions.h).
-    static let supplyKeys = ["kUSBWakePortCurrentLimit", "kUSBWakePowerSupply"]
+    static let supplyKeys = ["kUSBWakePortCurrentLimit", "kUSBHubPowerSupply", "kUSBWakePowerSupply"]
     /// Van de poort waar het apparaat in zit (ouder in het IOService-vlak); de lezer zet ze met "port." ervoor bij het apparaat.
     /// Gezien op deze Mac: elke USB-poort meldt kUSBWakePortCurrentLimit = 3000.
     static let portKeys = ["kUSBWakePortCurrentLimit", "kUSBBusCurrentAllocation"]
@@ -292,8 +294,11 @@ enum Ports {
         d.powerMA = int(p["UsbPowerSinkAllocation"]) ?? int(p["kUSBBusCurrentAllocation"]) ?? int(p["port.kUSBBusCurrentAllocation"]); d.bcd = int(p["bcdUSB"])
         d.canSinkMA = int(p["UsbPowerSinkCapability"]).flatMap { $0 > 0 ? $0 : nil }
         d.failedMA = int(p["kUSBFailedRequestedPower"]).flatMap { $0 > 0 ? $0 : nil }
-        d.portMA = int(p["port.kUSBWakePortCurrentLimit"]) ?? portMA; d.poolMA = int(p["kUSBWakePowerSupply"]); d.viaHub = viaHub
+        d.portMA = int(p["port.kUSBWakePortCurrentLimit"]) ?? portMA; d.viaHub = viaHub
+        // 0 = hub zonder eigen voeding: wat hij te verdelen heeft is dan onbekend, dus ook geen oordeel
+        d.poolMA = (int(p["kUSBHubPowerSupply"]) ?? int(p["kUSBWakePowerSupply"])).flatMap { $0 > 0 ? $0 : nil }
         d.bsd = str(p["BSD Name"]).flatMap { $0.hasPrefix("en") ? $0 : nil }
+        d.disk = str(p["BSD Name"])?.hasPrefix("disk") == true
         d.raw = rawLines(p)
         let down = int(p["kUSBWakePortCurrentLimit"])
         d.children = n.children.filter { $0.props["idVendor"] != nil }.map { usb($0, portMA: down, viaHub: d.hub) }
@@ -485,6 +490,13 @@ enum Ports {
         return s
     }
 
+    /// Kop van Docked: wat er binnenkomt (W) en het bijschrift. "–" = (nog) niet te zeggen, dus nooit "0 W" terwijl er een lader in zit.
+    static func powerIn(_ n: PowerNow?, loaded: Bool) -> (value: String, caption: String) {
+        guard loaded, let n else { return ("–", " ") }   // spatie: de regel houdt zijn hoogte
+        guard n.external else { return ("0", L("on battery")) }
+        return n.mW.map { (trim(Double($0) / 1000), L("into this Mac")) } ?? ("–", L("plugged in"))
+    }
+
     static func nowText(_ n: PowerNow) -> String? {
         guard let mW = n.mW, mW > 0 else { return nil }
         var s = L("Drawing \(trim(Double(mW) / 1000)) W now")
@@ -514,7 +526,8 @@ enum Ports {
         let types = Set(p.links.map(\.type)), c = p.cable
         // Laden
         if let w = p.charger?.winning {
-            let capped = !p.isMagSafe && w.mA >= 3000 && w.mV >= 20000 && (c?.mA ?? 3000) <= 3000
+            // Precies 3 A: meer afgesproken (vaste kabel van een dock of lader) bewijst dat de kabel meer aankan
+            let capped = !p.isMagSafe && w.mA == 3000 && w.mV >= 20000 && (c?.mA ?? 3000) <= 3000
             if capped {
                 add(c == nil ? L("No e-marker in this cable, so charging stops at 60 W (3 A). Above 60 W needs a 5 A cable (and a charger that can).")
                              : L("This cable is rated 3 A, so charging stops at 60 W. Above 60 W needs a 5 A cable (and a charger that can)."), .info, .cable)
@@ -533,7 +546,8 @@ enum Ports {
             if c?.speed == 0 { add(L("This cable is USB 2 only, so data runs at 480 Mbit/s. Use a USB 3 or Thunderbolt cable if the device can go faster."), .warn, .cable) }
             else { add(L("Data runs at USB 2 speed (480 Mbit/s). If this device can go faster, try a USB 3 or Thunderbolt cable."), .info, .data) }
         }
-        if types.contains("CIO"), let s = c?.speed, s <= 2 {
+        // Sommige Thunderbolt 3-kabels melden hun 40 Gbit/s niet in de e-marker: loopt de link sneller, dan geldt de link
+        if types.contains("CIO"), let s = c?.speed, s <= 2, (tb?.gbps).map({ Double($0) * 1e9 <= cableMax(s, thunderbolt: true) * 1.01 }) ?? true {
             add(L("This cable holds Thunderbolt/USB4 back to \(speedText(cableMax(s, thunderbolt: true))) or less. A 40 Gbit/s cable is faster."), .warn, .cable)
         }
         if types.contains("CIO") || types.contains("USB3") { add(types.contains("CIO") ? L("Thunderbolt/USB4 link is up.") : L("Fast data (SuperSpeed) link is up."), .good, .data) }
@@ -570,6 +584,13 @@ enum Ports {
         precondition(powerNote(near)?.level == .info && powerNote(near)?.text.hasSuffix("charges slower.") == true, "klein verschil = weetje")
         var failed = usb(RegNode(name: "Drive@1", id: 75, props: ["USB Product Name": "Drive", "idVendor": 5, "kUSBFailedRequestedPower": 900]), portMA: 500, viaHub: true)
         precondition(powerNote(failed)?.level == .warn && powerNote(failed)?.text.hasPrefix("Drive asked for 900 mA · 4.5 W, more than this port can give") == true, "geweigerd")
+        // Echte hubs melden kUSBHubPowerSupply; 0 = zonder eigen voeding = onbekend
+        func pool(_ v: Int) -> USBDev {
+            var n = hubNode; n.props["kUSBWakePowerSupply"] = nil; n.props["kUSBHubPowerSupply"] = v; return usb(n)
+        }
+        precondition(pool(0).poolMA == nil && budget(pool(0).children, supplyMA: pool(0).poolMA)?.over == false && powerNotes([pool(0)]).isEmpty, "hub zonder voeding: geen oordeel")
+        precondition(pool(2100).poolMA == 2100 && budget(pool(2100).children, supplyMA: 2100)?.text.hasSuffix(" of 2100 mA") == true, "hub met voeding")
+        precondition(hub.children.map(\.disk) == [true, false, false, false], "schijf")
         failed.failedMA = 1
         precondition(powerNote(failed)?.text.hasPrefix("Drive asked for more power than this port can give") == true, "geweigerd zonder getal")
         // Voor de poortregel: de hub die te veel moet leveren; een los apparaat alleen als het het enige is
@@ -586,9 +607,11 @@ enum Ports {
         "IOPersonalityPublisher", "IOMatchCategory", "IOProbeScore", "IOProviderClass", "IOUserClientClass", "IOMatchedAtBoot",
         "IOReportLegend", "IOReportLegendPublic", "IOCFPlugInTypes", "Owner"]
 
+    /// Serienummers en apparaat-ID's (UDID/ECID) tonen we nergens, ook niet tussen de ruwe waarden. Het serienummer van een scherm zit ook in zijn EDID.
+    static func hidden(_ k: String) -> Bool { k == "EDID" || ["serial", "udid", "ecid"].contains { k.localizedCaseInsensitiveContains($0) } }
+
     static func rawLines(_ p: [String: Any]) -> [RawLine] {
-        // Serienummers en apparaat-ID's (UDID/ECID) tonen we nergens, ook niet tussen de ruwe waarden
-        p.keys.filter { k in !skipKeys.contains(k) && !k.hasPrefix("IOFunctionParent") && !["serial", "udid", "ecid"].contains { k.localizedCaseInsensitiveContains($0) } }
+        p.keys.filter { !skipKeys.contains($0) && !$0.hasPrefix("IOFunctionParent") && !hidden($0) }
             .sorted().map { RawLine(key: $0, value: rawValue(p[$0] as Any)) }
     }
 
@@ -601,7 +624,7 @@ enum Ports {
         case let d as Data: s = "<" + d.prefix(48).map { String(format: "%02x", $0) }.joined() + (d.count > 48 ? "…" : "") + ">"
         case let set as NSSet: s = "[" + set.allObjects.map(rawValue).sorted().joined(separator: ", ") + "]"
         case let a as [Any]: s = "(" + a.map(rawValue).joined(separator: ", ") + ")"
-        case let d as [String: Any]: s = "{" + d.keys.sorted().map { "\($0)=\(rawValue(d[$0] as Any))" }.joined(separator: ", ") + "}"
+        case let d as [String: Any]: s = "{" + d.keys.filter { !hidden($0) }.sorted().map { "\($0)=\(rawValue(d[$0] as Any))" }.joined(separator: ", ") + "}"
         default: s = String(describing: v)
         }
         return s.count > 600 ? String(s.prefix(600)) + "…" : s
@@ -668,6 +691,23 @@ enum Ports {
         let ns = notes(p, roots: [hub], tb: nil)
         precondition(ns.first { $0.text.hasPrefix("This cable is rated 3 A") }?.topic == .cable && ns.allSatisfy { $0.topic != .port }, "onderwerp")
         precondition(ns.contains { $0.text.hasPrefix("This cable is rated 3 A") } && ns.contains { $0.text.hasPrefix("This cable is USB 2 only") && $0.serious }, "tips")
+        // Laden boven 3 A bewijst dat de kabel meer aankan; met een 3 A-merk is het een waarschuwing
+        func charging(_ mA: Int, _ cable: Cable?) -> [PortNote] {
+            var q = PortInfo(id: "q", kind: "USB-C", number: 1, connected: true)
+            q.charger = Charger(source: "USB-PD", winning: PDO(mV: 20000, mA: mA, mW: 20 * mA)); q.cable = cable
+            return notes(q, roots: [], tb: nil)
+        }
+        precondition(charging(3000, nil).map(\.level) == [.info] && charging(3000, nil)[0].text.hasPrefix("No e-marker"), "3 A zonder merk: 60 W")
+        precondition(charging(4500, nil).map(\.level) == [.good] && charging(4500, p.cable).map(\.level) == [.warn], "4,5 A")
+        var sum = PortSum(port: PortInfo(connected: true, charger: Charger(winning: PDO(mV: 20000, mA: 4500, mW: 90000))), roots: [], tb: [], tbLink: nil, notes: [], now: nil)
+        precondition(sum.cableMaxW == 90, "kabel zonder merk draagt wat er is afgesproken")
+        // Thunderbolt 3-kabel met e-marker 20 Gbit/s waar de link op 40 loopt
+        var tb3 = PortInfo(id: "t", kind: "USB-C", number: 1, connected: true)
+        tb3.links = [PortLink(type: "CIO")]; tb3.cable = Cable(speed: 2)
+        let held = { (l: TBLink) in notes(tb3, roots: [], tb: l).contains { $0.text.hasPrefix("This cable holds") } }
+        precondition(!held(TBLink(speed: 4, width: 2)) && held(TBLink(speed: 4, width: 1)), "tb-kabel")
+        sum = PortSum(port: tb3, roots: [], tb: [], tbLink: TBLink(speed: 4, width: 2), notes: [], now: nil)
+        precondition(sum.cableBps == 40e9, "tb-kabel max")
         // e-marker zegt 5 Gbit/s, link loopt op 10; billboard achter een hub
         var fast = p; fast.cable?.speed = 1; fast.links = [PortLink(type: "USB3")]; fast.charger = nil
         var fastHub = USBDev(id: 50); fastHub.hub = true; fastHub.bps = 10e9
@@ -688,9 +728,12 @@ enum Ports {
         let now = PowerNow(mV: 20400, mA: 860, mW: 17529, adapterMV: 20000, adapterMA: 4700, charging: true, external: true)
         precondition(livePort([p, mag], now) == "m" && livePort([p, mag], nil) == nil, "lader poort")
         precondition(nowText(now) == "Drawing 17.5 W now (20.4 V × 0.86 A) · battery charging", "nu \(nowText(now) ?? "")")
+        precondition(powerIn(nil, loaded: false).value == "–" && powerIn(now, loaded: true) == ("17.5", "into this Mac")
+                     && powerIn(PowerNow(), loaded: true) == ("0", "on battery") && powerIn(PowerNow(external: true), loaded: true) == ("–", "plugged in"), "kop")
         precondition(chargerText(mag.charger!) == "Charger up to 94 W · agreed on 20 V × 4.7 A (94 W)", "lader")
         precondition(rawValue(true as NSNumber) == "Yes" && rawValue(Data([0xAB, 1])) == "<ab01>" && rawValue(["b": 1, "a": "x"] as [String: Any]) == "{a=x, b=1}", "ruw")
-        precondition(rawLines(["USB Serial Number": "X1", "kUSBSerialNumberString": "X1", "UsbAppleDeviceUDID": "u", "idVendor": 5]).map(\.key) == ["idVendor"], "geen serienummers")
+        precondition(rawLines(["USB Serial Number": "X1", "kUSBSerialNumberString": "X1", "UsbAppleDeviceUDID": "u", "idVendor": 5, "EDID": Data([1]), "EDIDChanged": 1]).map(\.key) == ["EDIDChanged", "idVendor"], "geen serienummers")
+        precondition(rawLines(["Metadata": ["SerialNumber": 5, "EDID": Data([1]), "ProductID": 7] as [String: Any]]) == [RawLine(key: "Metadata", value: "{ProductID=7}")], "ook niet een laag dieper")
         Displays.selfTest()
         Wireless.selfTest()
         AudioJack.selfTest()
@@ -822,7 +865,7 @@ enum PortReader {
         var s = PortsSnapshot()
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }
-        s.ports = children(root, "IOPort").map { Ports.port(node($0, "IOPort", depth: 3)) }
+        s.ports = children(root, "IOPort").map { e in defer { IOObjectRelease(e) }; return Ports.port(node(e, "IOPort", depth: 3)) }
             .sorted { ($0.isMagSafe ? 1 : 0, $0.number) < ($1.isMagSafe ? 1 : 0, $1.number) }
         // USB-boom: wortel → controllers → apparaten
         s.usb = children(root, "IOUSB").flatMap { ctrl -> [USBDev] in
@@ -836,6 +879,7 @@ enum PortReader {
             guard let socket = prop(e, "Socket ID") as? String, let w = Ports.int(prop(e, "Current Link Width")) else { return nil }
             return TBLink(socket: socket, speed: Ports.int(prop(e, "Current Link Speed")) ?? 0, width: w)
         }
+        s.jack = AudioJack.read()
         s.power = battery()
         var b = Sample()
         Sampler.battery(into: &b)   // zelfde bron als Live
@@ -909,14 +953,14 @@ enum PortReader {
                     IOObjectRelease(c)
                 }
             } else if let b = IORegistryEntrySearchCFProperty(e, kIOServicePlane, "BSD Name" as CFString, kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively)) as? String {
-                n.props["BSD Name"] = b   // netwerkadapter ("en7") of schijf ("disk4"); Ports.usb gebruikt alleen "en…"
+                n.props["BSD Name"] = b   // netwerkadapter ("en7") of schijf ("disk4"); Ports.usb leest er "en…" en "disk…" uit
             }
         }
         if depth > 0 { n.children = children(e, plane).map { c in defer { IOObjectRelease(c) }; return node(c, plane, depth: depth - 1) } }
         return n
     }
 
-    /// Kinderen in een vlak; de aanroeper geeft ze vrij (bij `node` gebeurt dat daar).
+    /// Kinderen in een vlak; de aanroeper geeft ze vrij.
     private static func children(_ e: io_registry_entry_t, _ plane: String) -> [io_registry_entry_t] {
         var it: io_iterator_t = 0
         guard IORegistryEntryGetChildIterator(e, plane, &it) == KERN_SUCCESS else { return [] }
@@ -1040,6 +1084,7 @@ final class PortWatcher: ObservableObject {
     private var timer: Timer?
     private var pending = false
     private var screensChanged: NSObjectProtocol?
+    private var jack: JackWatch?
     private let queue = DispatchQueue(label: "fusebox.ports", qos: .utility)
 
     func start() {
@@ -1067,17 +1112,21 @@ final class PortWatcher: ObservableObject {
                 }
             }
         }
+        jack = JackWatch(queue: queue) { [weak self] in DispatchQueue.main.async { self?.soon() } }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        timer?.tolerance = 1
     }
 
     deinit {   // vangnet als onDisappear niet kwam: geen IOKit-melding naar een opgeruimd object
         timer?.invalidate()
+        jack?.stop()
         iterators.forEach { IOObjectRelease($0) }
         if let notify { IONotificationPortDestroy(notify) }
     }
 
     func stop() {
         timer?.invalidate(); timer = nil
+        jack?.stop(); jack = nil
         iterators.forEach { IOObjectRelease($0) }; iterators = []
         if let notify { IONotificationPortDestroy(notify) }
         notify = nil
@@ -1107,7 +1156,7 @@ final class PortWatcher: ObservableObject {
                 guard let self, self.notify != nil || !self.loaded else { return }   // na stop niets meer bijwerken
                 s.displays = self.snap.displays
                 if s != self.snap { self.snap = s }
-                self.loaded = true
+                if !self.loaded { self.loaded = true }   // elke toewijzing hertekent de pagina
             }
         }
     }
@@ -1117,7 +1166,26 @@ final class PortWatcher: ObservableObject {
 //
 // Op Apple Silicon verschijnt de ingebouwde koptelefoonuitgang als eigen geluidsapparaat (bron 'hdpn', "Externe
 // koptelefoon") zodra er iets in de jack zit; een headset met microfoon geeft daarnaast een ingebouwde invoer met
-// bron 'emic'. CoreAudio, geen toestemming nodig, een paar microseconden: gewoon bij elke vernieuwing van Docked.
+// bron 'emic'. CoreAudio, geen toestemming nodig, hooguit een halve ms. De eerste aanroep start CoreAudio
+// (tientallen ms) en hoort daarom op de achtergrondwachtrij: gewoon bij elke vernieuwing van Docked (PortReader.read).
+
+/// Meldt dat er een geluidsapparaat bij kwam of wegging (de jack is er een), of dat het geluid ergens anders heen gaat.
+/// Aan- en afmelden op de wachtrij van de lezer: op de hoofdthread zou CoreAudio daar opstarten.
+private final class JackWatch: @unchecked Sendable {
+    private let queue: DispatchQueue, block: AudioObjectPropertyListenerBlock   // hetzelfde blok is nodig om af te melden
+    init(queue: DispatchQueue, changed: @escaping @Sendable () -> Void) {
+        self.queue = queue
+        block = { _, _ in changed() }
+        queue.async { [self] in each { AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), $0, queue, block) } }
+    }
+    func stop() { queue.async { [self] in each { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), $0, queue, block) } } }
+    private func each(_ body: (UnsafePointer<AudioObjectPropertyAddress>) -> OSStatus) {
+        for sel in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
+            var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            _ = body(&a)
+        }
+    }
+}
 
 struct AudioJack: Hashable {
     var plugged = false, mic = false, inUse = false

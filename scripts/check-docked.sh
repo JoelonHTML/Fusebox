@@ -6,7 +6,7 @@ BIN="${1:-/Applications/Fusebox.app/Contents/MacOS/Fusebox}"
 
 echo "== USB: raw power keys (ioreg) =="
 # Apparaten, hubs, poorten en controllers met de sleutels uit IOUSBHostFamilyDefinitions.h
-/usr/sbin/ioreg -l -w0 | /usr/bin/grep -E '\+-o .*<class (IOUSBHostDevice|AppleUSB[A-Za-z0-9]*Hub|AppleUSB[A-Za-z0-9]*Port|Apple[A-Za-z0-9]*XHCI[A-Za-z0-9]*),|"(USB Product Name|bDeviceClass|UsbLinkSpeed|UsbPowerSinkAllocation|UsbPowerSinkCapability|kUSBBusCurrentAllocation|kUSBFailedRequestedPower|kUSBWakePortCurrentLimit|kUSBWakePowerSupply|UsbHostPortOvercurrent)" =' \
+/usr/sbin/ioreg -l -w0 | /usr/bin/grep -E '\+-o .*<class (IOUSBHostDevice|AppleUSB[A-Za-z0-9]*Hub|AppleUSB[A-Za-z0-9]*Port|Apple[A-Za-z0-9]*XHCI[A-Za-z0-9]*),|"(USB Product Name|bDeviceClass|UsbLinkSpeed|UsbPowerSinkAllocation|UsbPowerSinkCapability|kUSBBusCurrentAllocation|kUSBFailedRequestedPower|kUSBWakePortCurrentLimit|kUSBHubPowerSupply|kUSBWakePowerSupply|UsbHostPortOvercurrent)" =' \
   | /usr/bin/sed -E 's/^[ |]*//; s/, id 0x[0-9a-f]+.*$/>/' | /usr/bin/awk '/^\+-o/ { head = $0; next } { if (head != "") { print head; head = "" } print "    " $0 }'
 
 echo
