@@ -70,6 +70,19 @@ public class MeasuringTests
     }
 
     [Fact]
+    public void FirstTryAfterWakingMayFail()
+    {
+        var p = new PingClock();
+        var s = new LiveSample();
+        p.Done(p.Start("1.1.1.1", 60, 0), null);                      // Wi-Fi isn't back yet
+        p.Apply(s); Assert.True(s.PingPending);
+        Assert.Equal(0, p.Start("1.1.1.1", 60, 5_000));
+        p.Done(p.Start("1.1.1.1", 60, 10_000), null);                 // again after 10 s, also in Low impact: now it is an outage
+        p.Apply(s); Assert.True(double.IsNaN(s.PingMs) && !s.PingPending);
+        Assert.Equal(0, p.Start("1.1.1.1", 60, 20_000));              // from here on the normal pace
+    }
+
+    [Fact]
     public void NothingMeasuredIsNotOffline()
     {
         Assert.Null(AlertKinds.Check("net", [new LiveSample { PingPending = true }], null, null, 300, 3, true));

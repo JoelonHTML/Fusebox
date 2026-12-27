@@ -218,10 +218,13 @@ public sealed partial class LiveHub
         if (wait) Write(); else _ = Task.Run(Write);
     }
 
-    /// <summary>On quit or when Windows shuts down: write what is still buffered.</summary>
+    /// <summary>Write what is still buffered, now (Windows shuts down).</summary>
+    public void Save() => Flush(Last?.Time ?? DateTime.Now, wait: true);
+
+    /// <summary>On quit: stop measuring and write what is still buffered.</summary>
     public void Shutdown()
     {
         timer?.Stop();
-        Flush(Last?.Time ?? DateTime.Now, wait: true);
+        Save();
     }
 }

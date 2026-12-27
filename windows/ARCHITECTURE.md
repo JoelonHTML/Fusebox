@@ -69,7 +69,7 @@ live and how a page uses them. Section numbers like §3.2 refer to FEATURES.md.
   window on screen or flyout open, screen on and not locked, plus the first 5 ticks), `Sampled` (always; trivially cheap work only), `MinuteTick` (≥ 59 s apart,
   watched or not: alerts, peak notifications, self log). Properties: `Last` (LiveSample), `History`, `Peaks`, `Apps` (last minute's
   app groups, CPU averaged over the minute), `Hardware`, `Status`, `Cpu30`, `StepSeconds`, `ShortMinutes`.
-- Internet response time: `PingClock` says when (10 s watched, 30 s otherwise, 60 s Low impact; `pingHost` "" = no traffic), `LivePing`
+- Internet response time: `PingClock` says when (10 s watched, 30 s otherwise, 60 s Low impact; 10 s until the first answer; `pingHost` "" = no traffic), `LivePing`
   measures on a worker thread, every sample carries the last answer (`PingMs`; `PingPending` = not measured, show nothing).
 - History (`SampleHistory`): `Recent` (last 3600 s, cap 1800), `Since(seconds, step)` (half-step margin), `Today` (minute averages,
   seeded from today's CSV at start, + running minute), `Range(TimeRange.Short|Hour|Today, shortMinutes, step)`. Graph values:

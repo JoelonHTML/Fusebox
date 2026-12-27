@@ -193,13 +193,17 @@ public partial class App : Application
         Main?.Open(tag, parameter);
     }
 
-    /// <summary>Windows shuts down or signs out: only save what is still in memory (WM_ENDSESSION; the process ends right after).</summary>
+    static bool stopLogged;
+
+    /// <summary>
+    /// Windows shuts down or signs out: only save what is still in memory (WM_ENDSESSION; the process ends right after). An installer that wants
+    /// Fusebox closed sends the same message without ending the process: so keep measuring, and Quit must still work.
+    /// </summary>
     public static void EndSession()
     {
         if (Quitting) return;
-        Quitting = true;
-        Logbook.Stop();
-        Live.Shutdown();
+        if (!stopLogged) { stopLogged = true; Logbook.Stop(); }
+        Live.Save();
     }
 
     /// <summary>Really quit: flush the logs, remove the tray icon, close everything.</summary>
@@ -207,7 +211,7 @@ public partial class App : Application
     {
         if (Quitting) return;
         Quitting = true;
-        Logbook.Stop();
+        if (!stopLogged) Logbook.Stop();
         Blackout.Shutdown();
         Live.Shutdown();
         Tray?.Dispose();
