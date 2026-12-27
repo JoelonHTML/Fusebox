@@ -1949,3 +1949,4 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "De download viel halverwege stil, dus er is geen eerlijke uitslag. Er is niets bewaard; probeer het opnieuw.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld verbindingen";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Snel duurt ongeveer 10 seconden en klopt voor de meeste lijnen. Volledig duurt 20 tot 30 seconden, gebruikt meer verbindingen en past beter bij snelle of onrustige lijnen.";
+"Couldn't be measured (no response from macOS): %@." = "Kon niet gemeten worden (geen antwoord van macOS): %@.";

@@ -796,7 +796,7 @@ enum Analysis {
         let x1 = to.timeIntervalSince(from) / 60
         let ticks = ReportPDF.timeTicks(from: from, to: to, locale: uiLocale)
         func pts(_ f: (Minute) -> Double?) -> [(x: Double, y: Double)] {
-            log.map { (x: $0.time.timeIntervalSince(from) / 60, y: f($0) ?? .nan) }
+            ReportPDF.gaps(log.map { (x: $0.time.timeIntervalSince(from) / 60, y: f($0) ?? .nan) })
         }
         if log.count > 1 {
             doc.section(L("Graphs"))
@@ -1334,7 +1334,7 @@ private struct AnalysisPage: View, Equatable {
                 if shown("crashes") { crashCard(r, tips); StabilityStrip(index: 9) }
             }
         case "storage":
-            cols { if shown("startup") { StartupSection(index: 9) } } right: { if shown("disk") { DiskSection(index: 10); SSDHealthCard(index: 11) }; if shown("ssdBench") { SSDSpeedCard(index: 12) } }
+            cols { if shown("startup") { StartupSection(index: 9, reload: reload) } } right: { if shown("disk") { DiskSection(index: 10); SSDHealthCard(index: 11) }; if shown("ssdBench") { SSDSpeedCard(index: 12) } }
         default:
             cols { if shown("runtime") { part(r, tips, .runtime) } } right: { if shown("log") { part(r, tips, .log) } }
             exportBar(r, tips)

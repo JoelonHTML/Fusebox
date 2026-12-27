@@ -1949,3 +1949,4 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "Le téléchargement s'est arrêté en cours de route, il n'y a donc pas de résultat fiable. Rien n'a été enregistré ; réessayez.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld connexions";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Rapide prend environ 10 secondes et est précis pour la plupart des lignes. Complet prend 20 à 30 secondes, utilise plus de connexions et convient mieux aux lignes rapides ou instables.";
+"Couldn't be measured (no response from macOS): %@." = "Mesure impossible (pas de réponse de macOS) : %@.";

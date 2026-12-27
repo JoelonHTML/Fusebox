@@ -822,7 +822,7 @@ enum PortReader {
         var s = PortsSnapshot()
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }
-        s.ports = children(root, "IOPort").map { Ports.port(node($0, "IOPort", depth: 3)) }
+        s.ports = children(root, "IOPort").map { e in defer { IOObjectRelease(e) }; return Ports.port(node(e, "IOPort", depth: 3)) }
             .sorted { ($0.isMagSafe ? 1 : 0, $0.number) < ($1.isMagSafe ? 1 : 0, $1.number) }
         // USB-boom: wortel → controllers → apparaten
         s.usb = children(root, "IOUSB").flatMap { ctrl -> [USBDev] in

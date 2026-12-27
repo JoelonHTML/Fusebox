@@ -402,6 +402,16 @@ final class ReportPDF {
         return out
     }
 
+    /// Minuutpunten (x in minuten) met een gat (.nan) waar langer dan `gap` minuten niets gemeten is (Mac uit of in slaap).
+    static func gaps(_ pts: [(x: Double, y: Double)], over gap: Double = 5) -> [(x: Double, y: Double)] {
+        var out: [(x: Double, y: Double)] = []
+        for p in pts {
+            if let last = out.last, p.x - last.x > gap { out.append((x: last.x + 0.01, y: .nan)) }
+            out.append(p)
+        }
+        return out
+    }
+
     /// Veel punten → hoogstens `buckets` gemiddelden langs x; een leeg vak wordt een gat (Mac uit of in slaap).
     static func bucket(_ pts: [(x: Double, y: Double)], _ x0: Double, _ x1: Double, buckets: Int = 360) -> [(x: Double, y: Double)] {
         guard pts.count > buckets, x1 > x0 else { return pts }
@@ -608,6 +618,8 @@ final class ReportPDF {
         let b = bucket(many, 0, 1000, buckets: 10)
         precondition(b.count == 10 && b[0].y == 1 && b[4].y == 1 && b[5].y.isNaN && abs(b[0].x - 50) < 1e-9, "bucket")
         precondition(bucket([(0, 1), (1, 2)], 0, 1).count == 2, "weinig punten blijven")
+        let g = gaps([(0, 1), (1, 2), (6, 3), (300, 4), (301, 5)])
+        precondition(g.map(\.y.isNaN) == [false, false, false, true, false, false] && g[3].x > 6 && g[3].x < 300 && gaps([]).isEmpty, "gat in de lijn \(g)")
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Europe/Amsterdam")!
         let from = cal.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 8, minute: 20))!
         let day = timeTicks(from: from, to: from.addingTimeInterval(7 * 3600), calendar: cal)
