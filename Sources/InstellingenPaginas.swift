@@ -160,6 +160,7 @@ struct CheckupSettings: View {
 struct NetworkSettings: View {
     @AppStorage("netAutoScan") private var autoScan = true
     @AppStorage("notifyNewDevice") private var notifyNew = false
+    @AppStorage("notify") private var notify = true
     @AppStorage("netHide") private var hide = ""
     @AppStorage("speedMB") private var speedMB = false
     @AppStorage("pingHost") private var pingHost = "1.1.1.1"
@@ -178,6 +179,7 @@ struct NetworkSettings: View {
                 Text("While Network scans. Same as the bell on the page.")
             }
             .onChange(of: notifyNew) { _, on in if on { Notify.ask() } }
+            if notifyNew && !notify { caption("Notifications are off in Settings › Notifications.") }
         }
         Section {
             Chips(items: Self.columns.map { ($0.1, shown($hide, $0.0)) })
@@ -202,7 +204,7 @@ struct NetworkSettings: View {
                 Button("Change in Privacy") { tab = .data }
             } label: {
                 Text("Ping")
-                Text(pingHost.isEmpty ? "Off: Fusebox makes no internet connections" : "On, to \(pingHost)")
+                Text(pingHost.isEmpty ? "Off: no response time check" : "On, to \(pingHost)")
             }
         }
     }

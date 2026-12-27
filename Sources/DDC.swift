@@ -43,14 +43,31 @@ enum DDC {
         return out
     }
 
-    /// De poort van scherm `id`: op fabrikant + model (+ serienummer als dat er is). Eén extern scherm en één poort over: die.
+    struct Model: Equatable { let vendor: Int?, product: Int?, serial: Int? }
+
+    /// De poort van scherm `id` (zie `match`).
     static func port(for id: CGDirectDisplayID, in ports: [Port], externals: [CGDirectDisplayID]) -> Port? {
-        let v = Int(CGDisplayVendorNumber(id)), p = Int(CGDisplayModelNumber(id)), s = Int(CGDisplaySerialNumber(id))
-        let same = ports.filter { $0.vendor == v && $0.product == p }
-        if same.count == 1 { return same[0] }
-        if let exact = same.first(where: { s != 0 && $0.serial == s }) { return exact }
-        return externals.count == 1 && ports.count == 1 ? ports[0] : nil
+        func model(_ d: CGDirectDisplayID) -> Model {
+            Model(vendor: Int(CGDisplayVendorNumber(d)), product: Int(CGDisplayModelNumber(d)), serial: Int(CGDisplaySerialNumber(d)))
+        }
+        return match(model(id), externals: externals.map(model),
+                     ports: ports.map { Model(vendor: $0.vendor, product: $0.product, serial: $0.serial) }).map { ports[$0] }
     }
+
+    /// Op fabrikant + model. Zijn er meer dezelfde schermen of poorten, dan alleen op een uniek serienummer: liever dimmen dan
+    /// het verkeerde scherm regelen. Eén extern scherm en één poort over: die.
+    static func match(_ m: Model, externals: [Model], ports: [Model]) -> Int? {
+        func same(_ o: Model) -> Bool { o.vendor == m.vendor && o.product == m.product }
+        let hits = ports.indices.filter { same(ports[$0]) }, twins = externals.filter(same)
+        if hits.count == 1, twins.count == 1 { return hits[0] }
+        let exact = hits.filter { ports[$0].serial == m.serial }
+        if m.serial != 0, exact.count == 1, twins.filter({ $0.serial == m.serial }).count == 1 { return exact[0] }
+        return externals.count == 1 && ports.count == 1 ? 0 : nil
+    }
+
+    /// Monitors tellen niet altijd tot 100: percentage ↔ ruwe waarde met het maximum van de monitor zelf.
+    static func percent(_ raw: Int, max: Int) -> Int { (raw * 100 + max / 2) / Swift.max(max, 1) }
+    static func raw(_ percent: Int, max: Int) -> Int { Swift.max(1, (percent * max + 50) / 100) }
 
     /// Pakket voor de monitor: lengte-byte, opdracht, data, controlegetal (XOR met het adres 0x6E en het register 0x51).
     static func packet(_ body: [UInt8]) -> [UInt8] {
@@ -96,5 +113,13 @@ enum DDC {
         precondition(packet([0x03, 0x10, 0x00, 0x32]) == [0x84, 0x03, 0x10, 0x00, 0x32, 0x6E ^ 0x51 ^ 0x84 ^ 0x03 ^ 0x10 ^ 0x32], "ddc schrijven")
         precondition(parse([0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x46, 0x00], vcp: 0x10)! == (70, 100), "ddc antwoord")
         precondition(parse([0x6E, 0x88, 0x02, 0x01, 0x10, 0, 0, 0x64, 0, 0x46, 0], vcp: 0x10) == nil, "ddc niet ondersteund")
+        precondition((1...100).allSatisfy { raw($0, max: 100) == $0 && percent(raw($0, max: 255), max: 255) == $0 } && raw(100, max: 255) == 255, "ddc maximum")
+        let a = Model(vendor: 1, product: 2, serial: 7), b = Model(vendor: 1, product: 2, serial: 8), zero = Model(vendor: 1, product: 2, serial: 0)
+        let other = Model(vendor: 3, product: 4, serial: 0)
+        precondition(match(a, externals: [a, other], ports: [other, a]) == 1 && match(other, externals: [a, other], ports: [other, a]) == 0, "ddc poort op model")
+        precondition(match(b, externals: [a, b], ports: [a, b]) == 1 && match(b, externals: [a, b], ports: [a]) == nil, "ddc tweeling met serienummer")
+        precondition(match(zero, externals: [zero, zero], ports: [zero, zero]) == nil && match(a, externals: [a, a], ports: [a, a]) == nil
+                     && match(zero, externals: [zero, zero], ports: [zero]) == nil, "ddc tweeling niet te onderscheiden")
+        precondition(match(a, externals: [a], ports: [other]) == 0, "ddc één scherm, één poort")
     }
 }

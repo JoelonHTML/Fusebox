@@ -21,14 +21,14 @@ enum Prefs {
             "procFilter": "apps", "procSort": "cpu", "procHide": "", "procSmall": "idle",
             "checkupStart": "last", "checkupHide": "", "restartDays": 14,
             "netAutoScan": true, "notifyNewDevice": false, "netHide": "", "speedMB": false,
-            "dockedEmpty": true, "dockedBytes": false, "refreshMax": false,
+            "dockedEmpty": true, "dockedBytes": false, "dockedDisplays": true, "dockedWireless": true, "refreshMax": false,
             // Menubalk
             "menubarMetrics": "cpu", "menubarMetricsHidden": "", "menubarStyle": "text", "menubarSplit": false,
             "menuStyle": "panel", "menuParts": "status,values,top,links", "richPanel": true,
             // Meldingen
             "notify": true, "smoothBig": true, "alertCooldown": 30, PeakAlert.key("on"): true, PeakAlert.key("min"): 2,
             // Gegevens en privacy
-            "keepDays": 365, "brightnessMenu": true, "brightStyle": "fusebox", "brightMin": 5, "pingHost": "1.1.1.1", "netPerApp": false,
+            "keepDays": 365, "brightnessMenu": true, "brightStyle": "fusebox", "brightMin": 5, "pingHost": "1.1.1.1", "pingHostLast": "1.1.1.1", "netPerApp": false,
             // Ventilatoren (alleen Macs met ventilator): "auto" | "curve" | "max", curve = "°C:%,…"
             "fanMode": "auto", "fanCurve": FanCurve.balanced,
             // Oplaadlimiet (alleen Macs met accu, via de helper)
@@ -41,24 +41,41 @@ enum Prefs {
         return d
     }()
 
-    /// Horen bij deze Mac, gaan niet mee bij importeren.
-    static let local: Set<String> = ["pingHost", "setupDone", "page", "settingsTab", "fanMode", "fanCurve", "chargeLimitOn", "chargeLimit", "chargeHeat", "keepDays", "autoUpdate"]   // niet via een gedeeld bestand: anders kan iemand je geschiedenis laten wissen of updates uitzetten
+    /// Horen bij deze Mac, gaan niet mee bij delen en importeren.
+    static let local: Set<String> = ["pingHost", "pingHostLast", "lastSeenBuild", "setupDone", "page", "settingsTab", "fanMode", "fanCurve", "chargeLimitOn", "chargeLimit", "chargeHeat", "keepDays", "autoUpdate"]   // niet via een gedeeld bestand: anders kan iemand je geschiedenis laten wissen of updates uitzetten
 
     static func register(_ d: UserDefaults = .standard) { d.register(defaults: defaults) }
 
-    /// Alle bekende instellingen als JSON (om te delen of als momentopname).
-    static func export(_ d: UserDefaults = .standard) -> Data {
-        let values = defaults.keys.reduce(into: [String: Any]()) { $0[$1] = d.object(forKey: $1) }
+    /// Alle bekende instellingen als JSON: als momentopname compleet, om te delen zonder `local`.
+    static func export(_ d: UserDefaults = .standard, skipping: Set<String> = []) -> Data {
+        let values = defaults.keys.filter { !skipping.contains($0) }.reduce(into: [String: Any]()) { $0[$1] = d.object(forKey: $1) }
         return (try? JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys])) ?? Data()
     }
 
-    /// Vertrouwensgrens: alleen bekende sleutels, met hetzelfde type als de standaardwaarde, teksten ≤ 200 tekens.
+    /// Bereik per getal, gelijk aan (of iets ruimer dan) wat de knoppen in Instellingen toelaten. Daarbuiten = weigeren:
+    /// een getal als -1 of 1e300 laat het omzetten elders crashen, en dan bij elke start opnieuw.
+    private static let ranges: [String: ClosedRange<Double>] = {
+        var r: [String: ClosedRange<Double>] = [
+            "textScale": 0.8...1.6, "shortMinutes": 1...60, "warnCPU": 50...100, "warnTemp": 70...110, "warnPing": 20...300,
+            "restartDays": 0...3650, "keepDays": 0...36500, "alertCooldown": 5...240, PeakAlert.key("min"): 1...30,
+            "brightMin": 1...50, "chargeLimit": 1...100,
+        ]
+        for a in Alert.allCases { r[a.key("limit")] = a.range; r[a.key("min")] = 1...60 }
+        return r
+    }()
+    private static let hotkeyKeys = ["hotkeyCode", "hotkeyMods", "hotkeyLabel"]
+
+    /// Vertrouwensgrens: alleen bekende sleutels, met hetzelfde type als de standaardwaarde, getallen binnen hun bereik, teksten ≤ 200 tekens.
     /// Geeft terug hoeveel instellingen zijn overgenomen.
     @discardableResult
     static func apply(_ values: [String: Any], skipping: Set<String> = [], to d: UserDefaults = .standard) -> Int {
         var n = 0
-        for (key, raw) in values where !skipping.contains(key) {
+        // Sneltoets: toets, modifiers en label horen bij elkaar; klopt er één niet, dan geen van drieën
+        let code = values["hotkeyCode"].map { coerce($0, like: 0) as? Int } ?? -1, mods = values["hotkeyMods"].map { coerce($0, like: 0) as? Int } ?? 0
+        let hotkeyOK = if let code, let mods { Hotkey.storable(code: code, mods: mods) } else { false }
+        for (key, raw) in values where !skipping.contains(key) && (hotkeyOK || !hotkeyKeys.contains(key)) {
             guard let def = defaults[key], let v = coerce(raw, like: def) else { continue }
+            if let r = ranges[key], let x = (v as? NSNumber)?.doubleValue, !r.contains(x) { continue }
             d.set(v, forKey: key)
             n += 1
         }
@@ -101,6 +118,23 @@ enum Prefs {
         NSApp.activate()
     }
 
+    // MARK: Ping-server
+
+    /// Pingmeting aan of uit; uitzetten onthoudt de eigen server voor de volgende keer.
+    static func setPing(_ on: Bool, in d: UserDefaults = .standard) {
+        let host = d.string(forKey: "pingHost") ?? "", last = d.string(forKey: "pingHostLast") ?? ""
+        guard on == host.isEmpty else { return }
+        if !on { d.set(host, forKey: "pingHostLast") }
+        d.set(!on ? "" : last.isEmpty ? "1.1.1.1" : last, forKey: "pingHost")
+    }
+    /// Getypte server bewaren; een leeg veld verandert niets. Geeft terug wat er nu staat.
+    static func savePing(_ draft: String, in d: UserDefaults = .standard) -> String {
+        let host = d.string(forKey: "pingHost") ?? "", new = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, !new.isEmpty, new != host else { return host }
+        d.set(new, forKey: "pingHost")
+        return new
+    }
+
     // MARK: Profielen
 
     struct Preset: Identifiable {
@@ -116,7 +150,7 @@ enum Prefs {
             "theme": "instrument", "metrics": "cpu,gpu,ram,net", "graphs": "auto", "shortMinutes": 5,
             "menubarStyle": "compact", "menubarMetrics": "cpu,gpu", "netBits": true, "warnPing": 60.0]),
         Preset(id: "nerd", title: L("Nerd"), icon: "terminal", blurb: L("Everything, in real values"), values: [
-            "theme": "terminal", "metrics": "cpu,gpu,ram,net,ssd,io,battery", "absolute": "cpu,ram,ssd",
+            "theme": "terminal", "metrics": "cpu,gpu,ram,net,ssd,io,battery,fan", "absolute": "cpu,ram,ssd",
             "menubarStyle": "graph", "menubarMetrics": "cpu,ram,net"]),
         Preset(id: "laptop", title: L("Laptop"), icon: "laptopcomputer", blurb: L("Battery first, alert when almost empty"), values: [
             "theme": "minimal", "metrics": "battery,cpu,ram,ssd", "menubarStyle": "text",
@@ -136,7 +170,7 @@ enum Prefs {
         p.nameFieldStringValue = "Fusebox-settings.json"
         p.allowedContentTypes = [.json]
         guard p.runModal() == .OK, let url = p.url else { return }
-        try? export().write(to: url)
+        try? export(skipping: local).write(to: url)
     }
 
     /// Geeft een zin terug voor de gebruiker, of nil als er geannuleerd is.
@@ -169,6 +203,19 @@ enum Prefs {
         try! JSONSerialization.data(withJSONObject: ["pingHost": "evil.example", "theme": "minimal"]).write(to: file)
         precondition((try? importFile(file, to: b)) == 1 && b.string(forKey: "pingHost") == "1.1.1.1", "import negeert pingHost")
         try? FileManager.default.removeItem(at: file)
+        let shared = try! JSONSerialization.jsonObject(with: export(a, skipping: local)) as! [String: Any]
+        precondition(local.isDisjoint(with: shared.keys) && shared["theme"] as? String == "terminal", "delen zonder wat bij deze Mac hoort")
+        b.set(3, forKey: "hotkeyCode")
+        precondition(apply(["hotkeyCode": -2, "hotkeyLabel": "x"], to: b) == 0 && apply(["hotkeyCode": 5, "hotkeyMods": -1, "hotkeyLabel": "x"], to: b) == 0
+                     && apply(["hotkeyMods": 5_000_000_000], to: b) == 0 && b.integer(forKey: "hotkeyCode") == 3, "onmogelijke sneltoets")
+        precondition(apply(["hotkeyCode": -1, "hotkeyMods": 6400, "hotkeyLabel": "⌃⌥⌘F"], to: b) == 3, "sneltoets uit")
+        precondition(apply([Alert.cpu.key("limit"): 1e300, Alert.cpu.key("min"): 0, PeakAlert.key("min"): 9_000_000_000_000_000, "warnCPU": -1.0], to: b) == 0
+                     && apply([Alert.cpu.key("limit"): 100.0, Alert.cpu.key("min"): 60], to: b) == 2, "getallen buiten bereik")
+        precondition(savePing("  ", in: b) == "1.1.1.1" && savePing(" router.example ", in: b) == "router.example", "ping-server bewaren")
+        setPing(false, in: b)
+        precondition(b.string(forKey: "pingHost") == "" && savePing("x", in: b) == "", "ping uit")
+        setPing(true, in: b)
+        precondition(b.string(forKey: "pingHost") == "router.example", "eigen server terug")
         for p in presets {
             precondition(apply(p.values, to: b) == p.values.count, "profiel \(p.id)")
             precondition(p.values.keys.allSatisfy { !["keepDays", "pingHost"].contains($0) }, "profiel \(p.id) raakt privacy")

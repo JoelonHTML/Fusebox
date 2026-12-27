@@ -1,0 +1,3 @@
+/* Uitleg in de vragen van macOS; Engels staat in Info.plist (build.sh) */
+"NSBluetoothAlwaysUsageDescription" = "Fusebox sucht nur dann nach Bluetooth-Geräten in der Nähe, wenn du auf „Lauschen“ drückst. Nichts wird gespeichert.";
+"NSLocalNetworkUsageDescription" = "Fusebox durchsucht dein lokales Netzwerk, um zu zeigen, welche Geräte verbunden sind.";

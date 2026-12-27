@@ -515,6 +515,7 @@ final class WhatsNew: ObservableObject {
 struct WhatsNewView: View {
     let item: WhatsNew.Item
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -547,8 +548,8 @@ struct WhatsNewView: View {
             HStack {
                 Button("All changes") {
                     UserDefaults.standard.set("about", forKey: "settingsTab")
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
                     dismiss()
+                    openSettings()
                 }
                 Spacer()
                 Button("Continue") { dismiss() }.keyboardShortcut(.defaultAction)

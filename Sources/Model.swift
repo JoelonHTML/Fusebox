@@ -25,8 +25,16 @@ final class Meter: ObservableObject {
     /// loggen en melden, maar SwiftUI niet elke 2 s wakker maken: een verborgen venster hertekende anders gewoon door.
     private var screenAsleep = false
     private var looking: Bool {
-        ticks <= 5 || (!screenAsleep && NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) })
+        guard ticks > 5 else { return true }
+        let label = UserDefaults.standard.string(forKey: "menubarStyle") != "off"
+        return !screenAsleep && NSApp.windows.contains {
+            Self.watched(statusBar: $0.className == "NSStatusBarWindow", clickThrough: $0.ignoresMouseEvents, label: label)
+                && $0.isVisible && $0.occlusionState.contains(.visible)
+        }
     }
+    /// Telt dit soort venster als "iemand kijkt"? De dimlagen van Helderheid (klik-doorlatend) nooit; een menubalk-plekje
+    /// alleen als er een Fusebox-meting in staat (het zonnetje toont geen metingen).
+    static func watched(statusBar: Bool, clickThrough: Bool, label: Bool) -> Bool { !clickThrough && (label || !statusBar) }
     /// Minuten tot vol op basis van de stijging sinds ±5–15 min geleden; nil als het (nog) niet stijgt of te kort meet.
     static func timeToFull(now b: Double, at t: Date, history: [Sample]) -> Int? {
         guard b < 100, let old = history.last(where: { t.timeIntervalSince($0.time) >= 300 }), let ob = old.battery,

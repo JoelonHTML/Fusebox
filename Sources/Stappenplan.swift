@@ -375,7 +375,7 @@ struct MenubarStyleCards: View {
             ForEach(MenubarStyle.allCases) { s in
                 Card(selected: style == s, action: { style = s }) {
                     VStack(spacing: 6) {
-                        MenubarPreview(style: s, metrics: ms.isEmpty ? [.cpu] : ms, bits: bits)
+                        MenubarPreview(style: s, metrics: ms, bits: bits)
                         Text(s.title).font(.caption).multilineTextAlignment(.center).lineLimit(2, reservesSpace: true)
                     }
                 }
@@ -395,7 +395,8 @@ struct MenubarPreview: View {
     var body: some View {
         let s = PreviewData.now
         Group {
-            switch style {
+            // Geen metingen aan: het icoon, net als in de echte menubalk
+            switch metrics.isEmpty && style != .off ? .icon : style {
             case .text: Text(metrics.map { "\($0.abbr) \($0.menuValue(s, bits: bits))" }.joined(separator: "  "))
             case .compact: metrics.reduce(Text("")) { t, m in Text("\(t)\(Image(systemName: m.symbol)) \(m.menuValue(s, bits: bits)) ") }
             case .bars: HStack(spacing: 2) { ForEach(metrics) { bar($0.fraction(s)) } }
@@ -435,9 +436,9 @@ private struct PrivacyStep: View {
             .pickerStyle(.segmented)
         }
         Section {
-            Toggle(isOn: Binding(get: { !pingHost.isEmpty }, set: { pingHost = $0 ? "1.1.1.1" : "" })) {
+            Toggle(isOn: Binding(get: { !pingHost.isEmpty }, set: { Prefs.setPing($0) })) {
                 Text("Measure internet response time")
-                Text("Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all.")
+                Text("Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Fusebox also checks GitHub for updates, even when this is off.")
             }
         }
     }
@@ -508,27 +509,27 @@ private struct PermissionsStep: View {
     var body: some View {
         Section {
             row("bell.badge", L("Notifications"), L("Updates, peaks, heat and battery warnings"),
-                notif == .authorized || notif == .provisional ? L("Allowed") : notif == .denied ? L("Off") : nil,
+                notif == .authorized || notif == .provisional ? (L("Allowed"), .yes) : notif == .denied ? (L("Off"), .no) : nil,
                 notif == .denied ? L("Open Settings") : L("Allow")) {
                 if notif == .denied { open("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") }
                 else { notify = true; UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in Task { @MainActor in refresh() } } }
             }
             row("network", L("Local network"), L("To find the devices on your network (Network tab)"),
-                lanAsked ? L("Asked") : nil, lanAsked ? L("Open Settings") : L("Allow")) {
+                lanAsked ? (L("Asked"), .unknown) : nil, lanAsked ? L("Open Settings") : L("Allow")) {
                 if lanAsked { open("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork") }
                 else { LocalNetworkNudge.ask(); lanAsked = true; UserDefaults.standard.set(true, forKey: "lanAsked") }
             }
             row("antenna.radiowaves.left.and.right", L("Bluetooth"), L("To list Bluetooth devices nearby (Docked tab, only when you press Listen)"),
-                bt == .allowedAlways ? L("Allowed") : bt == .denied || bt == .restricted ? L("Off") : nil,
+                bt == .allowedAlways ? (L("Allowed"), .yes) : bt == .denied || bt == .restricted ? (L("Off"), .no) : nil,
                 bt == .notDetermined ? L("Allow") : L("Open Settings")) {
                 if bt == .notDetermined { BluetoothNudge.ask() } else { open("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Bluetooth") }
             }
             row("internaldrive", L("Full Disk Access"), L("So Checkup can measure all your folders (Photos, Mail, app data)"),
-                fda ? L("Allowed") : nil, L("Open Settings")) {
+                fda ? (L("Allowed"), .yes) : nil, L("Open Settings")) {
                 open("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
             }
             row("fan", L("Fusebox helper"), helperNote ?? L("Optional: fan control and charge limit. Asks for your password once"),
-                helper ? L("Installed") : nil, L("Install")) {
+                helper ? (L("Installed"), .yes) : nil, L("Install")) {
                 helperNote = FanHelper.install(); helper = FanHelper.installed
             }
         } footer: {
@@ -547,7 +548,10 @@ private struct PermissionsStep: View {
 
     private func open(_ s: String) { if let u = URL(string: s) { NSWorkspace.shared.open(u) } }
 
-    private func row(_ icon: String, _ title: String, _ help: String, _ state: String?, _ button: String, action: @escaping () -> Void) -> some View {
+    /// `unknown`: gevraagd, maar macOS vertelt niet wat je koos.
+    private enum Grant { case yes, no, unknown }
+
+    private func row(_ icon: String, _ title: String, _ help: String, _ state: (text: String, grant: Grant)?, _ button: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).frame(width: 22).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
@@ -555,8 +559,11 @@ private struct PermissionsStep: View {
                 Text(help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            if let state { Label(state, systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon).foregroundStyle(.green).font(.callout) }
-            if state == nil || button == L("Open Settings") && state != L("Allowed") { Button(button, action: action) }
+            if let state {
+                Label(state.text, systemImage: state.grant == .yes ? "checkmark.circle.fill" : state.grant == .no ? "exclamationmark.circle" : "minus.circle")
+                    .labelStyle(.titleAndIcon).foregroundStyle(state.grant == .yes ? .green : state.grant == .no ? .orange : .secondary).font(.callout)
+            }
+            if state?.grant != .yes { Button(button, action: action) }
         }
     }
 }

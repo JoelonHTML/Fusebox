@@ -18,6 +18,14 @@ enum Hotkey {
         guard let menu = NSApp.windowsMenu, let i = menu.items.firstIndex(where: { $0.title == "Fusebox" && $0.action != nil }) else { return }
         menu.performActionForItem(at: i)
     }
+    /// Instellingen openen op één tabblad, van buiten SwiftUI (melding, zonnetje). `showSettingsWindow:` doet op deze macOS
+    /// niets meer; het eigen menu-item (⌘,) wel, ook als het hoofdvenster nog nooit open was.
+    @MainActor static func openSettings(_ tab: SettingsTab) {
+        UserDefaults.standard.set(tab.rawValue, forKey: "settingsTab")
+        NSApp.activate()
+        guard let menu = NSApp.mainMenu?.items.first?.submenu, let i = menu.items.firstIndex(where: { $0.keyEquivalent == "," }) else { return }
+        menu.performActionForItem(at: i)
+    }
     nonisolated(unsafe) private static var ref: EventHotKeyRef?
     nonisolated(unsafe) private static var handler: EventHandlerRef?
     /// Tijdens het opnemen in Instellingen: niets geregistreerd, anders zet de huidige combinatie het venster weg.
@@ -27,13 +35,16 @@ enum Hotkey {
     nonisolated(unsafe) private(set) static var status: OSStatus = noErr
     static var conflict: Bool { status != noErr && !suspended }
 
+    /// Een echte toetscode (of -1 = uit) met alleen ⌘⌥⌃⇧? Al het andere past niet in RegisterEventHotKey en zou crashen.
+    static func storable(code: Int, mods: Int) -> Bool { (-1...127).contains(code) && mods & ~modMask == 0 }
+
     /// (Opnieuw) registreren volgens de instellingen. Aanroepen bij het starten en na elke wijziging.
     static func apply() {
         if let r = ref { UnregisterEventHotKey(r); ref = nil }
         status = noErr
         let d = UserDefaults.standard
         let code = d.integer(forKey: "hotkeyCode"), mods = d.integer(forKey: "hotkeyMods")
-        guard !suspended, code >= 0, mods != 0 else { return }   // toetscode 0 = A en dus geldig; alleen -1 is uit
+        guard !suspended, code >= 0, mods != 0, storable(code: code, mods: mods) else { return }   // toetscode 0 = A en dus geldig; alleen -1 is uit
         if handler == nil {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
@@ -132,6 +143,8 @@ enum Hotkey {
         precondition(conflicts(code: kVK_ANSI_Q, mods: cmdKey, system: sys, menu: menu) == .fusebox, "⌘Q is van het menu")
         precondition(conflicts(code: kVK_ANSI_Q, mods: cmdKey | shiftKey, system: sys, menu: menu) == nil, "andere modifiers")
         precondition(conflicts(code: kVK_ANSI_A, mods: cmdKey | optionKey | controlKey, system: sys, menu: menu) == nil, "toetscode 0 (A) is geldig en vrij")
+        precondition(storable(code: 3, mods: 6400) && storable(code: -1, mods: 0) && !storable(code: 5_000_000_000, mods: 6400)
+                     && !storable(code: 3, mods: -1) && !storable(code: 3, mods: 5_000_000_000), "buiten bereik")
         print("sneltoets ok")
     }
 }

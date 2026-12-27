@@ -528,13 +528,18 @@ enum Brightness {
     /// 0–100, of nil als het deksel dicht is of er geen ingebouwd scherm is.
     static func builtin(now: Date = Date()) -> Double? {
         if abs(now.timeIntervalSince(last.at)) < 30 { return last.v }
+        let v = readBuiltin()
+        last = (now, v)
+        return v
+    }
+    /// Zelfde, maar altijd vers van het scherm (Helderheid).
+    static func readBuiltin() -> Double? {
         var v: Double?
         var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
         if let get, CGGetOnlineDisplayList(16, &ids, &n) == .success, let id = ids.prefix(Int(n)).first(where: { CGDisplayIsBuiltin($0) != 0 }) {
             var b: Float = -1
             if get(id, &b) == 0, b >= 0, b <= 1 { v = Double(b) * 100 }
         }
-        last = (now, v)
         return v
     }
 }
