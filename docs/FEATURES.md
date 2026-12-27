@@ -2693,7 +2693,7 @@ When not connected: one line, icon `wifi.slash` (Segoe `` WifiWarning / ``
 
 #### 6.3.2 Live graph
 
-- Data: one reply-time sample per ~1 s for the router and for the internet host (tick: sleep 1 s + up to 1 s ping wait, so effectively ~1–2 s), last **60 points** (`graphPoints = 60`, "last two minutes" in the tooltip). A missed ping repeats the previous value (line stays flat; loss is shown in the numbers instead), first-ever miss = 0.
+- Data: one reply-time sample every 2 s (start to start) for the router and for the internet host; no pings while the window is hidden, covered or minimised, last **60 points** (`graphPoints = 60`, "last two minutes" in the tooltip). A missed ping repeats the previous value (line stays flat; loss is shown in the numbers instead), first-ever miss = 0.
 - Main series = internet (if `pingHost` set and data exists), else router. Second series = router (when main is internet).
 - Rendering: shared `SparkView` (section 3 Live graphs): main line **1.5 pt**, round caps/joins, colour accent (white on blocks); area under main line filled with accent at **15 %** opacity; second line **1 pt** at **50 %** of the accent alpha (no fill). Curves slightly rounded (`Spark.roundness = 0.2`). Line is right-aligned and only covers `fill = (n−1)/59` of the width until 60 points exist (grows leftward from the right edge). `glides: false` here → it jumps per sample (no glide animation) unless the global setting "smoothBig" is on (default **true**, so it does glide). Y scale: 0 … max(max of both series, 5 ms) × 1.2.
 - Intro: on first appearance after launch / tab switch the graph is revealed from the right (clip reveal); not in Low impact.
@@ -2786,7 +2786,7 @@ Band values: "2.4 GHz", "5 GHz", "6 GHz". Width values: "20 MHz" … "320 MHz". 
 
 Then pill **"Test again"** (icon `arrow.clockwise`; title "Testing…" and disabled while running).
 
-Initial quality test on tab open: 10 ICMP pings 0.2 s apart to router and the resolved `pingHost` (default **1.1.1.1**), 1 s linger; if the host gets 0 ICMP replies → 10 TCP connects to host:443 (`viaTCP`, affects the live graph too). `pingHost = ""` means the internet part is off entirely (no internet traffic). Changing `pingHost` restarts the test.
+Initial quality test on tab open: 10 ICMP pings 0.2 s apart to router and the resolved `pingHost` (default **1.1.1.1**), 1 s linger; if the host gets 0 ICMP replies → 10 TCP connects to host:443 (`viaTCP`, affects the live graph too). `pingHost = ""` means the internet part is off (no automatic pings or lookups; the menu bar panel's Network button then only opens the page). Changing `pingHost` restarts the test.
 
 **Speed test** — see 6.4. **Public IP** — see 6.5 (inside the Speed test section, after a 0.4-opacity divider with 2 pt vertical padding).
 
@@ -3015,9 +3015,9 @@ Windows: no equivalent OS permission; instead detect a firewall/AV block (all se
 
 Trigger: on tab appear if **`netAutoScan`** (default **true**; Settings › Network › Devices › "Scan when you open Network", caption "Off: Fusebox only looks for devices on your network when you press Scan."); or Scan button; or applying a range. Leaving the tab stops everything (Bonjour browsers, tasks). Each scan starts fresh (found maps cleared; remembered store kept).
 
-Targets: own subnet from the primary interface (`State:/Network/Global/IPv4` → `PrimaryInterface`, `Router`; `getifaddrs` → IP, mask, own MAC). If the primary is a VPN (`utun*`, `ipsec*`, `ppp*`) it falls back to `en0` with no router. Subnet larger than /24 → only the /24 around the own address (max 254 hosts). /31, /32 → no neighbours. Own address excluded from probes (but shown as "This Mac"). Custom range overrides (max 4096).
+Targets: own subnet from the primary interface (`State:/Network/Global/IPv4` → `PrimaryInterface`, `Router`; `getifaddrs` → IP, mask, own MAC). If the primary is a VPN (`utun*`, `ipsec*`, `ppp*`) it uses the first service (macOS service order) with a router that isn't a tunnel, else `en0` with no router. All of the Mac's own addresses are left out of the scan. Subnet larger than /24 → only the /24 around the own address (max 254 hosts). /31, /32 → no neighbours. Own address excluded from probes (but shown as "This Mac"). Custom range overrides (max 4096).
 
-Expected duration (progress bar): 8 s for own network; custom range: max(8, 4 + hosts × 0.003 + remoteHosts / 32 × 0.4).
+Expected duration (progress bar): 8 s for own network; custom range: max(8, 4 + hosts × 0.006 + remoteHosts / 32 × 0.4).
 
 Phases:
 
@@ -3052,7 +3052,7 @@ Store: JSON at **`~/Documents/Fusebox/network-devices.json`** (pretty-printed, s
 
 - After each completed scan, every online device with a MAC updates `last`, `ip`, `net` and `name` (best found name excluding Your name/Remembered/This Mac). New MACs get `first = now`.
 - **Offline rows**: when scanning the own network (no custom range), the ARP table was readable and not blocked, remembered devices from the **same network key** (or with no key) that weren't seen are added as offline rows (id "off \<MAC\>", 50 % opacity, ms "off", "last seen …"). Their name: custom or remembered; kind guessed from name + vendor.
-- **New** = first seen **today** and more than 60 s after the store was created (so the very first scan doesn't mark everything new). Shown as the "New" capsule badge and filterable.
+- **New** = first seen **today** on a network Fusebox already knew, and more than 60 s after the store was created (so the first scan on any network doesn't mark everything new). Shown as the "New" capsule badge and filterable.
 - **Notification** (if `notifyNewDevice` on and the store is older than 60 s): for at most **3** newly remembered devices per scan: title **"New device on your network"**, body "\<name\> · \<ip\>" + " · \<vendor\>" when known. Only while the page scans (no background scanning).
 
 ---
@@ -3099,7 +3099,7 @@ Note for the Windows port: if the product rule "never show MAC addresses" must a
 | `notifyNewDevice` | false | Toggle "Notify me about new devices" ("While Network scans. Same as the bell on the page.") | new-device notifications; same as bell |
 | `netHide` | "" | Chips "MAC", "Vendor", "Type" + table preview row "Living Room · 192.168.1.5 · B8:27:EB:01:02:03 · Raspberry Pi · Computer · 3"; footer "Columns appear when the window is wide enough." | hides columns |
 | `speedMB` | false | Segmented "Mbit/s / MB/s" | speed unit |
-| `pingHost` | "1.1.1.1" | Shown read-only in Network settings ("Ping" — "On, to 1.1.1.1" / "Off: Fusebox makes no internet connections", button "Change in Privacy"); edited in Settings › Data & privacy ("Measure to" field) | internet ping target; "" disables internet checks |
+| `pingHost` | "1.1.1.1" | Shown read-only in Network settings ("Ping" — "On, to 1.1.1.1" / "Off: no internet check", button "Change in Privacy"); edited in Settings › Data & privacy ("Measure to" field) | internet ping target; "" disables internet checks |
 | `warnPing` | 100 ms | Settings › Alerts ("Latency", 20–300, step 10) | used by the Live page network ping colouring, **not** by this tab |
 | `netPanelOpen` | false (implicit) | chevron | internet panel expanded |
 | `netRecentRanges` | "" | – | recent scan ranges (≤ 5) |
@@ -4113,7 +4113,7 @@ Page order of categories referenced: summary, Performance, Battery & power, Stab
 | 4 | | TablePreview | name `Living Room`; `IP 192.168.1.5`, then visible `MAC B8:27:EB:01:02:03`, `Vendor Raspberry Pi`, `Type Computer`, then `ms 3` | |
 | footer | | caption | `Columns appear when the window is wide enough.` | |
 | 5 | `Speed test` | segmented `Unit` | `Mbit/s` · `MB/s`; subtitle `Mbit/s shows 412 Mbit/s · MB/s shows 51.5 MB/s` | `speedMB` (false) |
-| 6 | `Internet check` | label + button | `Ping` / subtitle `On, to <host>` or `Off: Fusebox makes no internet connections`; button `Change in Privacy` (switches sidebar to Privacy) | reads `pingHost` |
+| 6 | `Internet check` | label + button | `Ping` / subtitle `On, to <host>` or `Off: no internet check`; button `Change in Privacy` (switches sidebar to Privacy) | reads `pingHost` |
 
 Privacy note for the port: the MAC column sample here is a fake value in a preview. (Section 11 privacy rules cover what the real pages may show.)
 
@@ -4209,7 +4209,7 @@ Section header `Charge limit`:
 | footer | | caption | `Fusebox always saves a small file per day on your Mac, so Checkup can look back.` | |
 | 4 | `Internet` | PingToggle | `Measure internet latency (ping)` (on = host `1.1.1.1`, off = empty string) | `pingHost` (`1.1.1.1`) |
 | 5 | | text field (only if on) | `Measure to` (editable host) | `pingHost` |
-| 5b | | caption | on: `One short connection to this server every 10 s, port 443. Nothing else goes to the internet.` · off: `Off: Fusebox makes no internet connections at all.` | |
+| 5b | | caption | on: `One short connection to this server every 10 s, port 443. Nothing else goes to the internet.` · off: `Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself.` | |
 
 ### 9.16 Page: About (`AboutSettings`)
 
@@ -4906,7 +4906,7 @@ Source: `Stappenplan.swift` (`SetupView`).
 | 7 | `What should the menu bar show?` | `Something small next to the clock, so you can check at a glance.` | MenubarStyleCards; if style is not off/icon also section `Which measurements? (max. 4)` with MetricList("menubarMetrics", limit 4) |
 | 8 | `How should Fusebox start?` | `Fusebox uses very little power, so it's fine to keep it running.` | LoginToggle (`Open at login`), DockToggle (`Icon in the Dock`); footer `Without the Dock icon, you'll find Fusebox in the menu bar.` |
 | 9 | `Should Fusebox warn you?` | `A notification when something needs attention, like your Mac getting too hot.` | toggle `Show notifications`; section with 7 compact AlertRows (toggle + subtitle only, no steppers/examples), footer `You can change the limits later in Settings › Notifications.`; disabled when notifications off |
-| 10 | `Data and privacy` | `Everything stays on your Mac.` | segmented `Keep measurement history for`: `7 days` · `30 days` · `90 days` · `Forever`; toggle `Measure internet response time` / `Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all.` |
+| 10 | `Data and privacy` | `Everything stays on your Mac.` | segmented `Keep measurement history for`: `7 days` · `30 days` · `90 days` · `Forever`; toggle `Measure internet response time` / `Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates.` |
 | 11 | `Permissions` | `macOS asks you once for each of these. Allow what you want to use; you can change it later in System Settings.` | PermissionsStep (below) |
 | 12 | `You're all set!` | `Here's what you picked.` | Summary (below) |
 

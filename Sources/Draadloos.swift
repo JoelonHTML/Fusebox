@@ -122,7 +122,9 @@ enum Wireless {
 
     /// "L 81% · R 79% · case 40%" (alleen als er meer dan één is)
     static func batteryText(_ b: [BTBattery]) -> String? {
-        b.count > 1 ? b.map { ($0.label.isEmpty ? "" : $0.label + " ") + "\($0.pct)%" }.joined(separator: " · ") : nil
+        // Het label zelf blijft Engels (`lowest` vergelijkt ermee); Duitse zelfstandige naamwoorden houden hun hoofdletter
+        func title(_ l: String) -> String { l != "case" ? l : uiLocale.identifier.hasPrefix("de") ? L("Case") : L("Case").lowercased() }
+        return b.count > 1 ? b.map { ($0.label.isEmpty ? "" : title($0.label) + " ") + "\($0.pct)%" }.joined(separator: " · ") : nil
     }
 
     // MARK: Mobiel internet (puur)

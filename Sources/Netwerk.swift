@@ -272,23 +272,35 @@ struct NetworkView: View {
 
     /// Online eerst; daarbinnen op de gekozen kolom.
     private func sorted(_ list: [NetDevice]) -> [NetDevice] {
-        list.sorted { a, b in
-            if a.online != b.online { return a.online }
-            let less: Bool = switch sort {
-            case .name: a.name.localizedStandardCompare(b.name) == .orderedAscending
-            case .ip: a.ip < b.ip
-            case .mac: (a.mac.map(macString) ?? "~") < (b.mac.map(macString) ?? "~")
-            case .vendor: a.vendor.localizedStandardCompare(b.vendor) == .orderedAscending
-            case .kind: a.kind.title < b.kind.title
-            case .ms: (a.ms ?? .infinity) < (b.ms ?? .infinity)
-            }
-            return ascending ? less : !less
-        }
+        list.sorted { sort.before($0, $1, ascending: ascending) }
     }
 }
 #endif
 
-private enum NetColumn { case name, ip, mac, vendor, kind, ms }
+private enum NetColumn {
+    case name, ip, mac, vendor, kind, ms
+
+    /// Online eerst, dan de kolom, bij gelijke waarden het IP-adres (anders wisselen rijen van plaats tijdens een scan).
+    /// Rijen zonder waarde staan altijd onderaan.
+    func before(_ a: NetDevice, _ b: NetDevice, ascending: Bool) -> Bool {
+        if a.online != b.online { return a.online }
+        func empty(_ d: NetDevice) -> Bool {
+            switch self { case .mac: d.mac == nil; case .vendor: d.vendor == "–"; case .ms: d.ms == nil; default: false }
+        }
+        if empty(a) != empty(b) { return empty(b) }
+        func order<T: Comparable>(_ x: T, _ y: T) -> ComparisonResult { x < y ? .orderedAscending : x > y ? .orderedDescending : .orderedSame }
+        let r: ComparisonResult = switch self {
+        case .name: a.name.localizedStandardCompare(b.name)
+        case .ip: order(a.ip, b.ip)
+        case .mac: order(a.mac.map(macString) ?? "", b.mac.map(macString) ?? "")
+        case .vendor: a.vendor.localizedStandardCompare(b.vendor)
+        case .kind: order(a.kind.title, b.kind.title)
+        case .ms: order(a.ms ?? 0, b.ms ?? 0)
+        }
+        if r != .orderedSame { return r == (ascending ? .orderedAscending : .orderedDescending) }
+        return (a.ip, a.id) < (b.ip, b.id)
+    }
+}
 /// Breedte-banden: smal Naam/IP/ms, + Vendor, + Type, + MAC.
 enum NetWidth: Int, Comparable {
     case narrow, vendor, kind, mac
@@ -598,40 +610,75 @@ struct NetDevice: Identifiable {
 /// Deze Mac op het netwerk: interface, adres, masker, router en (bij Wi-Fi) signaal.
 struct NetInfo {
     let iface: String, ip: UInt32, mask: UInt32, mac: [UInt8]?, router: UInt32?
-    var hosts: [UInt32] { NetScanner.hosts(ip: ip, mask: mask).filter { $0 != ip } }
+    var routerMAC: String? = nil          // van macOS zelf (niet op iOS); alleen om twee netwerken met dezelfde adressen te onderscheiden
+    var own: Set<UInt32> = []             // alle IPv4-adressen van deze Mac (Wi-Fi én kabel op hetzelfde netwerk)
+    var ownMACs: Set<String> = []
+    var hosts: [UInt32] { NetScanner.hosts(ip: ip, mask: mask).filter { $0 != ip && !own.contains($0) } }
     /// Zelfde subnet als deze Mac (alleen daar werken ARP, Bonjour, mDNS en SSDP).
     func isLocal(_ a: UInt32) -> Bool { a & mask == ip & mask }
     /// Herkent "hetzelfde netwerk" voor offline apparaten (thuis vs. kantoor).
     var networkKey: String { "\(ipString(ip & mask))/\(mask.nonzeroBitCount) via \(router.map(ipString) ?? "-")" }
 
+    /// Hoort iets dat op netwerk `net` (sleutel) achter router `router` (MAC) gezien is bij dit netwerk? Is een van beide MAC's onbekend
+    /// (oude opslag), dan beslist de sleutel.
+    func isSame(net: String?, router: String?) -> Bool {
+        net == networkKey && (router == nil || routerMAC == nil || router == routerMAC)
+    }
+
+    /// De echte verbinding onder een VPN: de eerste dienst (volgorde van macOS) met een router die zelf geen tunnel is.
+    static func physical(_ services: [String: [String: Any]], order: [String]) -> [String: Any]? {
+        (order + services.keys.filter { !order.contains($0) }.sorted()).lazy.compactMap { services[$0] }.first {
+            guard let i = $0["InterfaceName"] as? String else { return false }
+            return !NetConnection.isVPN(i) && $0["Router"] is String
+        }
+    }
+
     #if os(macOS)   // iPhone-versie: ios/Fusebox/Platform.swift
+    private static func dynamic(_ key: String) -> [String: Any]? { SCDynamicStoreCopyValue(nil, key as CFString) as? [String: Any] }
+
     static func current() -> NetInfo? {
-        let global = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        let global = dynamic("State:/Network/Global/IPv4")
         guard var iface = global?["PrimaryInterface"] as? String else { return nil }
         var router = (global?["Router"] as? String).flatMap(parseIP)
-        // ponytail: VPN als hoofdroute → terug naar en0 zonder router; precieze router per dienst opzoeken als dat vaak voorkomt.
-        if ["utun", "ipsec", "ppp"].contains(where: iface.hasPrefix) { iface = "en0"; router = nil }
-        var ip: UInt32?, mask: UInt32 = 0, mac: [UInt8]?
+        var service = (global?["PrimaryService"] as? String).flatMap { dynamic("State:/Network/Service/\($0)/IPv4") }
+        // VPN als hoofdroute: het lokale netwerk eronder blijft hetzelfde netwerk
+        if NetConnection.isVPN(iface) {
+            var services: [String: [String: Any]] = [:]
+            for key in SCDynamicStoreCopyKeyList(nil, "State:/Network/Service/.*/IPv4" as CFString) as? [String] ?? [] {
+                services[key.split(separator: "/").dropLast().last.map(String.init) ?? key] = dynamic(key)
+            }
+            service = physical(services, order: dynamic("Setup:/Network/Global/IPv4")?["ServiceOrder"] as? [String] ?? [])
+            iface = service?["InterfaceName"] as? String ?? "en0"
+            router = (service?["Router"] as? String).flatMap(parseIP)
+        }
+        var ip: UInt32?, mask: UInt32 = 0, mac: [UInt8]?, own: Set<UInt32> = [], ownMACs: Set<String> = []
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return nil }
         defer { freeifaddrs(list) }
         var p = list
         while let a = p?.pointee {
             defer { p = a.ifa_next }
-            guard String(cString: a.ifa_name) == iface, let sa = a.ifa_addr else { continue }
+            guard let sa = a.ifa_addr else { continue }
+            let mine = String(cString: a.ifa_name) == iface
             if sa.pointee.sa_family == UInt8(AF_INET), let m = a.ifa_netmask {
-                ip = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                let address = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                own.insert(address)
+                guard mine else { continue }
+                ip = address
                 mask = m.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
             } else if sa.pointee.sa_family == UInt8(AF_LINK) {
-                mac = sa.withMemoryRebound(to: sockaddr_dl.self, capacity: 1) { dl in
+                let hardware: [UInt8]? = sa.withMemoryRebound(to: sockaddr_dl.self, capacity: 1) { dl in
                     let n = Int(dl.pointee.sdl_nlen), len = Int(dl.pointee.sdl_alen)
                     guard len == 6 else { return nil }
                     return UnsafeRawPointer(dl).withMemoryRebound(to: UInt8.self, capacity: 8 + n + len) { Array(UnsafeBufferPointer(start: $0 + 8 + n, count: len)) }
                 }
+                if let hardware { ownMACs.insert(macString(hardware)) }
+                if mine { mac = hardware }
             }
         }
         guard let ip, ip != 0 else { return nil }
-        return NetInfo(iface: iface, ip: ip, mask: mask, mac: mac, router: router)
+        return NetInfo(iface: iface, ip: ip, mask: mask, mac: mac, router: router,
+                       routerMAC: (service?["ARPResolvedHardwareAddress"] as? String)?.lowercased(), own: own, ownMACs: ownMACs)
     }
     #endif
 }
@@ -667,6 +714,8 @@ final class NetScanner: ObservableObject {
     @Published private var found: [UInt32: Found] = [:]
     @Published private var arpDone = false
     @Published private var bonjour: [UInt32: Bonjour] = [:]
+    private var incoming: [UInt32: Bonjour] = [:], flushing = false   // antwoorden komen in golven: gebundeld naar `bonjour`
+    private var kinds: [KindKey: DeviceKind] = [:]                    // uitkomsten van guess(): de lijst wordt vaak opnieuw opgebouwd
     @Published private var names: [UInt32: [String: String]] = [:]   // bron (NetBIOS, mDNS, DNS) → naam
     @Published private var upnp: [UInt32: NetProbe.UPnPInfo] = [:]
     @Published private var ports: [UInt32: [UInt16]] = [:]
@@ -684,12 +733,13 @@ final class NetScanner: ObservableObject {
     #endif
 
     struct Found { var mac: [UInt8]?; var ms: Double?; var loss: Double?; var viaTCP = false }
+    private struct KindKey: Hashable { let name: String, vendor: String, services: Set<String>, model: String?, router: Bool, me: Bool, privateMAC: Bool }
     struct Bonjour { var name: String?; var types: Set<String> = []; var model: String? }
 
     var devices: [NetDevice] {
         guard let info else { return [] }
         _ = ouiReady   // opnieuw tekenen zodra de IEEE-lijst er is
-        let subnet = targets, net = info.networkKey
+        let subnet = targets
         var ips = Set(found.keys)
         ips.formUnion(bonjour.keys.filter(subnet.contains))
         ips.formUnion(upnp.keys.filter(subnet.contains))
@@ -698,7 +748,7 @@ final class NetScanner: ObservableObject {
         // Onthouden apparaten die nu niet te zien zijn (alleen van dit netwerk, en alleen als we de ARP-tabel echt konden lezen)
         if range == nil, arpDone, !localBlocked {
             let seen = Set(out.compactMap(\.key))
-            for (key, k) in store.devices where !seen.contains(key) && (k.net == nil || k.net == net) {
+            for (key, k) in store.devices where !seen.contains(key) && !info.ownMACs.contains(key) && (k.net == nil || info.isSame(net: k.net, router: k.routerMAC)) {
                 var d = NetDevice(id: "off " + key, ip: k.ip.flatMap(parseIP) ?? 0)
                 d.mac = parseMAC(key)
                 d.key = key
@@ -707,8 +757,8 @@ final class NetScanner: ObservableObject {
                 d.vendor = privateMAC ? "Private address" : d.mac.flatMap(Self.vendor) ?? "–"
                 d.custom = k.custom
                 d.names = [("Your name", k.custom), ("Remembered", k.name)].compactMap { s, n in n.map { (s, $0) } }
-                d.kind = Self.guess(name: d.names.map(\.name).joined(separator: " "), vendor: d.vendor, services: [], model: nil,
-                                    isRouter: false, isMe: false, privateMAC: privateMAC)
+                d.kind = kind(KindKey(name: d.names.map(\.name).joined(separator: " "), vendor: d.vendor, services: [], model: nil,
+                                      router: false, me: false, privateMAC: privateMAC))
                 d.name = d.names.first?.name ?? Self.fallbackName(vendor: d.vendor, kind: d.kind, isRouter: false, privateMAC: privateMAC)
                 d.firstSeen = k.first; d.lastSeen = k.last
                 out.append(d)
@@ -739,7 +789,7 @@ final class NetScanner: ObservableObject {
         var seen = Set<String>()
         d.names = cands.compactMap { s, n in n.flatMap { seen.insert($0.lowercased()).inserted ? (s, $0) : nil } }
         let text = (d.names.map(\.name) + [up?.modelName, up?.deviceType, up?.manufacturer].compactMap { $0 }).joined(separator: " ")
-        d.kind = Self.guess(name: text, vendor: d.vendor, services: d.services, model: bj?.model, isRouter: d.isRouter, isMe: d.isMe, privateMAC: privateMAC)
+        d.kind = kind(KindKey(name: text, vendor: d.vendor, services: d.services, model: bj?.model, router: d.isRouter, me: d.isMe, privateMAC: privateMAC))
         #if os(iOS)
         if d.isMe { d.kind = .phone }   // de iPhone-app zelf
         #endif
@@ -748,8 +798,15 @@ final class NetScanner: ObservableObject {
         d.checkingPorts = checking.contains(ip)
         d.firstSeen = known?.first
         d.lastSeen = known?.last
-        d.isNew = known.map { Calendar.current.isDateInToday($0.first) && $0.first > store.created.addingTimeInterval(60) } ?? false
+        d.isNew = known.map { $0.isNew == true && Calendar.current.isDateInToday($0.first) } ?? false
         return d
+    }
+
+    private func kind(_ k: KindKey) -> DeviceKind {
+        if let known = kinds[k] { return known }
+        let r = Self.guess(name: k.name, vendor: k.vendor, services: k.services, model: k.model, isRouter: k.router, isMe: k.me, privateMAC: k.privateMAC)
+        kinds[k] = r
+        return r
     }
 
     /// Sleutel in de onthouden-lijst: het MAC-adres. iOS geeft apps geen MAC-adressen; daar het IP-adres. Namen zijn geen
@@ -785,16 +842,17 @@ final class NetScanner: ObservableObject {
     func scan() {
         stop()
         info = NetInfo.current()
+        incoming = [:]; kinds = [:]
         found = [:]; bonjour = [:]; names = [:]; upnp = [:]; ports = [:]; checking = []
         arpDone = false; localBlocked = false; stale = false
         guard let info else { return }
         let start = Date(), me = info.ip
         // Eigen bereik of het eigen subnet; ARP, Bonjour, mDNS en SSDP alleen voor het deel binnen het eigen subnet
-        let hosts = range.map { Array($0).filter { $0 != me } } ?? info.hosts
+        let hosts = range.map { Array($0).filter { $0 != me && !info.own.contains($0) } } ?? info.hosts
         let subnet = Set(hosts), local = Set(hosts.filter(info.isLocal)), remote = hosts.count - local.count
         targets = subnet
-        // Ping-tussenruimte (3 ms per adres) + TCP-zoektocht buiten het subnet (2 poorten, 64 tegelijk, ≤ 0,4 s)
-        expected = range == nil ? 8 : max(8, 4 + Double(hosts.count) * 0.003 + Double(remote) / 32 * 0.4)
+        // Ping-tussenruimte (3 ms per adres, twee rondes) + TCP-zoektocht buiten het subnet (2 poorten, 64 tegelijk, ≤ 0,4 s)
+        expected = range == nil ? 8 : max(8, 4 + Double(hosts.count) * 0.006 + Double(remote) / 32 * 0.4)
         scanStart = start
         phase = L("Pinging…")
         if !local.isEmpty { browse() }
@@ -811,6 +869,7 @@ final class NetScanner: ObservableObject {
             var f: [UInt32: Found] = [:]
             for e in arp { f[e.ip] = Found(mac: e.mac) }
             for (ip, r) in sweep.rtt { f[ip, default: Found()].ms = r.min() }
+            self.flushBonjour()
             for ip in self.bonjour.keys where subnet.contains(ip) && f[ip] == nil { f[ip] = Found() }
             self.found = f
             self.arpDone = true
@@ -897,14 +956,19 @@ final class NetScanner: ObservableObject {
     func unwatch() { path?.cancel(); path = nil }
 
     private func checkNetwork() {
-        guard let info else { return }
-        let now = NetInfo.current()?.networkKey != info.networkKey
-        if now != stale { stale = now }
+        let now = NetInfo.current()
+        guard let info else {   // pagina geopend zonder netwerk: zodra het er is alsnog zoeken
+            if now != nil, scanStart == nil, UserDefaults.standard.bool(forKey: "netAutoScan") { scan() }
+            return
+        }
+        let old = !(now?.isSame(net: info.networkKey, router: info.routerMAC) ?? false)
+        if old != stale { stale = old }
     }
 
     private func stopBrowsing() {
         browsers.forEach { $0.cancel() }; browsers = []
         resolving.values.forEach { $0.cancel() }; resolving = [:]
+        flushBonjour()
     }
 
     // MARK: Acties per apparaat
@@ -952,18 +1016,20 @@ final class NetScanner: ObservableObject {
     private func remember() {
         guard let info else { return }
         let now = Date(), net = info.networkKey
+        // Bij de eerste scan op een netwerk is alles "nieuw": dat zegt niets (en in een hotel zijn het andermans apparaten)
+        let knownNet = store.created < now.addingTimeInterval(-60) && store.devices.contains { !info.ownMACs.contains($0.key) && info.isSame(net: $0.value.net, router: $0.value.routerMAC) }
         var fresh: [NetDevice] = []
         for d in devices where d.online {
             guard let key = d.key else { continue }
             var k = store.devices[key] ?? NetDeviceStore.Known(first: now, last: now)
-            if store.devices[key] == nil, !d.isMe { fresh.append(d) }
+            if knownNet, store.devices[key] == nil, !d.isMe { fresh.append(d); k.isNew = true }
             if let n = d.names.first(where: { !["Your name", "Remembered", "This Mac"].contains($0.source) }) { k.name = n.name }
+            k.routerMAC = info.routerMAC ?? (k.net == net ? k.routerMAC : nil)
             k.last = now; k.ip = ipString(d.ip); k.net = net
             store.devices[key] = k
         }
         store.save()
-        // Melding alleen als het aan staat en dit niet de allereerste scan is (dan is alles "nieuw")
-        if UserDefaults.standard.bool(forKey: "notify"), UserDefaults.standard.bool(forKey: "notifyNewDevice"), store.created < now.addingTimeInterval(-60) {
+        if UserDefaults.standard.bool(forKey: "notify"), UserDefaults.standard.bool(forKey: "notifyNewDevice") {
             for d in fresh.prefix(3) {
                 Notify.send(title: L("New device on your network"), body: "\(d.name) · \(ipString(d.ip))" + (d.vendor == "–" ? "" : " · \(d.vendorTitle)"))
             }
@@ -1039,14 +1105,23 @@ final class NetScanner: ObservableObject {
     }
 
     private func add(_ ip: UInt32, name: String?, type: String, txt: [String: String]) {
-        var b = bonjour[ip] ?? Bonjour()
+        var b = incoming[ip] ?? Bonjour()
         b.types.insert(type)
         // Naam: eerste dienst in `serviceTypes`-volgorde wint
         let rank = { (t: String) in Self.serviceTypes.firstIndex(of: t) ?? 99 }
         if let name, b.name == nil || b.types.filter({ $0 != type }).allSatisfy({ rank($0) > rank(type) }) { b.name = String(name.prefix(64)) }
         let model = txt["model"] ?? txt["am"] ?? txt["rpMd"] ?? txt["md"] ?? txt["ty"] ?? txt["usb_MDL"]
         if let model, !model.isEmpty, model.count < 64, b.model == nil || type == "_device-info._tcp" { b.model = model }
-        bonjour[ip] = b
+        incoming[ip] = b
+        guard !flushing else { return }
+        flushing = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.flushBonjour() }
+    }
+
+    private func flushBonjour() {
+        guard flushing else { return }
+        flushing = false
+        bonjour = incoming
     }
 
     nonisolated static func friendlyName(_ raw: String, type: String, txt: [String: String]) -> String? {
@@ -1138,11 +1213,12 @@ final class NetScanner: ObservableObject {
         final class Box: @unchecked Sendable { let lock = NSLock(); var names: [UInt32: String] = [:] }
         let box = Box()
         let group = DispatchGroup(), sem = DispatchSemaphore(value: 16)
+        let deadline = DispatchTime.now() + timeout   // één grens voor alles: wachtenden houden elkaar anders steeds langer op
         for ip in ips {
             group.enter()
             DispatchQueue.global(qos: .utility).async {
                 defer { group.leave() }
-                guard sem.wait(timeout: .now() + timeout) == .success else { return }
+                guard sem.wait(timeout: deadline) == .success else { return }
                 defer { sem.signal() }
                 var a = NetProbe.sockaddrIn(ip)
                 var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
@@ -1154,7 +1230,7 @@ final class NetScanner: ObservableObject {
         }
         return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .utility).async {
-                _ = group.wait(timeout: .now() + timeout)
+                _ = group.wait(timeout: deadline)
                 cont.resume(returning: box.lock.withLock { box.names })
             }
         }
@@ -1233,12 +1309,17 @@ final class NetScanner: ObservableObject {
         func has(_ words: String...) -> Bool { words.contains { n.contains($0) } }
         func offers(_ types: String...) -> Bool { types.contains { services.contains($0) } }
         func made(_ prefixes: String...) -> Bool { prefixes.contains { v.hasPrefix($0) } }
-        if offers("_ipp._tcp", "_printer._tcp", "_scanner._tcp") || made("hp", "hewlett packard", "canon", "epson", "seiko epson", "brother", "xerox", "lexmark", "kyocera") { return .printer }
+        // Duidelijk een computer: dat gaat voor een gedeelde printer of een maker die ook printers maakt
+        let m = (model ?? "").lowercased()
+        if m.hasPrefix("mac") || m.hasPrefix("imac") || has("macbook", "imac", "desktop-", "laptop") || n.split(separator: " ").contains(where: { $0.hasSuffix("-pc") }) { return .computer }
+        let prints = offers("_ipp._tcp", "_printer._tcp", "_scanner._tcp")
+        if !prints, made("hp", "hewlett packard"), offers("_rfb._tcp", "_ssh._tcp", "_sftp-ssh._tcp", "_workstation._tcp") { return .computer }
+        if prints || made("hp", "hewlett packard", "canon", "epson", "seiko epson", "brother", "xerox", "lexmark", "kyocera") { return .printer }
         if has("xbox", "playstation", "nintendo") || made("nintendo") { return .console }
         if has("iphone", "ipad", "galaxy", "pixel", "android", "phone") { return .phone }
         if has("mac", "laptop", "desktop", "thinkpad", "-pc", "windows") { return .computer }
         if has("homepod", "audioaccessory", "sonos", "speaker", "echo", "nest mini", "home mini", "soundbar", "zoneplayer") || made("sonos", "bose") { return .speaker }
-        if has("appletv", "apple tv", "tv", "chromecast", "roku", "bravia", "fire", "mediarenderer") || offers("_googlecast._tcp") || made("roku") { return .tv }
+        if has("appletv", "apple tv", "tv", "chromecast", "roku", "bravia", "fire tv", "firetv", "fire-tv", "firestick", "mediarenderer") || m.hasPrefix("aft") || offers("_googlecast._tcp") || made("roku") { return .tv }
         if offers("_sonos._tcp", "_spotify-connect._tcp", "_raop._tcp") { return .speaker }
         if has("internetgatewaydevice", "router", "access point") { return .router }
         if offers("_hap._tcp", "_hap._udp", "_homekit._tcp", "_matter._tcp", "_meshcop._udp") || has("hue", "plug", "bulb", "thermostat", "camera", "doorbell", "esp", "bridge")
@@ -1457,12 +1538,42 @@ final class NetScanner: ObservableObject {
         precondition(InternetStats.verdict(wired: true, rssi: nil, snr: nil, router: PingStats([], sent: 10), internet: PingStats([], sent: 10), dnsMs: nil, internetCheck: true).text.hasPrefix("No answer"), "niets")
         precondition(InternetStats.verdict(wired: true, rssi: nil, snr: nil, router: good, internet: nil, dnsMs: nil, internetCheck: false).ok == true, "internet uit")
         precondition(InternetStats.verdict(wired: true, rssi: nil, snr: nil, router: good, internet: net, dnsMs: 400, internetCheck: true).text.contains("DNS"), "trage dns")
+        let noDNS = InternetStats.verdict(wired: true, rssi: nil, snr: nil, router: good, internet: net, dnsMs: nil, internetCheck: true, dnsFailed: true)
+        precondition(noDNS.ok == false && noDNS.text.contains("(DNS) fail"), "dns weg")
+        let typo = InternetStats.verdict(wired: true, rssi: nil, snr: nil, router: good, internet: nil, dnsMs: 9, internetCheck: true, unknownHost: "nope.example")
+        precondition(typo.ok == false && typo.text.contains("nope.example"), "onbekende meetserver")
         let tr = InternetStats.parseTrace("fl=1\nip=203.0.113.7\nloc=NL\ncolo=AMS\n")
         precondition(tr?.ip == "203.0.113.7" && tr?.place != nil && InternetStats.parseTrace("nothing") == nil, "trace")
         let holder = { (h: String) in InternetStats.parseHolder(Data(#"{"data":{"asns":[{"asn":1,"holder":"\#(h)"}]}}"#.utf8)) }
         precondition(holder("GTT-BACKBONE GTT Communications Inc.") == "GTT Communications Inc." && holder("KPN KPN B.V.") == "KPN B.V."
-                     && holder("Ziggo") == "Ziggo" && InternetStats.parseHolder(Data("{}".utf8)) == nil, "provider")
+                     && holder("Ziggo") == "Ziggo" && holder("GOOGLE - Google LLC") == "Google LLC"
+                     && holder("COMCAST-7922 - Comcast Cable Communications, LLC") == "Comcast Cable Communications, LLC" && InternetStats.parseHolder(Data("{}".utf8)) == nil, "provider")
         SpeedMath.selfTest(); SpeedCurve.selfTest()
+        // Soort: computers van een printermaker of met een gedeelde printer, en "fire" alleen als het om Fire TV gaat
+        func kind(_ name: String, _ vendor: String, _ services: Set<String> = [], _ model: String? = nil) -> DeviceKind {
+            guess(name: name, vendor: vendor, services: services, model: model, isRouter: false, isMe: false, privateMAC: false)
+        }
+        precondition(kind("DESKTOP-ABC", "HP") == .computer && kind("Alex's MacBook Pro", "Apple", ["_ipp._tcp", "_smb._tcp"], "Mac15,3") == .computer
+                     && kind("Unknown", "HP", ["_ssh._tcp"]) == .computer, "computer, geen printer")
+        precondition(kind("NPI12AB", "HP", ["_ipp._tcp", "_smb._tcp"]) == .printer && kind("NPI12AB", "HP") == .printer && kind("HP-PCL6", "HP", ["_ipp._tcp"]) == .printer, "hp-printer")
+        precondition(kind("Office-Firewall", "–") != .tv && kind("Fire TV", "Amazon") == .tv && kind("Bedroom", "Amazon", [], "AFTMM") == .tv, "fire")
+        // Sorteren: gelijke waarden op IP, in beide richtingen; zonder waarde onderaan
+        let same = (1...4).map { i in var d = NetDevice(id: "\(i)", ip: UInt32(i)); d.vendor = "Acme"; d.ms = i == 2 ? nil : Double(i); return d }
+        precondition([true, false].allSatisfy { up in same.reversed().sorted { NetColumn.vendor.before($0, $1, ascending: up) }.map(\.ip) == [1, 2, 3, 4] }, "sorteren gelijk")
+        precondition(same.sorted { NetColumn.ms.before($0, $1, ascending: false) }.map(\.ip) == [4, 3, 1, 2], "sorteren zonder waarde")
+        // Netwerk herkennen: verbinding onder een VPN, eigen adressen, router-MAC
+        let services: [String: [String: Any]] = ["A": ["InterfaceName": "utun4", "Router": "10.8.0.1"], "B": ["InterfaceName": "en8", "Router": "192.168.1.1"],
+                                                 "C": ["InterfaceName": "en0", "Router": "192.168.1.1"], "D": ["InterfaceName": "en5"]]
+        precondition(NetInfo.physical(services, order: ["A", "D", "C", "B"])?["InterfaceName"] as? String == "en0"
+                     && NetInfo.physical(services, order: [])?["InterfaceName"] as? String == "en8" && NetInfo.physical(["A": services["A"]!], order: ["A"]) == nil, "onder de vpn")
+        let home = NetInfo(iface: "en0", ip: ip, mask: 0xFFFF_FF00, mac: nil, router: parseIP("192.168.1.1"), routerMAC: "aa", own: [ip, ip + 1])
+        precondition(home.hosts.count == 252 && !home.hosts.contains(ip + 1), "eigen tweede adres")
+        precondition(home.isSame(net: home.networkKey, router: nil) && home.isSame(net: home.networkKey, router: "aa") && !home.isSame(net: home.networkKey, router: "bb")
+                     && !home.isSame(net: nil, router: "aa"), "zelfde netwerk")
+        // Pingen: alles beantwoord = meteen klaar, en de wachttijd per keer
+        precondition(NetProbe.pollMs(0, until: 1) == 1 && NetProbe.pollMs(0, until: 2_000_001) == 3 && NetProbe.pollMs(0, until: 9_000_000_000) == 100 && NetProbe.pollMs(5, until: 5) == 0, "wachttijd")
+        let t0 = NetProbe.now(), echo = NetProbe.ping([0x7F00_0001], rounds: 1, every: 0, linger: 2)
+        precondition(echo.rtt.isEmpty || NetProbe.ms(since: t0) < 1900, "ping stopt niet zodra alles binnen is")
         // Opslag: oude bestanden (zonder nieuwe velden) blijven leesbaar
         let old = Data(#"{"created":"2025-01-01T00:00:00Z","devices":{"B8:27:EB:01:02:03":{"name":"pi","first":"2025-01-01T00:00:00Z","last":"2025-01-02T00:00:00Z"}}}"#.utf8)
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
@@ -1480,6 +1591,8 @@ struct NetDeviceStore: Codable {
         var name: String?        // laatst gevonden naam
         var custom: String?      // eigen naam ("Rename…")
         var ip: String?, net: String?
+        var routerMAC: String?   // router van dat netwerk (nil = oude opslag of onbekend)
+        var isNew: Bool?         // voor het eerst gezien op een netwerk dat we al kenden
         var first: Date, last: Date
     }
     var created = Date()

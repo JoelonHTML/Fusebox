@@ -148,7 +148,8 @@ private struct InternetCard: View {
     /// Snel oordeel uit de eerste tien pings. Op mobiele data is er geen router om te meten: dan alleen het internet.
     private func quick(_ c: NetConnection) -> (text: String, ok: Bool?) {
         let v = InternetStats.verdict(wired: c.kind != "Wi-Fi", rssi: nil, snr: nil, router: stats.router, internet: stats.internet,
-                                      dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty)
+                                      dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty,
+                                      dnsFailed: stats.dnsFailed, unknownHost: stats.unknownHost)
         guard c.kind == NetConnection.mobile else { return v }
         guard !pingHost.isEmpty else { return (L("The internet check is off in Settings"), nil) }
         return InternetStats.mobileVerdict(stats.internet) ?? v
@@ -168,7 +169,7 @@ private struct InternetCard: View {
             if !mobile { KV(.router, c.router == nil ? "–" : statsText(stats.router)) }
             if !pingHost.isEmpty {
                 KV(.internet, statsText(stats.internet) + (stats.internetViaTCP ? " (TCP)" : ""))
-                KV(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? "–")
+                KV(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? (stats.dnsFailed ? L("no answer") : "–"))
             }
             HStack(spacing: 8) {
                 Button { stats.start() } label: { NetPill(title: stats.testing ? L("Testing…") : L("Test again"), icon: "arrow.clockwise") }

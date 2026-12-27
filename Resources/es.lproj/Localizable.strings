@@ -1832,7 +1832,6 @@
 "1 peak %@" = "1 pico %@";
 "95%% of the time below %@" = "95%% del tiempo por debajo de %@";
 "A VPN is on: all numbers go through it" = "Hay una VPN activa: todas las cifras pasan por ella";
-"About one ping per second while the Network page was open. A lost reply repeats the value before it." = "Aproximadamente un ping por segundo mientras la página Red estaba abierta. Una respuesta perdida repite el valor anterior.";
 "Average of that minute" = "Media de ese minuto";
 "Band" = "Banda";
 "Battery worn: %@ of original capacity" = "Batería desgastada: %@ de la capacidad original";
@@ -1977,3 +1976,10 @@
 "The helper couldn't set the fans. macOS controls them now." = "El auxiliar no pudo controlar los ventiladores. Ahora los gestiona macOS.";
 "Not needed on this Mac" = "No hace falta en este Mac";
 "Couldn't be measured (no response from macOS): %@." = "No se pudo medir (macOS no responde): %@.";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates." = "Cada 10 segundos Fusebox hace una pequeña conexión a 1.1.1.1 para cronometrarla. No se envía nada sobre ti. Desactivado significa sin comprobación de internet; Fusebox sigue buscando actualizaciones.";
+"Off: no internet check" = "Desactivado: sin comprobación de internet";
+"Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself." = "Desactivado: sin comprobación de internet. Fusebox sigue buscando actualizaciones y se conecta cuando tú inicias una prueba.";
+"About one ping every two seconds while the Network page was open. A lost reply repeats the value before it." = "Aproximadamente un ping cada dos segundos mientras la página Red estaba abierta. Una respuesta perdida repite el valor anterior.";
+"The network changed during the test, so there is no result." = "La red cambió durante la prueba, así que no hay resultado.";
+"The test server refused the test or gave no usable answer. Try again later." = "El servidor de prueba rechazó la prueba o no dio una respuesta útil. Inténtalo más tarde.";
+"Can't find \"%@\", the server to measure to: check its name in Settings" = "No se encuentra \"%@\", el servidor con el que se mide: comprueba su nombre en Ajustes";

@@ -1832,7 +1832,6 @@
 "1 peak %@" = "1 piek %@";
 "95%% of the time below %@" = "95%% van de tijd onder %@";
 "A VPN is on: all numbers go through it" = "Er staat een vpn aan: alle cijfers lopen daardoorheen";
-"About one ping per second while the Network page was open. A lost reply repeats the value before it." = "Ongeveer één ping per seconde zolang de Netwerk-pagina open was. Een gemist antwoord herhaalt de waarde ervoor.";
 "Average of that minute" = "Gemiddelde van die minuut";
 "Band" = "Band";
 "Battery worn: %@ of original capacity" = "Accu versleten: %@ van de oorspronkelijke capaciteit";
@@ -1977,3 +1976,10 @@
 "The helper couldn't set the fans. macOS controls them now." = "De helper kon de ventilatoren niet instellen. macOS regelt ze nu.";
 "Not needed on this Mac" = "Niet nodig op deze Mac";
 "Couldn't be measured (no response from macOS): %@." = "Kon niet gemeten worden (geen antwoord van macOS): %@.";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates." = "Elke 10 seconden maakt Fusebox één piepkleine verbinding met 1.1.1.1 om de tijd te meten. Er wordt niets over jou verstuurd. Uit betekent geen internetcontrole; Fusebox kijkt nog wel of er een update is.";
+"Off: no internet check" = "Uit: geen internetcontrole";
+"Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself." = "Uit: geen internetcontrole. Fusebox kijkt nog wel of er een update is, en maakt verbinding als je zelf een test start.";
+"About one ping every two seconds while the Network page was open. A lost reply repeats the value before it." = "Ongeveer één ping per twee seconden zolang de Netwerk-pagina open was. Een gemist antwoord herhaalt de waarde ervoor.";
+"The network changed during the test, so there is no result." = "Het netwerk veranderde tijdens de test, dus er is geen uitslag.";
+"The test server refused the test or gave no usable answer. Try again later." = "De testserver weigerde de test of gaf geen bruikbaar antwoord. Probeer het later opnieuw.";
+"Can't find \"%@\", the server to measure to: check its name in Settings" = "Kan \"%@\" niet vinden, de server waarnaar gemeten wordt: controleer de naam in Instellingen";
