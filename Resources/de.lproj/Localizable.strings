@@ -420,7 +420,6 @@
 "Earbuds" = "Ohrhörer";
 "Energy" = "Energie";
 "Esc cancels, ⌫ turns it off. Use ⌘, ⌥ or ⌃." = "Esc bricht ab, ⌫ schaltet aus. Nutze ⌘, ⌥ oder ⌃.";
-"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all." = "Alle 10 Sekunden baut Fusebox eine winzige Verbindung zu 1.1.1.1 auf, um die Zeit zu messen. Nichts über dich wird gesendet. Aus heißt: überhaupt keine Internetverbindungen.";
 "Every process is listed." = "Jeder Prozess wird aufgeführt.";
 "Everything is back to default" = "Alles ist wieder auf Standard";
 "Everything stays on your Mac." = "Alles bleibt auf deinem Mac.";
@@ -772,8 +771,6 @@
 "Number changes" = "Zahlenwechsel";
 "OK" = "OK";
 "Off" = "Aus";
-"Off: Fusebox makes no internet connections" = "Aus: Fusebox baut keine Internetverbindungen auf";
-"Off: Fusebox makes no internet connections at all." = "Aus: Fusebox baut überhaupt keine Internetverbindungen auf.";
 "Off: Fusebox only looks for devices on your network when you press Scan." = "Aus: Fusebox sucht nur Geräte in deinem Netzwerk, wenn du „Scan“ drückst.";
 "Offered profiles" = "Angebotene Profile";
 "Offers" = "Bietet";
@@ -1839,7 +1836,6 @@
 "1 peak %@" = "1 Spitze %@";
 "95%% of the time below %@" = "95%% der Zeit unter %@";
 "A VPN is on: all numbers go through it" = "Ein VPN ist aktiv: alle Werte laufen darüber";
-"About one ping per second while the Network page was open. A lost reply repeats the value before it." = "Etwa ein Ping pro Sekunde, solange die Netzwerk-Seite offen war. Eine verlorene Antwort wiederholt den Wert davor.";
 "Average of that minute" = "Durchschnitt dieser Minute";
 "Band" = "Band";
 "Battery worn: %@ of original capacity" = "Akku verschlissen: %@ der ursprünglichen Kapazität";
@@ -1949,3 +1945,10 @@
 "The download stalled halfway, so there is no honest result. Nothing was saved; try again." = "Der Download blieb mittendrin stehen, daher gibt es kein ehrliches Ergebnis. Nichts wurde gespeichert; versuche es erneut.";
 "%@ · %@ · %lld connections" = "%@ · %@ · %lld Verbindungen";
 "Quick takes about 10 seconds and is accurate for most lines. Full takes 20 to 30 seconds, uses more connections and suits fast or unsteady lines better." = "Schnell dauert etwa 10 Sekunden und ist für die meisten Leitungen genau. Vollständig dauert 20 bis 30 Sekunden, nutzt mehr Verbindungen und passt besser zu schnellen oder unruhigen Leitungen.";
+"Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates." = "Alle 10 Sekunden baut Fusebox eine winzige Verbindung zu 1.1.1.1 auf, um die Zeit zu messen. Nichts über dich wird gesendet. Aus heißt: keine Internetprüfung; Fusebox sucht weiterhin nach Updates.";
+"Off: no internet check" = "Aus: keine Internetprüfung";
+"Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself." = "Aus: keine Internetprüfung. Fusebox sucht weiterhin nach Updates und verbindet sich, wenn du selbst einen Test startest.";
+"About one ping every two seconds while the Network page was open. A lost reply repeats the value before it." = "Etwa ein Ping alle zwei Sekunden, solange die Netzwerk-Seite offen war. Eine verlorene Antwort wiederholt den Wert davor.";
+"The network changed during the test, so there is no result." = "Das Netzwerk hat sich während des Tests geändert, daher gibt es kein Ergebnis.";
+"The test server refused the test or gave no usable answer. Try again later." = "Der Testserver hat den Test abgelehnt oder keine brauchbare Antwort gegeben. Versuche es später erneut.";
+"Can't find \"%@\", the server to measure to: check its name in Settings" = "\"%@\", der Server für die Messung, wurde nicht gefunden: Prüfe den Namen in den Einstellungen";

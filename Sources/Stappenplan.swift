@@ -437,7 +437,7 @@ private struct PrivacyStep: View {
         Section {
             Toggle(isOn: Binding(get: { !pingHost.isEmpty }, set: { pingHost = $0 ? "1.1.1.1" : "" })) {
                 Text("Measure internet response time")
-                Text("Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet connections at all.")
+                Text("Every 10 seconds Fusebox makes one tiny connection to 1.1.1.1 to time it. Nothing about you is sent. Off means no internet check; Fusebox still looks for updates.")
             }
         }
     }

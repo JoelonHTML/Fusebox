@@ -64,17 +64,24 @@ enum SpeedCurve {
     }
 
     /// Uitslag. `background`: Mbit/s dat vooraf al over de lijn ging (zelfde richting); alleen om te melden, want het kan net gestopt zijn. nil = de verbinding viel stil of er kwam niets.
-    static func result(_ s: [SpeedSample], upload: Bool, payload: Double, background: Double, busy: [Double]) -> SpeedDirection? {
-        guard let end = s.last?.t, let first = rate(s, rampEnd(s), end), first > 0 else { return nil }
+    static func result(_ s: [SpeedSample], upload: Bool, payload: Double, background: Double, busy: [Double], streams: Int = 0) -> SpeedDirection? {
+        guard let last = s.last, let first = rate(s, rampEnd(s), last.t) else { return nil }
+        let end = last.t
         // De kaart telt alles op de lijn. Klopt die niet met de app (ander verkeer, of een kaart die niet meetelt), dan geldt de app.
         var useNic = false
-        if upload, let n = rate(s, rampEnd(s), end, nic: true) { useNic = (0.75...1.2).contains(n * payload / first) }
+        if upload, let n = rate(s, rampEnd(s), end, nic: true), let nic = last.nic {
+            // Trage lijn: per verbinding biedt de app meteen zo'n 2 MB aan en staat dan lang stil. Past het verschil in die buffers, dan klopt de kaart.
+            let sent = Double(nic) * payload, app = Double(last.app)
+            useNic = first > 0 && (0.75...1.2).contains(n * payload / first)
+                || (0.02 * app...1.02 * app).contains(sent) && app - sent <= Double(streams) * 2_500_000
+        }
+        guard useNic || first > 0 else { return nil }
         let from = rampEnd(s, nic: useNic)
         let scale = useNic ? payload : 1
         guard let raw = rate(s, from, end, nic: useNic) else { return nil }
         let mbit = raw * scale
         // Stilgevallen: de laatste twee seconden nog geen twintigste van wat het was
-        guard mbit > 0.05, let tail = rate(s, max(from, end - 2), end), tail > first / 20 else { return nil }
+        guard mbit > 0.05, let tail = rate(s, max(from, end - 2), end, nic: useNic), tail > (useNic ? raw : first) / 20 else { return nil }
         let steps = rates(s, from: from, nic: useNic).map { $0 * scale }
         let seconds = zip(steps, steps.dropFirst()).map { ($0 + $1) / 2 }
         let during = rate(s, from, end, nic: true).map { max(0, $0 * payload - first) } ?? 0
@@ -103,6 +110,13 @@ enum SpeedCurve {
         precondition(abs(result(line(6, { _ in 100 }, nic: { _ in 0 }), upload: true, payload: 0.95, background: 0, busy: [])!.mbit - 100) < 0.1, "kaart doet niet mee")
         precondition(abs(result(line(6, { _ in 100 }, nic: { _ in 300 }), upload: true, payload: 0.95, background: 0, busy: [])!.mbit - 100) < 0.1, "ander verkeer")
         precondition(result(line(6, { $0 < 2 ? 50 : 0 }, nic: { $0 < 2 ? 50 : 0 }), upload: true, payload: 0.95, background: 0, busy: []) == nil, "stilgevallen is geen uitslag")
+        // Trage upload (1 Mbit/s): de app biedt in één keer 8 MB aan en staat dan stil; de kaart laat zien dat het gewoon doorloopt
+        let slow: [SpeedSample] = (0...80).map { (i: Int) -> SpeedSample in
+            SpeedSample(t: Double(i) / 10, app: i == 0 ? 0 : 8_400_000, nic: Int64(i) * 13_158)
+        }
+        precondition(abs((result(slow, upload: true, payload: 0.95, background: 0, busy: [], streams: 4)?.mbit ?? 0) - 1) < 0.05, "trage upload")
+        let dead = slow.map { SpeedSample(t: $0.t, app: $0.app, nic: min($0.nic!, 400_000)) }
+        precondition(result(dead, upload: true, payload: 0.95, background: 0, busy: [], streams: 4) == nil, "trage upload valt stil")
         precondition(result([SpeedSample(t: 0, app: 0, nic: nil)], upload: false, payload: 0.95, background: 0, busy: []) == nil && !isFlat([], within: 1), "leeg")
     }
 }
@@ -130,6 +144,8 @@ final class SpeedMeter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     var count: Int { lock.withLock { streams.count } }
     var finished: Bool { lock.withLock { stopped || alive == 0 || total >= cap } }
     var error: Error? { lock.withLock { lastError } }
+    /// Alle verbindingen vielen weg vóór het einde: wat er dan ligt is een halve meting.
+    var broken: Bool { lock.withLock { !stopped && alive == 0 && total < cap } }
 
     /// Eén stroom = één eigen sessie (eigen TCP-verbinding; HTTP/2 zou alles over één verbinding sturen).
     func add(_ server: Server) {
@@ -263,13 +279,13 @@ enum SpeedTest {
         let payload = SpeedCurve.payload(d.samples)
         guard let down = SpeedCurve.result(d.samples, upload: false, payload: payload, background: background(before?.down, after?.down), busy: d.busy) else { throw d.error ?? Stalled(upload: false) }
         let u = try await transfer(kind, block: SpeedMeter.block(), nic: nic, probe: probe, report: report)
-        guard let up = SpeedCurve.result(u.samples, upload: true, payload: payload, background: background(before?.up, after?.up), busy: u.busy) else { throw u.error ?? Stalled(upload: true) }
+        guard let up = SpeedCurve.result(u.samples, upload: true, payload: payload, background: background(before?.up, after?.up), busy: u.busy, streams: u.streams) else { throw u.error ?? Stalled(upload: true) }
         let jitter = zip(idle, idle.dropFirst()).map { abs($0 - $1) }
         return Outcome(down: down, up: up, ping: SpeedMath.median(idle), jitter: SpeedMath.mean(jitter))
     }
 
     private static func transfer(_ kind: SpeedKind, block: Data?, nic: NicCounter?, probe: SpeedProbe?,
-                                 report: @escaping @Sendable (Bool?, Double?, Double, Int) async -> Void) async throws -> (samples: [SpeedSample], busy: [Double], error: Error?) {
+                                 report: @escaping @Sendable (Bool?, Double?, Double, Int) async -> Void) async throws -> (samples: [SpeedSample], busy: [Double], streams: Int, error: Error?) {
         let upload = block != nil, meter = SpeedMeter(upload: block, cap: kind.cap)
         let clock = ContinuousClock(), start = clock.now
         func now() -> Double { let c = (clock.now - start).components; return Double(c.seconds) + Double(c.attoseconds) / 1e18 }
@@ -302,7 +318,8 @@ enum SpeedTest {
             }
             if meter.finished || t >= kind.maxSecs || (t >= kind.minSecs && t - lastAdd >= 2 && SpeedCurve.isFlat(samples, within: 0.03)) { break }
         }
+        if meter.broken { throw meter.error ?? Stalled(upload: upload) }
         pinger.cancel(); meter.shutdown()
-        return (samples, await pinger.value, meter.error)
+        return (samples, await pinger.value, meter.count, meter.error)
     }
 }

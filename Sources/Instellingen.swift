@@ -645,7 +645,7 @@ struct DataSettings: View {
                 Text("One short connection to this server every 10 s, port 443. Nothing else goes to the internet.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("Off: Fusebox makes no internet connections at all.").font(.caption).foregroundStyle(.secondary)
+                Text("Off: no internet check. Fusebox still looks for updates, and connects when you start a test yourself.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

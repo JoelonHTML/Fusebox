@@ -197,8 +197,8 @@ struct InternetCards: View {
                 .fixedSize(horizontal: false, vertical: true)   // even hoge kaarten
             }
         }
-        .onAppear { stats.start(); findIfAsked() }
-        .onDisappear { stats.stop() }
+        .onAppear { stats.start(); stats.watch(); findIfAsked() }
+        .onDisappear { stats.unwatch(); stats.stop() }
         .onChange(of: pingHost) { stats.start() }
         .onChange(of: findNow) { findIfAsked() }
     }
@@ -206,7 +206,7 @@ struct InternetCards: View {
     private func findIfAsked() {
         guard findNow else { return }
         findNow = false
-        stats.findProblem()
+        if !pingHost.isEmpty { stats.findProblem() }   // internetcontrole uit: niet uit zichzelf naar buiten; de knop blijft
     }
 
     private var blocks: Bool { theme.rowStyle == .blocks }
@@ -218,7 +218,7 @@ struct InternetCards: View {
     private var connection: some View {
         card(L("Connection"), icon: stats.conn?.vpn == true ? "lock.shield" : "network", index: 0, terms: NetTerm.connection, open: $detailsOpen) {
             Button { stats.start() } label: { Label(stats.testing ? L("Testing…") : L("Test again"), systemImage: "arrow.clockwise") }
-                .disabled(stats.testing || stats.conn == nil)
+                .disabled(stats.testing)
             Button { detailsOpen = true; stats.loadPublicIP() } label: { Label(L("Show public IP"), systemImage: "globe") }
                 .disabled(stats.publicIP != nil).help("Asks Cloudflare which address you appear as, and the public IP registry (RIPE) which provider that address belongs to")
             Divider()
@@ -252,7 +252,7 @@ struct InternetCards: View {
             kv(.router, statsText(stats.router))
             if !pingHost.isEmpty {
                 kv(.internet, statsText(stats.internet) + (stats.internetViaTCP ? " (TCP)" : ""))
-                kv(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? "–")
+                kv(.dnsLookup, stats.dnsMs.map { "\(msText($0)) ms" } ?? (stats.dnsFailed ? L("no answer") : "–"))
             } else {
                 kv(.internet, L("off (Settings)"))
             }
@@ -286,7 +286,8 @@ struct InternetCards: View {
         } else if stats.finding == nil && !stats.findBusy, stats.router != nil || stats.internet != nil {
             // De grondige controle (hieronder) vervangt het snelle oordeel: geen twee tegenstrijdige regels
             let v = InternetStats.verdict(wired: stats.conn?.kind != "Wi-Fi", rssi: stats.wifi?.rssi, snr: stats.wifi?.snr,
-                                          router: stats.router, internet: stats.internet, dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty)
+                                          router: stats.router, internet: stats.internet, dnsMs: stats.dnsMs, internetCheck: !pingHost.isEmpty,
+                                          dnsFailed: stats.dnsFailed, unknownHost: stats.unknownHost)
             status(icon(v.ok), v.ok == true ? L("All good") : v.text, ok: v.ok).help(v.text)
         }
     }
@@ -427,7 +428,7 @@ struct InternetCards: View {
                            ok: others == 0 ? true : others >= 3 ? false : nil)
                         .help("Networks on the same channel take turns sending and slow each other down. Weak ones barely matter.")
                 }
-                if band == 1, let q = n.quietest24, q != w.channel {
+                if band == 1, let q = n.quietest24(own: w.channel), q != w.channel {
                     Text("Quietest 2.4 GHz channel: \(q). Your router can switch to it.").foregroundStyle(theme.onRow(true))
                 }
                 Text("\(n.nets.count) Wi-Fi networks in range").foregroundStyle(theme.onRow(true)).padding(.top, 2)
@@ -457,8 +458,10 @@ struct InternetCards: View {
     /// Tests op de tegel: van dit netwerk, of alles ("Alle netwerken" in ⋯). Laatste 10.
     private var shown: [SpeedResult] {
         guard !allNets else { return Array(stats.history.prefix(10)) }
-        let here = NetInfo.current()?.networkKey
-        return Array(stats.history.filter { $0.place != nil && $0.place == here }.prefix(10))
+        let here = NetInfo.current()
+        return Array(stats.history.filter { r in
+            here?.isSame(net: r.place, router: r.routerMAC) ?? (r.place == nil && Calendar.current.isDateInToday(r.date))   // netwerk onbekend: in elk geval de test van net
+        }.prefix(10))
     }
 
     private var speed: some View {
@@ -588,7 +591,7 @@ struct InternetCards: View {
         p.nameFieldStringValue = "fusebox-network-report.pdf"
         p.allowedContentTypes = [.pdf]
         guard p.runModal() == .OK, let url = p.url else { return }
-        if !stats.report(internetCheck: !pingHost.isEmpty).writePDF(to: url) { reportNote = L("Creating the PDF failed") }
+        if !stats.report(internetCheck: !pingHost.isEmpty, history: shown).writePDF(to: url) { reportNote = L("Creating the PDF failed") }
     }
 
     // MARK: Bouwstenen
