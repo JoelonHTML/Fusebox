@@ -15,6 +15,10 @@ public sealed class DeviceStore
     public DateTime Created { get; private set; }
     public Dictionary<string, KnownDevice> Devices { get; } = [];
     readonly string? path;
+    bool damaged;   // the file could not be parsed: keep a copy before it is replaced
+
+    /// <summary>The file exists but could not be read now (locked, still in OneDrive). This store is empty and never saves, so the file stays as it is.</summary>
+    public bool LoadFailed { get; private init; }
 
     public DeviceStore(string? path = null, DateTime? created = null) { this.path = path; Created = created ?? DateTime.UtcNow; }
 
@@ -77,31 +81,32 @@ public sealed class DeviceStore
         return new JsonObject { ["created"] = Iso(Created), ["devices"] = devs }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
-    /// <summary>Tolerant: a broken file or entry gives an empty store / skips the entry.</summary>
+    /// <summary>Tolerant: a broken file or entry gives an empty store / skips the entry. A broken file is copied to .bak before the first save.</summary>
     public static DeviceStore FromJson(string json, string? path = null)
     {
         var s = new DeviceStore(path);
         try
         {
-            if (JsonNode.Parse(json) is not JsonObject root) return s;
-            if (Parse(root["created"]?.GetValue<string>()) is { } c) s.Created = c;
+            if (JsonNode.Parse(json) is not JsonObject root) { s.damaged = true; return s; }
+            if (Parse(Text(root, "created")) is { } c) s.Created = c;
             if (root["devices"] is JsonObject devs)
                 foreach (var (mac, v) in devs)
                 {
-                    if (NetAddress.ParseMac(mac) == null || v is not JsonObject o || Parse(o["first"]?.GetValue<string>()) is not { } first) continue;
-                    string? Str(string n) => o[n] is JsonValue jv && jv.TryGetValue<string>(out var t) ? t : null;
-                    s.Devices[mac.ToUpperInvariant()] = new KnownDevice(Str("name"), Str("custom"), Str("ip"), Str("net"), first, Parse(Str("last")) ?? first);
+                    if (NetAddress.ParseMac(mac) == null || v is not JsonObject o || Parse(Text(o, "first")) is not { } first) continue;
+                    s.Devices[mac.ToUpperInvariant()] = new KnownDevice(Text(o, "name"), Text(o, "custom"), Text(o, "ip"), Text(o, "net"), first, Parse(Text(o, "last")) ?? first);
                 }
         }
-        catch { }
+        catch { s.damaged = true; }
         return s;
     }
+
+    static string? Text(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<string>(out var t) ? t : null;
 
     public static DeviceStore Load(string? path = null)
     {
         path ??= DefaultPath;
         try { return File.Exists(path) ? FromJson(File.ReadAllText(path), path) : new DeviceStore(path); }
-        catch { return new DeviceStore(path); }
+        catch { return new DeviceStore(null) { LoadFailed = true }; }
     }
 
     void Save()
@@ -110,6 +115,8 @@ public sealed class DeviceStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (damaged && File.Exists(path)) File.Copy(path, path + ".bak", overwrite: true);   // fails = nothing is replaced
+            damaged = false;
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, ToJson());
             File.Move(tmp, path, overwrite: true);

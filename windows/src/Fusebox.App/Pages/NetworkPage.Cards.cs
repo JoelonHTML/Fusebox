@@ -71,7 +71,7 @@ public sealed partial class NetworkPage
         if (menu)   // ⋯ : the rare actions of the Connection card
         {
             miTest = new MenuFlyoutItem { Text = L("Test again") };
-            miTest.Click += (_, _) => StartQuality();
+            miTest.Click += (_, _) => { StartQuality(); _ = RefreshConnection(readWifi: true); };
             miIp = new MenuFlyoutItem { Text = L("Show public IP") };
             miIp.Click += (_, _) => { Prefs.Set("netConnDetails", true); ApplyOpen(cards[0]); if (extras == null) LoadExtras(); LoadPublicIp(); };
             var fly = new MenuFlyout();

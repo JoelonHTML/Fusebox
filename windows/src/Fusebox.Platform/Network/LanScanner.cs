@@ -62,6 +62,10 @@ public static class LanScanner
             s.Blocked = blocked || (arp.Count == 0 && rtt.Keys.Any(local.Contains));
         }
         changed();
+        // Windows remembers a device for a while after it left. The ones that ignored the ping are asked directly, next to the name lookups.
+        List<ArpTable.Entry> unsure;
+        lock (rtt) unsure = arp.Where(e => e.Unsure && local.Contains(e.Ip) && !rtt.ContainsKey(e.Ip)).ToList();
+        var gone = Gone(unsure, ct);
 
         // 1b. outside our subnet there is no ARP: knock on 80 and 443 (an answer or a refusal both mean "someone is there")
         List<uint> quiet;
@@ -114,6 +118,19 @@ public static class LanScanner
 
         // 4. let the mDNS services trickle in until 7.5 s, then done
         await bonjour;
+        var left = await gone;
+        lock (s.Gate) foreach (var ip in left) if (!s.Answered(ip)) s.Found.Remove(ip);
+    }
+
+    /// <summary>The addresses nobody answers for any more. Each question blocks up to 3 s, so on threads of their own.</summary>
+    static async Task<List<uint>> Gone(List<ArpTable.Entry> unsure, CancellationToken ct)
+    {
+        var res = new List<uint>();
+        await Parallel.ForEachAsync(unsure, new ParallelOptions { MaxDegreeOfParallelism = 32, CancellationToken = ct }, async (e, t) =>
+        {
+            if (await Task.Factory.StartNew(() => ArpTable.Confirm(e), t, TaskCreationOptions.LongRunning, TaskScheduler.Default) == false) lock (res) res.Add(e.Ip);
+        });
+        return res;
     }
 
     /// <summary>Round 1 to all, round 2 only to the silent ones (1 s later). True = every send failed (nothing could leave the PC).</summary>

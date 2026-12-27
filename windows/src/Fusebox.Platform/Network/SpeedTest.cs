@@ -141,7 +141,7 @@ public static class SpeedTest
                             while ((n = await s.ReadAsync(buf, stop.Token)) > 0) Interlocked.Add(ref total, n);
                         }
                     }
-                    if (no == null) continue;
+                    if (no == null) { moved = false; continue; }   // a finished request: a later hiccup may switch servers again
                     error = no;
                 }
                 catch (Exception e)
@@ -206,10 +206,15 @@ public static class SpeedTest
         }
         return (samples, await pinger, error);
     }
-    /// <summary>Public IP, provider and place from Cloudflare's /meta (only after a click).</summary>
-    public static async Task<PublicIp?> MetaAsync(CancellationToken ct)
+
+    /// <summary>Public IP and country from Cloudflare's trace, provider from RIPEstat (public service of the IP registry, all continents), like the Mac. Only after a click.
+    /// (speed.cloudflare.com/meta also gave the provider, but refuses other sites since late 2026.)</summary>
+    public static async Task<PublicIp?> PublicIpAsync(CancellationToken ct)
     {
         using var c = NewClient(8);
-        return PublicIpParser.Parse(await c.GetStringAsync($"{Host}/meta", ct));
+        c.MaxResponseContentBufferSize = 200_000;
+        if (PublicIpParser.Trace(await c.GetStringAsync($"{Host}/cdn-cgi/trace", ct)) is not { } ip) return null;
+        try { return ip with { Isp = PublicIpParser.Holder(await c.GetStringAsync($"https://stat.ripe.net/data/prefix-overview/data.json?resource={Uri.EscapeDataString(ip.Ip)}&sourceapp=fusebox", ct)) }; }
+        catch when (!ct.IsCancellationRequested) { return ip; }   // the address alone is still useful
     }
 }

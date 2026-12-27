@@ -59,6 +59,10 @@ public sealed class ScanState
     public Dictionary<uint, ushort[]> Ports = [];
     public HashSet<uint> Checking = [];
     public bool ArpDone, Blocked, CustomRange, Scanning, IncludeMe = true;   // IncludeMe: false when a custom range does not contain our own address
+
+    /// <summary>The device itself replied to something (a name from the router's DNS doesn't count). Call inside <see cref="Gate"/>.</summary>
+    public bool Answered(uint ip) => Found.TryGetValue(ip, out var f) && f.Ms != null || Bonjour.ContainsKey(ip) || Upnp.ContainsKey(ip)
+        || Names.TryGetValue(ip, out var n) && n.Keys.Any(k => k != "DNS");
 }
 
 public static class NetDevices

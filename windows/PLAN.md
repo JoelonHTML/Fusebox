@@ -81,7 +81,7 @@ Beheerdersrechten: de app draait altijd als gewone gebruiker. Voor de paar dinge
 |---|---|
 | LAN-scan | Eigen subnet uit `GetAdaptersAddresses`; per IP `SendARP` (geeft MAC, geen beheerder nodig) + `IcmpSendEcho2` (ms), ARP-cache via `GetIpNetTable2`. Namen: reverse DNS, NetBIOS, mDNS (`DnsServiceBrowse`). Maker: hergebruik `Resources/oui.tsv` (wordt bij het bouwen gekopieerd, niet gewijzigd). |
 | Elk IP-bereik scannen, zoeken | Zelfde logica als Mac, gedeelde unit-tests. |
-| Snelheidstest | Zelfde Cloudflare-endpoints als de Mac (`speed.cloudflare.com/__down`, `__up`, `/meta`), alleen op verzoek. |
+| Snelheidstest | Zelfde Cloudflare-endpoints als de Mac (`speed.cloudflare.com/__down`, `__up`), alleen op verzoek. |
 | Vind het probleem | Gateway uit `GetIpForwardTable2` → ping; DNS-tijd met `DnsQueryEx` (cache omzeilen); internet-latency; wifi via WLAN API (`WlanQueryInterface`, `WlanGetNetworkBssList`: signaal, kanaal, band, linksnelheid). |
 | Wifi-naam | **Windows 11 24H2+ vraagt locatietoestemming** voordat een app de wifinaam/BSSID mag lezen. Zonder toestemming tonen we signaal maar geen naam, met een knop naar `ms-settings:privacy-location`. |
 

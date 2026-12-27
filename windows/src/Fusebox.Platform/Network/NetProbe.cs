@@ -10,7 +10,7 @@ namespace Fusebox.Platform.Network;
 
 /// <summary>Our own connection: the adapter that carries the default route.</summary>
 public sealed record LocalNet(string Name, string Description, bool IsWifi, uint Ip, int Prefix, uint? Gateway, string[] Dns, byte[]? Mac,
-    int IfIndex = 0, string Id = "", string[]? Ipv6 = null, bool Ipv6Router = false)
+    int IfIndex = 0, string Id = "", string[]? Ipv6 = null, bool Ipv6Router = false, long Speed = 0)
 {
     public bool Wired => !IsWifi;
     /// <summary>Global IPv6 addresses (2000::/3).</summary>
@@ -44,7 +44,7 @@ public static class NetProbe
                 var v6Router = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetworkV6);
                 int ifIndex = 0;
                 try { ifIndex = props.GetIPv4Properties()?.Index ?? 0; } catch { }
-                var net = new LocalNet(nic.Name, nic.Description, nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211, ToUint(uni.Address), uni.PrefixLength, gw, dns, nic.GetPhysicalAddress().GetAddressBytes(), ifIndex, nic.Id, v6, v6Router);
+                var net = new LocalNet(nic.Name, nic.Description, nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211, ToUint(uni.Address), uni.PrefixLength, gw, dns, nic.GetPhysicalAddress().GetAddressBytes(), ifIndex, nic.Id, v6, v6Router, nic.Speed);
                 list.Add((net, Virtual.Any(text.Contains)));
             }
         }
@@ -75,16 +75,20 @@ public static class NetProbe
         catch { return null; }
     }
 
-    public static async Task<PingStats> PingSeries(IPAddress ip, int count, int everyMs, CancellationToken ct = default)
+    public static Task<PingStats> PingSeries(IPAddress ip, int count, int everyMs, CancellationToken ct = default) =>
+        Series(count, everyMs, () => PingOnce(ip, 1000, ct), ct);
+
+    /// <summary>Starts a probe every <paramref name="everyMs"/> without waiting for the one before it, so a silent host doesn't stretch the test. Replies stay in send order (jitter).</summary>
+    public static async Task<PingStats> Series(int count, int everyMs, Func<Task<double?>> probe, CancellationToken ct = default)
     {
-        var rtts = new List<double>();
+        var sent = new List<Task<double?>>(count);
         for (int i = 0; i < count; i++)
         {
-            var t = PingOnce(ip, 1000, ct);
-            if (await t is { } ms) rtts.Add(ms);
+            sent.Add(probe());
             if (i < count - 1) await Task.Delay(everyMs, ct);
         }
-        return PingStats.From(rtts, count);
+        var replies = await Task.WhenAll(sent);
+        return PingStats.From(replies.Where(r => r != null).Select(r => r!.Value).ToList(), count);
     }
 
     /// <summary>Connect time in ms if the TCP port accepts the connection (refused counts as "host is there" only for the caller to decide: null here).</summary>
@@ -112,7 +116,7 @@ public static class NetProbe
         return (open, res.Min());
     }
 
-    static async Task<T?> WithTimeout<T>(Task<T> t, int ms, CancellationToken ct)
+    internal static async Task<T?> WithTimeout<T>(Task<T> t, int ms, CancellationToken ct)
     {
         var done = await Task.WhenAny(t, Task.Delay(ms, ct));
         if (done != t) { _ = t.ContinueWith(x => _ = x.Exception, TaskContinuationOptions.OnlyOnFaulted); return default; }
@@ -155,6 +159,32 @@ public static class NetProbe
             catch { return null; }
         }));
         return SpeedMath.Median(res.Where(r => r != null).Select(r => r!.Value).ToList());
+    }
+}
+
+/// <summary>One lookup of an ordinary name that skips Windows' own DNS cache, so the DNS server itself has to answer.</summary>
+public static unsafe partial class DnsLookup
+{
+    [LibraryImport("dnsapi.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int DnsQuery_W(string name, ushort type, uint options, nint extra, out nint records, nint reserved);
+
+    [LibraryImport("dnsapi.dll")]
+    private static partial void DnsFree(nint data, int freeType);
+
+    const ushort TypeA = 1;
+    const uint BypassCache = 0x8;
+    const int FreeRecordList = 1, NameError = 9003, NoRecords = 9501;
+
+    /// <summary>Answer time in ms ("doesn't exist" is an answer too); null = no answer within 3 s or an error.</summary>
+    public static Task<double?> Ms(string name, CancellationToken ct = default) => NetProbe.WithTimeout(Task.Run(() => Query(name), CancellationToken.None), 3000, ct);
+
+    static double? Query(string name)
+    {
+        var sw = Stopwatch.StartNew();
+        int status = DnsQuery_W(name, TypeA, BypassCache, 0, out var records, 0);
+        double ms = sw.Elapsed.TotalMilliseconds;
+        if (records != 0) DnsFree(records, FreeRecordList);
+        return status is 0 or NameError or NoRecords ? ms : null;
     }
 }
 

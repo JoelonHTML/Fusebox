@@ -104,3 +104,4 @@
 "The speed test servers are limiting tests from your connection right now. Try again in %lld min." = "Los servidores de prueba están limitando ahora las pruebas desde tu conexión. Inténtalo de nuevo en %lld min.";
 "The speed test servers didn't accept the test (error %lld). Try again later." = "Los servidores de prueba rechazaron la prueba (error %lld). Inténtalo más tarde.";
 "No connection to the speed test servers. Check your internet connection and try again." = "Sin conexión con los servidores de prueba. Comprueba tu conexión a internet e inténtalo de nuevo.";
+"%@ can't be found, so the internet isn't checked → correct the address in Settings" = "No se encuentra %@, así que no se comprueba internet → corrige la dirección en Configuración";
