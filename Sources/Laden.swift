@@ -140,18 +140,16 @@ struct ChargeSettings: View {
                 Text("Keeps the battery healthier when you're mostly plugged in. Needs the Fusebox helper (admin password once).")
             }
             .disabled(key == "none" || ChargeController.supported == false)
-            LabeledContent("Stop charging at") {
+            if on { LabeledContent("Stop charging at") {
                 HStack {
                     Slider(value: Binding(get: { Double(limit) }, set: { limit = Int($0.rounded()) }), in: 50...100, step: 5).frame(width: 200)
                     Text("\(limit)%").monospacedDigit().frame(width: 44, alignment: .trailing)
                 }
             }
-            .disabled(!on)
             Toggle(isOn: $heat) {
                 Text("Pause charging when the battery is hot")
                 Text("From 40 °C until it has cooled to 37 °C.")
-            }
-            .disabled(!on)
+            } }
         } header: {
             Text("Charge limit")
         } footer: {
@@ -164,9 +162,9 @@ struct ChargeSettings: View {
                 } else if on && ChargeController.refused {
                     Text("Fusebox couldn't hold the charge on this Mac.").foregroundStyle(.orange)
                 }
-                Text("Charging starts again \(Int(ChargeLimit.band))% below the limit. When Fusebox quits or you turn this off, charging goes back to normal.")
-                    .foregroundStyle(.secondary)
-                if let b = s.battery {
+                if on { Text("Charging starts again \(Int(ChargeLimit.band))% below the limit. When Fusebox quits or you turn this off, charging goes back to normal.")
+                    .foregroundStyle(.secondary) }
+                if on, let b = s.battery {
                     Text(L("Now \(pct(b))") + (s.batteryTemp.map { " · \(Int($0.rounded())) °C" } ?? "")
                          + (ChargeController.held == .limit ? L(" · holding") : ChargeController.held == .hot ? L(" · paused (warm)") : ""))
                         .monospacedDigit().foregroundStyle(.secondary)
@@ -174,12 +172,12 @@ struct ChargeSettings: View {
             }
             .font(.caption)
         }
-        HelperSection()
             .task {
                 guard FanHelper.installed else { return }
                 let reply = await Task.detached { FanHelper.send("status") }.value
                 key = reply.flatMap { FanHelper.field($0, "charge") }
                 if key == "none" { ChargeController.supported = false } else if key != nil { ChargeController.supported = true }
             }
+        if on || FanHelper.installed { HelperSection() }   // uit maar wel geïnstalleerd: verwijderen moet kunnen
     }
 }

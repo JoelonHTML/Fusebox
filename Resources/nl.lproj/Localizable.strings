@@ -624,7 +624,6 @@
 "Liquid or dirt detected in this port. Unplug and let it dry." = "Vocht of vuil gevonden in deze poort. Haal de stekker eruit en laat hem drogen.";
 "List empty ports" = "Toon lege poorten";
 "Live" = "Live";
-"Live page" = "Live-pagina";
 "Living Room" = "Woonkamer";
 "Load" = "Belasting";
 "Load average (1 · 5 · 15 min)" = "Gemiddelde belasting (1 · 5 · 15 min)";
@@ -788,7 +787,6 @@
 "Open Fusebox" = "Open Fusebox";
 "Open Login Items" = "Open Inlogonderdelen";
 "Open Settings" = "Open Instellingen";
-"Open Settings › About to install it." = "Open Instellingen › Info om het te installeren.";
 "Open Storage" = "Open Opslag";
 "Open at login" = "Open bij inloggen";
 "Open installed version" = "Open geïnstalleerde versie";
@@ -858,7 +856,6 @@
 "Processor (CPU)" = "Processor (CPU)";
 "Processor busy" = "Processor druk";
 "Processor temperature" = "Processortemperatuur";
-"Profile" = "Profiel";
 "Profile %@ is on" = "Profiel %@ staat aan";
 "Profiles" = "Profielen";
 "Provider" = "Provider";
@@ -1784,7 +1781,6 @@
 "Looking for screens…" = "Schermen zoeken…";
 "More settings…" = "Meer instellingen…";
 "Screens" = "Schermen";
-"Turn brightness on to see your screens." = "Zet helderheid aan om je schermen te zien.";
 "The sliders take the colour and font of your Fusebox theme." = "De schuifjes krijgen de kleur en het lettertype van je Fusebox-thema.";
 "Looks like a standard macOS menu, like Control Centre." = "Ziet eruit als een gewoon macOS-menu, zoals het Bedieningspaneel.";
 "%@: cable to %@." = "%1$@: kabel naar %2$@.";
@@ -2099,10 +2095,7 @@
 "Video or music: one full slide is" = "Video of muziek: één keer helemaal schuiven is";
 "Like dragging the bar under a YouTube video. Right or up goes forward, left or down goes back." = "Alsof je het balkje onder een YouTube-video versleept. Naar rechts of omhoog gaat vooruit, naar links of omlaag gaat terug.";
 "Edge width" = "Breedte van de rand";
-"Edges also work without a key" = "Randen werken ook zonder toets";
 "Just slide along the edge, without holding anything." = "Gewoon langs de rand schuiven, zonder iets vast te houden.";
-"Which edges" = "Welke randen";
-"Without a key" = "Zonder toets";
 "It only counts if your finger lands on the edge and then slides along it. Dragging something to the edge, clicking and typing are left alone." = "Het telt alleen als je vinger op de rand neerkomt en daarna langs die rand schuift. Iets naar de rand slepen, klikken en typen blijven gewoon werken.";
 "Press the trackpad in without lifting your finger. Works for video too, unless that edge is set to Absolute." = "Druk het trackpad in zonder je vinger op te tillen. Werkt ook bij video, behalve als die rand op Absoluut staat.";
 "Screenshot" = "Schermafbeelding";
@@ -2131,3 +2124,15 @@
 "Without a key: %@ mm" = "Zonder toets: %@ mm";
 "Add a drawing…" = "Tekening toevoegen…";
 "Something else in mind? Add “My drawing” and draw it three times." = "Iets anders bedacht? Voeg ‘Mijn tekening’ toe en teken het drie keer.";
+"About and updates" = "Over en updates";
+"Edge" = "Rand";
+"Extra features" = "Extra functies";
+"General" = "Algemeen";
+"More options" = "Meer opties";
+"Open Settings › About and updates to install it." = "Open Instellingen › Over en updates om het te installeren.";
+"Or click one in the picture." = "Of klik er een aan in het plaatje.";
+"What it does" = "Wat hij doet";
+"What you see" = "Wat je ziet";
+"Width of all edges" = "Breedte van alle randen";
+"Width without a key" = "Breedte zonder toets";
+"Works without a key too" = "Werkt ook zonder toets";

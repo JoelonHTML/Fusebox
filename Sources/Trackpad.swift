@@ -119,7 +119,20 @@ enum PadSizes {
     static func depth(_ raw: String, aspect: Double) -> [PadZone: Double] {
         list(raw).reduce(into: [:]) { $0[$1.key] = min(0.45, $1.value / 100 * ($1.key == .top || $1.key == .bottom ? aspect : 1)) }
     }
+    /// Eén rand op `percent` van de breedte. De andere randen houden de maat die ze hadden.
+    static func setting(_ z: PadZone, _ percent: Double, common: Double, own: String, aspect: Double) -> String {
+        var l = all(common: common, own: own, aspect: aspect)
+        l[z] = min(range.upperBound, max(range.lowerBound, percent))
+        return raw(l)
+    }
+    /// De maat van elke rand in procenten van de breedte, ook als hij de algemene maat volgt.
+    static func all(common: Double, own: String, aspect: Double) -> [PadZone: Double] {
+        let p = PadGesture.Parts(width: common / 100, depth: depth(own, aspect: aspect))
+        return zones.reduce(into: [:]) { $0[$1] = p.size($1, aspect: aspect) * 100 / ($1 == .left || $1 == .right ? 1 : aspect) }
+    }
     static func selfTest() {
+        let before = all(common: 10, own: "", aspect: 1.6), after = list(setting(.top, 50, common: 10, own: "", aspect: 1.6))
+        precondition(after[.top] == 30 && [.left, .right, .bottom].allSatisfy { abs(after[$0]! - before[$0]!) < 0.06 }, "één rand anders, de rest blijft")
         precondition(list("") == [:] && list("1,2,3") == [:] && list("nan,inf,-4,x") == [:], "onzin = algemene maat")
         precondition(list(raw([.left: 7.5, .top: 12])) == [.left: 7.5, .top: 12] && list("0,99,0,0") == [.right: 30], "heen en terug, binnen bereik")
         var g = PadGesture()

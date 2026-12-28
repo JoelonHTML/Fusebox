@@ -624,7 +624,6 @@
 "Liquid or dirt detected in this port. Unplug and let it dry." = "Se ha detectado líquido o suciedad en este puerto. Desconecta y deja que se seque.";
 "List empty ports" = "Mostrar puertos vacíos";
 "Live" = "Live";
-"Live page" = "Página Live";
 "Living Room" = "Salón";
 "Load" = "Carga";
 "Load average (1 · 5 · 15 min)" = "Carga media (1 · 5 · 15 min)";
@@ -788,7 +787,6 @@
 "Open Fusebox" = "Abrir Fusebox";
 "Open Login Items" = "Abrir Ítems de inicio";
 "Open Settings" = "Abrir Ajustes";
-"Open Settings › About to install it." = "Abre Ajustes › Acerca de para instalarla.";
 "Open Storage" = "Abrir Almacenamiento";
 "Open at login" = "Abrir al iniciar sesión";
 "Open installed version" = "Abrir versión instalada";
@@ -858,7 +856,6 @@
 "Processor (CPU)" = "Procesador (CPU)";
 "Processor busy" = "Procesador ocupado";
 "Processor temperature" = "Temperatura del procesador";
-"Profile" = "Perfil";
 "Profile %@ is on" = "Perfil %@ activado";
 "Profiles" = "Perfiles";
 "Provider" = "Proveedor";
@@ -1784,7 +1781,6 @@
 "Looking for screens…" = "Buscando pantallas…";
 "More settings…" = "Más ajustes…";
 "Screens" = "Pantallas";
-"Turn brightness on to see your screens." = "Activa el brillo para ver tus pantallas.";
 "The sliders take the colour and font of your Fusebox theme." = "Los controles usan el color y la fuente de tu tema de Fusebox.";
 "Looks like a standard macOS menu, like Control Centre." = "Se ve como un menú estándar de macOS, como el Centro de control.";
 "%@: cable to %@." = "%1$@: cable a %2$@.";
@@ -2099,10 +2095,7 @@
 "Video or music: one full slide is" = "Vídeo o música: un deslizamiento completo es";
 "Like dragging the bar under a YouTube video. Right or up goes forward, left or down goes back." = "Como arrastrar la barra de un vídeo de YouTube. A la derecha o arriba avanza, a la izquierda o abajo retrocede.";
 "Edge width" = "Ancho del borde";
-"Edges also work without a key" = "Los bordes también funcionan sin tecla";
 "Just slide along the edge, without holding anything." = "Desliza por el borde sin mantener nada pulsado.";
-"Which edges" = "Qué bordes";
-"Without a key" = "Sin tecla";
 "It only counts if your finger lands on the edge and then slides along it. Dragging something to the edge, clicking and typing are left alone." = "Solo cuenta si el dedo se apoya en el borde y luego se desliza por él. Arrastrar algo hacia el borde, hacer clic y escribir siguen igual.";
 "Press the trackpad in without lifting your finger. Works for video too, unless that edge is set to Absolute." = "Pulsa el trackpad sin levantar el dedo. También funciona con vídeos, salvo si ese borde está en Absoluto.";
 "Screenshot" = "Captura de pantalla";
@@ -2131,3 +2124,15 @@
 "Without a key: %@ mm" = "Sin tecla: %@ mm";
 "Add a drawing…" = "Añadir un dibujo…";
 "Something else in mind? Add “My drawing” and draw it three times." = "¿Tienes otra idea? Añade «Mi dibujo» y dibújalo tres veces.";
+"About and updates" = "Información y actualizaciones";
+"Edge" = "Borde";
+"Extra features" = "Funciones extra";
+"General" = "General";
+"More options" = "Más opciones";
+"Open Settings › About and updates to install it." = "Abre Ajustes › Información y actualizaciones para instalarla.";
+"Or click one in the picture." = "O haz clic en uno en la imagen.";
+"What it does" = "Qué hace";
+"What you see" = "Lo que ves";
+"Width of all edges" = "Anchura de todos los bordes";
+"Width without a key" = "Anchura sin tecla";
+"Works without a key too" = "Funciona también sin tecla";

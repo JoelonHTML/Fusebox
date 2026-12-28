@@ -137,7 +137,7 @@ import CryptoKit
         guard d.bool(forKey: "notify"), d.string(forKey: "notifiedUpdate") != tag else { return }
         d.set(tag, forKey: "notifiedUpdate")
         Notify.send(title: L("Fusebox \(Self.pretty(tag)) is available"),
-                    body: auto ? L("Installing now. Fusebox restarts in a moment.") : L("Open Settings › About to install it."))
+                    body: auto ? L("Installing now. Fusebox restarts in a moment.") : L("Open Settings › About and updates to install it."))
     }
 
     /// Eerste start na een update: een venster in Fusebox met wat er nieuw is (WhatsNew), uit de release-notes op GitHub.

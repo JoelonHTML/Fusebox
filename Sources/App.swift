@@ -165,6 +165,7 @@ struct MeterkastApp: App {
         RefreshMax.selfTest()
         PadGesture.selfTest()
         SettingsPlacement.selfTest()
+        SettingsItem.selfTest()
         RootView.fitSelfTest()
         BringBack.selfTest()
         DockIconRefresh.selfTest()

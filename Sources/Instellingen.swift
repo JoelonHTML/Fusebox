@@ -6,15 +6,15 @@ import ServiceManagement
 // De tab-views zijn niet privé: het stappenplan (Stappenplan.swift) gebruikt ze ook.
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case profile, look, live, processes, checkup, network, docked, menubar, brightness, trackpad, alerts, fans, battery, data, about
+    case general = "profile", look, live, processes, checkup, network, docked, menubar, brightness, trackpad, alerts, fans, battery, data, about
     /// "Fans" alleen op Macs met ventilatoren, "Battery" alleen met accu.
     static var shown: [SettingsTab] { allCases.filter { ($0 != .fans || Fans.count > 0) && ($0 != .battery || Power.hasBattery) } }
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .profile: L("Profile")
+        case .general: L("General")
         case .look: L("Appearance")
-        case .live: L("Live page")
+        case .live: Page.overview.title
         case .processes: Page.programs.title
         case .checkup: Page.analysis.title
         case .network: Page.network.title
@@ -26,12 +26,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .fans: L("Fans")
         case .battery: L("Battery")
         case .data: L("Privacy")
-        case .about: L("About")
+        case .about: L("About and updates")
         }
     }
     var icon: String {
         switch self {
-        case .profile: "person.crop.circle"
+        case .general: "gearshape"
         case .look: "paintbrush"
         case .live: "gauge.with.needle"
         case .processes: Page.programs.icon   // zelfde icoon als het tabblad in het venster
@@ -52,23 +52,67 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @State private var window: NSWindow?
-    @AppStorage("settingsTab") private var tab: SettingsTab = .profile
+    @AppStorage("settingsTab") private var tab: SettingsTab = .general
     @AppStorage("appearanceMode") private var mode: AppearanceMode = .system
     @AppStorage("onTop") private var onTop = false
+    @AppStorage("brightnessMenu") private var brightness = true
+    @AppStorage("trackpad") private var trackpad = false
+    @AppStorage("chargeLimitOn") private var charge = false
+    @AppStorage("fanMode") private var fanMode = "auto"
+    @State private var query = ""
+
+    /// Extra functies hebben een eigen schakelaar; de andere pagina's niet.
+    private func isOn(_ t: SettingsTab) -> Bool? {
+        switch t { case .brightness: brightness; case .trackpad: trackpad; case .battery: charge; case .fans: fanMode != "auto"; default: nil }
+    }
+    private func go(_ i: SettingsItem) { i.open(); tab = i.tab }
+
+    @ViewBuilder private var sidebar: some View {
+        let found = SettingsItem.find(query)
+        List(selection: Binding(get: { query.isEmpty ? tab : nil }, set: { if let t = $0 { tab = t } })) {
+            if query.isEmpty {
+                ForEach(SettingsTab.Group.allCases, id: \.self) { g in
+                    if let title = g.title { Section(title) { rows(g.tabs) } } else { rows(g.tabs) }
+                }
+            } else {
+                ForEach(found) { i in
+                    Button { go(i) } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(i.title).lineLimit(2)
+                                Text(i.tab.title + (isOn(i.tab) == false ? " · " + L("Off") : "")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: i.tab.icon) }
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if found.isEmpty { Text("Nothing found").foregroundStyle(.secondary) }
+            }
+        }
+        .searchable(text: $query, placement: .sidebar, prompt: Text("Search"))
+        .onSubmit(of: .search) { if let first = found.first { go(first) } }
+    }
+
+    private func rows(_ tabs: [SettingsTab]) -> some View {
+        ForEach(tabs) { t in
+            Label(t.title, systemImage: t.icon)
+                .badge(isOn(t).map { Text($0 ? "On" : "Off") })
+                .tag(t)
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsTab.shown, selection: Binding(get: { tab }, set: { if let t = $0 { tab = t } })) { t in
-                Label(t.title, systemImage: t.icon).tag(t)
-            }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 200, max: 220)
-            .toolbar(removing: .sidebarToggle)
+            sidebar
+                .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(215)   // als laatste: ervoor telde hij niet mee en werden namen afgekapt
         } detail: {
             Form { page }
                 .formStyle(.grouped)
                 .navigationTitle(tab.title)
         }
-        .frame(width: 740, height: 560)
+        .frame(width: 750, height: 640)
         // Settings naast het Fusebox-venster, niet waar macOS hem toevallig neerzet. De grabber werkt alleen de eerste keer;
         // bij opnieuw openen alleen verplaatsen als hij eroverheen of op een ander scherm staat.
         .background(WindowGrabber { window = $0; SettingsPlacement.place($0); SettingsPlacement.float($0, onTop) })
@@ -79,7 +123,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var page: some View {
         switch tab {
-        case .profile: ProfileSettings()
+        case .general: GeneralSettings()
         case .look: LookSettings()
         case .live: LiveSettings()
         case .processes: ProcessesSettings()
@@ -265,14 +309,27 @@ struct PresetCard: View {
 
 // MARK: - Tabs
 
-struct ProfileSettings: View {
+struct GeneralSettings: View {
     @EnvironmentObject var meter: Meter
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var message: String?
     @State private var confirmReset = false
+    @AppStorage("onTop") private var onTop = false
 
     var body: some View {
+        Section {
+            LanguagePicker()
+            Toggle("Always on top", isOn: $onTop)
+            KeepRunningToggle()
+            HotkeyRecorder()
+            DockToggle()
+            LoginToggle()
+        } header: {
+            Text("Window")
+        } footer: {
+            Text("Fusebox always opens on Live, at the size you last gave that window.").font(.caption).foregroundStyle(.secondary)
+        }
         // Profielen kies je alleen bij de eerste start (stappenplan); "Run setup again" hieronder brengt je er weer
         Section { LowImpactPicker() }
         Section("Share with friends") {
@@ -303,7 +360,6 @@ struct ProfileSettings: View {
 }
 
 struct LookSettings: View {
-    @AppStorage("onTop") private var onTop = false
     @AppStorage("appearanceMode") private var mode: AppearanceMode = .system
 
     var body: some View {
@@ -317,18 +373,6 @@ struct LookSettings: View {
         Section {
             AccentPicker()
             NumberStylePicker()
-        }
-        Section {
-            LanguagePicker()
-            Toggle("Always on top", isOn: $onTop)
-            KeepRunningToggle()
-            HotkeyRecorder()
-            DockToggle()
-            LoginToggle()
-        } header: {
-            Text("Window")
-        } footer: {
-            Text("Fusebox always opens on Live, at the size you last gave that window.").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -962,6 +1006,10 @@ struct BrightnessSettings: View {
                 Text("A sun with a slider per screen and one for all screens. MacBook and monitors that allow it (DDC) change their real brightness; other screens are dimmed with an overlay.")
             }
         }
+        if on { options }
+    }
+
+    @ViewBuilder private var options: some View {
         Section("Look") {
             Picker("Style", selection: $style) { Text("Fusebox style").tag("fusebox"); Text("System style").tag("system") }
                 .pickerStyle(.segmented)
@@ -969,10 +1017,9 @@ struct BrightnessSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
             Picker("Lowest level", selection: $lowest) { ForEach([1, 5, 10, 20], id: \.self) { Text("\($0)%").tag($0) } }
         }
-        .disabled(!on)
         Section {
             if screens.isEmpty {
-                Text(on ? "Looking for screens…" : "Turn brightness on to see your screens.").foregroundStyle(.secondary)
+                Text("Looking for screens…").foregroundStyle(.secondary)
             }
             ForEach(screens) { s in
                 if s.external {
@@ -993,7 +1040,6 @@ struct BrightnessSettings: View {
             Text("Backlight: the MacBook's own light. DDC: the monitor changes its real brightness. Dimming: a dark layer over the screen, for monitors that don't allow DDC (DisplayLink, some USB-C hubs). It doesn't show in screenshots or when you share your screen.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .disabled(!on)
         .onAppear { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: BrightnessMenu.screensChanged)) { _ in refresh() }
     }

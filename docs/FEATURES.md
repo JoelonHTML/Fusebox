@@ -3864,12 +3864,12 @@ Source: `Instellingen.swift` (shell + general pages), `InstellingenPaginas.swift
 | Property | Value |
 |---|---|
 | Opened by | the gear button in the main window tab bar (`SettingsLink`, tooltip `Settings  ⌘,`, or `Settings  ⌘,  ·  Low impact is on` when Low impact is active), ⌘, , the menu-bar panel, `All changes` in the "What's new" window (opens on `about`) |
-| Size | **fixed 740 × 560 pt** (`.frame(width: 740, height: 560)`), not resizable |
-| Layout | `NavigationSplitView`: sidebar list left, detail right. Sidebar column width min 200 / ideal 200 / max 220. Sidebar toggle button removed from the toolbar. |
+| Size | **fixed 750 × 640 pt**, not resizable |
+| Layout | `NavigationSplitView`: sidebar list left, detail right. Sidebar column width 215. Sidebar toggle button removed from the toolbar. |
 | Detail | `Form` with `.formStyle(.grouped)` = the standard macOS System Settings look: rounded grouped "inset" sections (≈10 pt radius, subtle fill one step lighter/darker than the window), section header text above each group in secondary small-caps-ish 11–13 pt semibold, footer text below in `.caption` secondary. Rows are separated by hairline dividers inside a group. Title of the detail column (`navigationTitle`) = the tab title. |
 | Colors | Settings does **not** use the Fusebox theme colors for its chrome; it is a plain system window. It does follow the Fusebox Light/Dark choice: `.preferredColorScheme(mode.scheme)` (System = follow OS). Embedded previews (LivePreview, OptionPreview, TablePreview, ThemePreview, accent capsule, number demo) DO render in the current theme. |
 | Accent | system accent color (`Color.accentColor`) for toggles, chips, selected cards |
-| Remembered tab | pref `settingsTab` (default `profile`), local to this Mac (not exported) |
+| Remembered tab | pref `settingsTab` (default `profile` = General), local to this Mac (not exported) |
 | Placement | every time it opens: `SettingsPlacement` (below) |
 
 Windows port: a separate non-resizable 740×560 window with a WinUI `NavigationView` (PaneDisplayMode=Left, OpenPaneLength≈200, no hamburger toggle) and in the content a `ScrollViewer` of `SettingsCard`/`SettingsExpander` groups (CommunityToolkit.WinUI.Controls.SettingsControls) — that is the closest equivalent of macOS grouped forms.
@@ -3885,15 +3885,19 @@ Runs each time the window appears. Find the visible main window; screen = its sc
 
 Self-test values: screen 1710×1070, settings 740×600, main at x 35 w 316 → settings x 363 (right of it). Main at x 1300 w 400 → x 548 (left). Main full screen → centered, x 485.
 
-### 9.2 Sidebar tabs (order = on-screen order)
+### 9.2 Sidebar tabs
 
-Pref id (stored in `settingsTab`), title, SF Symbol, suggested Segoe Fluent Icons glyph:
+Search field on top, then four groups (`SettingsTab.Group`): no heading: General, Appearance, Notifications · **What you see**: Menu bar, Live, Processes, Checkup, Network, Docked · **Extra features**: Brightness, Trackpad, Battery, Fans (each shows "On" or "Off" behind its name) · **Fusebox**: Privacy, About and updates. An extra feature that is off shows only its switch and one sentence (Fans: always the full page; the helper stays visible while installed).
+
+**Search** (`SettingsItem`, `InstellingenZoek.swift`): one entry per page and per setting, with the setting's own (translated) title plus synonyms in English, Dutch, German, French and Spanish at once. Case and accents don't matter, question words ("how do I …") are ignored and every remaining word must match. Order: title, then synonyms, then page name. Only if nothing matches: typing mistakes (one, or two from 8 letters) and compound words. A result opens its page, on Trackpad also the right part, edge and "More options"; Return opens the first one.
+
+Pref id (stored in `settingsTab`), title, SF Symbol, suggested Segoe Fluent Icons glyph (order: see the groups above):
 
 | # | id | Title | SF Symbol | Segoe Fluent Icons | Shown when |
 |---|---|---|---|---|---|
-| 1 | `profile` | Profile | `person.crop.circle` | Contact `E77B` | always |
+| 1 | `profile` | General | `gearshape` | Settings `E713` | always |
 | 2 | `look` | Appearance | `paintbrush` | Brush `E771` | always |
-| 3 | `live` | Live page | `gauge.with.needle` | SpeedHigh `EC4A` | always |
+| 3 | `live` | Live | `gauge.with.needle` | SpeedHigh `EC4A` | always |
 | 4 | `processes` | Processes | `square.grid.2x2` (same as window tab) | AllApps `E71D` | always |
 | 5 | `checkup` | Checkup | `chart.bar.xaxis` | Diagnostic `E9D9` (or BarChart-like glyph) | always |
 | 6 | `network` | Network | `network` | Network `E968` | always |
@@ -3903,35 +3907,11 @@ Pref id (stored in `settingsTab`), title, SF Symbol, suggested Segoe Fluent Icon
 | 10 | `fans` | Fans | `fan` | no fan glyph in Segoe; use a custom fan path icon | **only if the Mac has fans** (`Fans.count > 0`) |
 | 11 | `battery` | Battery | `battery.75percent` | Battery7 `EBA7` | **only if the Mac has a battery** |
 | 12 | `data` | Privacy | `lock.shield` | Shield `EA18` | always |
-| 13 | `about` | About | `info.circle` | Info `E946` | always |
+| 13 | `about` | About and updates | `info.circle` | Info `E946` | always |
 
 Note: tab titles for 4–7 are the page names, which are **never translated** (Processes, Checkup, Network, Docked are product names; "Network"/"Processes" are translated in other languages only via the page title string — follow the localized `Page.title`).
 
 Each sidebar row is a standard `Label(title, systemImage:)`: 13 pt regular text, icon in accent tint, selected row = system selection capsule (accent fill, white text).
-
-ASCII sketch:
-
-```
-┌─ Settings ──────────────────────────────────────────────────────────────┐
-│ ●●●                                                                      │
-│ ┌──────────────────┐  Appearance                                         │
-│ │ ◉ Profile        │  ┌───────────────────────────────────────────────┐ │
-│ │ 🖌 Appearance  ▌ │  │ STYLE                                          │ │
-│ │ ◔ Live page      │  │ Mode        [ System | Light | Dark ]          │ │
-│ │ ▦ Processes      │  │ ┌────────┐ ┌────────┐ ┌────────┐               │ │
-│ │ ▥ Checkup        │  │ │preview │ │preview │ │preview │  (3×2 tiles)  │ │
-│ │ ⊕ Network        │  │ │Instrum.│ │Terminal│ │Minimal │               │ │
-│ │ ▭ Docked         │  │ └────────┘ └────────┘ └────────┘               │ │
-│ │ ▭ Menu bar       │  └───────────────────────────────────────────────┘ │
-│ │ 🔔 Notifications │  TEXT SIZE                                          │
-│ │ ✣ Fans*          │  ┌──────┐ ┌──────┐ ┌──────┐                         │
-│ │ ▮ Battery*       │  │  Aa  │ │  Aa  │ │  Aa  │                         │
-│ │ 🛡 Privacy       │  …                                                  │
-│ │ ⓘ About          │                                                     │
-│ └──────────────────┘                                                     │
-└──────────────────────────────────────────────────────────────────────────┘
-   200–220 pt sidebar         grouped form, scrolls vertically     740×560
-```
 
 ### 9.3 Shared building blocks (appearance)
 
@@ -3981,7 +3961,9 @@ Card containing a VStack spacing **5**: SF Symbol at `.title2` (≈22 pt) in a 2
 #### Two-line toggle labels
 Many toggles use `Toggle { Text(title); Text(subtitle) }` → macOS renders the second Text as a smaller (≈11 pt) secondary subtitle beneath the title. On Windows: `SettingsCard Header` + `Description`.
 
-### 9.4 Page: Profile (`ProfileSettings`)
+### 9.4 Page: General (`GeneralSettings`)
+
+Starts with the section **Window** (language, always on top, keep measuring, shortcut, Dock icon, open at login; details in 9.5, where it used to be).
 
 | Order | Section header | Control | Text | Pref / action |
 |---|---|---|---|---|
@@ -4668,7 +4650,7 @@ Environment value `onScreen` = window visible (occlusion state) **and** not Low 
 
 ### 10.x Low impact mode
 
-Pref `lowImpact`: `"off"`, `"on"`, `"auto"` (**default `auto`**). Settings › Look (Section "Low impact", segmented picker "Off" / "On" / "Automatic"). Label "Low impact" with a `leaf` icon; when currently active the label reads "Low impact · on now" and the leaf is green. Caption: "Fusebox measures every 5 seconds instead of 2, without animations or glass effects. With the window open that is about 0.3% of a processor core instead of 2%. Automatic: on in Low Power Mode, or on battery below 20%."
+Pref `lowImpact`: `"off"`, `"on"`, `"auto"` (**default `auto`**). Settings › General (Section "Low impact", segmented picker "Off" / "On" / "Automatic"). Label "Low impact" with a `leaf` icon; when currently active the label reads "Low impact · on now" and the leaf is green. Caption: "Fusebox measures every 5 seconds instead of 2, without animations or glass effects. With the window open that is about 0.3% of a processor core instead of 2%. Automatic: on in Low Power Mode, or on battery below 20%."
 
 **Auto rule**: on when macOS Low Power Mode is enabled, **or** (not charging **and** battery < 20 %). Desktop (no battery) + no low-power = off. At exactly 20 % → off. Re-evaluated on every sample, on power-state change notification and on any prefs change. Windows: `PowerManager.EnergySaverStatus == On` or (`BatteryStatus != Charging` and `RemainingChargePercent < 20`).
 
@@ -4868,6 +4850,7 @@ Source: `Trackpad.swift` (reading, gestures), `TrackpadActies.swift` (what it do
 - Drawings: 15 built-in ones and three of your own, taught with three examples. Settings lists only the ones that do something or that you added (`padShapes`); by default circle, tick and roof. "Add a drawing…" has the rest.
 - Display per function (`padShow.*`): macOS's own (volume and built-in brightness; needs Accessibility), Fusebox's, both or none.
 - Fusebox's display is Liquid Glass like the macOS volume display: white icon, bar of sixteen blocks; scrubbing shows position, distance moved and length.
+- Settings › Trackpad › Edges shows one edge at a time: pick it in the list or click it in the picture. What all edges share (common width, corners, slide length, steps, press, haptics) is under "More options".
 - Each edge has its own size: drag its line in the Settings picture (`padSizes`, `padFreeSizes`: "left,right,top,bottom" in percent of the trackpad width, 0 = the common width). The common slider makes them equal again. `padCornerTop` / `padCornerBottom`: corners belong to the top / bottom edge instead of the sides.
 - The picture shows your finger as a dot; the dot grows while the trackpad is pressed in and every click sends out a ring.
 - Scrubbing: players report an old position or 0:00 right after a jump. For 8 s the position Fusebox set itself counts; 0.9 s after release it checks once and asks again if the player did not arrive.
@@ -4875,7 +4858,7 @@ Source: `Trackpad.swift` (reading, gestures), `TrackpadActies.swift` (what it do
 ## 11.4 Languages
 
 - Source language English; the English text **is** the key (`Resources/en.lproj/Localizable.strings` is intentionally empty). Translations: `nl`, `de`, `fr`, `es` (`Resources/<lang>.lproj/Localizable.strings`). Glossary `docs/translation-glossary.md` uses the OS vendor's own wording; forms of address: nl "je", de "du", fr "vous", es "tú"; path separator " › ".
-- Picker "Language" (Settings › Look, pref `appLanguage`, default `""`): "System" (translated) + "English", "Nederlands", "Deutsch", "Français", "Español" — each language shown in **its own name, never translated**, so you can always find your language. Choosing sets the app's language override (`AppleLanguages`; System removes it). Then a row appears: caption "Applies after a restart of Fusebox." + button "Restart Fusebox" (waits for the process to exit, then reopens the app). Windows: `ApplicationLanguages.PrimaryLanguageOverride` + `AppInstance.Restart`.
+- Picker "Language" (Settings › General, pref `appLanguage`, default `""`): "System" (translated) + "English", "Nederlands", "Deutsch", "Français", "Español" — each language shown in **its own name, never translated**, so you can always find your language. Choosing sets the app's language override (`AppleLanguages`; System removes it). Then a row appears: caption "Applies after a restart of Fusebox." + button "Restart Fusebox" (waits for the process to exit, then reopens the app). Windows: `ApplicationLanguages.PrimaryLanguageOverride` + `AppInstance.Restart`.
 - Never translated: product name Fusebox, tab names **Live, Checkup, Docked** (Processes / Network / Settings are translated), theme names (Instrument, Terminal, Minimal light, Glass, Color blocks, Liquid Glass — per the product rule), font names, language names.
 - Number formatting in `L()` uses POSIX locale (no thousands grouping; "1.5" with a dot via `one()`); byte units always decimal with a dot: `< 1e6` → "N KB" (integer), `< 1e9` → "X.X MB", else "X.X GB"; rates append "/s". `pct(v)` = rounded integer + "%". `duration(min)`: ≥ 1440 → "Nd Nh", ≥ 60 → "Nh Nm", else "Nm". Day/month names on screen use the UI language locale (e.g. "do 16:31" in Dutch); files/logs always en_US_POSIX.
 
@@ -4903,7 +4886,7 @@ Source: `Stappenplan.swift` (`SetupView`).
 
 ### When it appears
 - Window id `setup`, title `Set up Fusebox`, size **fixed 560 × 480 pt** (`windowResizability(.contentSize)`), follows the Fusebox Light/Dark mode.
-- Shown at launch while `setupDone == false`; can be reopened from Settings › Profile › `Run setup again` (and the menu bar).
+- Shown at launch while `setupDone == false`; can be reopened from Settings › General › `Run setup again` (and the menu bar).
 - **Every choice is written immediately**, so the main window and menu bar change live behind it.
 - On open: a snapshot of all settings is taken (`Prefs.export()`), step resets to 0.
 - Closing with the window's close button = **cancel**: the snapshot is restored (all changes undone) but `setupDone` is still set to true (so it isn't asked at every launch). Exception: when the Installer is handing over to another copy, or the app is quitting, closing does nothing (setup stays not-done so the new copy shows it).
@@ -5008,7 +4991,7 @@ Source: `Updater.swift`, `Installer.swift`, `release.sh` / `scripts/sign-update.
 
 ### Flow
 1. Parse; if build ≤ current → `You're up to date`.
-2. Newer → state `available(tag)`; if not user-initiated, send **one notification per new version** (remembered in `notifiedUpdate`, respects `notify`): title `Fusebox <0.7 beta> is available`, body `Installing now. Fusebox restarts in a moment.` (auto) or `Open Settings › About to install it.` (manual).
+2. Newer → state `available(tag)`; if not user-initiated, send **one notification per new version** (remembered in `notifiedUpdate`, respects `notify`): title `Fusebox <0.7 beta> is available`, body `Installing now. Fusebox restarts in a moment.` (auto) or `Open Settings › About and updates to install it.` (manual).
 3. Install if user-initiated, or if `autoUpdate` is on **and** the app is in an Applications folder **and** this build didn't fail before (`failedUpdateBuild`; a failed build is only retried via `Check for updates`) **and** no dialog or sheet other than "What's new" is open (then the next check tries again; checked once more just before replacing).
 4. Install: download `Fusebox.zip.sig` first (must be HTTP 200), then the zip. Verify **Ed25519 signature** (base64 signature over the exact zip bytes, zip < 200 MB) against the public key embedded in the app: `uYp37BJBFTd9+oS28OpFCW60sRliYE4uHvyGBnCrnXU=` (32-byte raw Curve25519 signing key, base64). Unsigned/invalid → `Update isn't signed by the Fusebox maker`.
 5. Unzip to a temp folder (`ditto -x -k`), require `Fusebox.app` with the **same bundle id** (`Not a Fusebox update`), **same build number** as the tag (`Version mismatch`), and `codesign --verify --deep --strict` passes (`codesign failed`). Temp folder removed on any failure.

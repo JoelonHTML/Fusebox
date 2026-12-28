@@ -164,7 +164,7 @@ struct NetworkSettings: View {
     @AppStorage("netHide") private var hide = ""
     @AppStorage("speedMB") private var speedMB = false
     @AppStorage("pingHost") private var pingHost = "1.1.1.1"
-    @AppStorage("settingsTab") private var tab: SettingsTab = .profile
+    @AppStorage("settingsTab") private var tab: SettingsTab = .general
 
     private static let columns = [("mac", "MAC", "B8:27:EB:01:02:03"), ("vendor", L("Vendor"), "Raspberry Pi"), ("kind", L("Type"), L("Computer"))]
 
