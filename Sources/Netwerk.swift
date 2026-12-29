@@ -721,7 +721,38 @@ final class NetScanner: ObservableObject {
     @Published private var ports: [UInt32: [UInt16]] = [:]
     @Published private var checking: Set<UInt32> = []
     @Published private var ouiReady = false
-    @Published private var store = NetDeviceStore.load()
+    @Published private var store = NetDeviceStore()
+    /// Documenten kan in iCloud staan: dan moet macOS het bestand soms eerst downloaden, en dat kan lang duren.
+    /// Daarom laden op de achtergrond, en tot het binnen is niets opslaan: anders ben je de onthouden namen kwijt.
+    private let file: URL, read: (URL) -> NetDeviceStore?
+    private var loaded = false, loading = false, rememberLater = false
+    private var waiting: [() -> Void] = []
+
+    init(file: URL = NetDeviceStore.url, read: @escaping (URL) -> NetDeviceStore? = NetDeviceStore.load) {
+        self.file = file; self.read = read
+        loadStore()
+    }
+
+    private func loadStore() {
+        guard !loaded, !loading else { return }
+        loading = true
+        DispatchQueue.global(qos: .userInitiated).async { [file, read, weak self] in
+            let got = read(file)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loading = false
+                guard let got else { return }   // niet te lezen: bij de volgende scan opnieuw proberen
+                self.store = got; self.loaded = true
+                self.waiting.forEach { $0() }; self.waiting = []
+                if self.rememberLater { self.rememberLater = false; self.remember() }
+            }
+        }
+    }
+    /// Een wijziging van de lijst; wacht zo nodig tot die geladen is.
+    private func whenLoaded(_ change: @escaping () -> Void) {
+        if loaded { change() } else { waiting.append(change); loadStore() }
+    }
+
     private var work: Task<Void, Never>?
     private var side: [Task<Void, Never>] = []
     private var browsers: [NWBrowser] = []
@@ -841,6 +872,7 @@ final class NetScanner: ObservableObject {
 
     func scan() {
         stop()
+        loadStore()
         info = NetInfo.current()
         incoming = [:]; kinds = [:]
         found = [:]; bonjour = [:]; names = [:]; upnp = [:]; ports = [:]; checking = []
@@ -1000,20 +1032,25 @@ final class NetScanner: ObservableObject {
         guard let key = d.key else { return }
         let now = Date()
         let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
-        var k = store.devices[key] ?? NetDeviceStore.Known(first: now, last: now)
-        k.custom = clean.isEmpty ? nil : clean
-        store.devices[key] = k
-        store.save()
+        whenLoaded { [self] in
+            var k = store.devices[key] ?? NetDeviceStore.Known(first: now, last: now)
+            k.custom = clean.isEmpty ? nil : clean
+            store.devices[key] = k
+            store.save(file)
+        }
     }
 
     func forget(_ d: NetDevice) {
         guard let key = d.key else { return }
-        store.devices[key] = nil
-        store.save()
+        whenLoaded { [self] in
+            store.devices[key] = nil
+            store.save(file)
+        }
     }
 
     /// Gezien-lijst bijwerken (MAC → naam, IP, netwerk, eerst/laatst gezien), opslaan en eventueel melden.
     private func remember() {
+        guard loaded else { rememberLater = true; return }
         guard let info else { return }
         let now = Date(), net = info.networkKey
         // Bij de eerste scan op een netwerk is alles "nieuw": dat zegt niets (en in een hotel zijn het andermans apparaten)
@@ -1028,7 +1065,7 @@ final class NetScanner: ObservableObject {
             k.last = now; k.ip = ipString(d.ip); k.net = net
             store.devices[key] = k
         }
-        store.save()
+        store.save(file)
         if UserDefaults.standard.bool(forKey: "notify"), UserDefaults.standard.bool(forKey: "notifyNewDevice") {
             for d in fresh.prefix(3) {
                 Notify.send(title: L("New device on your network"), body: "\(d.name) · \(ipString(d.ip))" + (d.vendor == "–" ? "" : " · \(d.vendorTitle)"))
@@ -1584,6 +1621,32 @@ final class NetScanner: ObservableObject {
     }
 }
 
+extension NetScanner {
+    /// Een bestand dat pas later binnenkomt (iCloud) mag het venster niet ophouden en geen namen kosten.
+    static func storeSelfTest() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fusebox-net-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("network-devices.json")
+        precondition(NetDeviceStore.load(file)?.devices.isEmpty == true && NetDeviceStore.load(dir) == nil, "geen bestand = leeg, onleesbaar = nil")
+        let start = Date()
+        var old = NetDeviceStore(); old.devices["BB:BB:BB:BB:BB:BB"] = .init(custom: "Printer", first: start, last: start)
+        old.save(file)
+        let arrived = DispatchSemaphore(value: 0)   // zolang dit dicht is, is het bestand nog onderweg
+        func pump(_ until: () -> Bool) { let end = Date().addingTimeInterval(5); while !until(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+        let s = NetScanner(file: file) { arrived.wait(); return NetDeviceStore.load($0) }
+        var d = NetDevice(id: "x", ip: 1); d.key = "AA:AA:AA:AA:AA:AA"
+        s.rename(d, to: "Mine")
+        s.remember()
+        precondition(Date().timeIntervalSince(start) < 0.5 && !s.loaded && s.store.devices.isEmpty, "wacht niet op het bestand")
+        precondition(NetDeviceStore.load(file)?.devices.count == 1, "nog niets overschreven")
+        arrived.signal()
+        pump { s.loaded }
+        let saved = NetDeviceStore.load(file)
+        precondition(s.loaded && saved?.devices["BB:BB:BB:BB:BB:BB"]?.custom == "Printer" && saved?.devices["AA:AA:AA:AA:AA:AA"]?.custom == "Mine", "oude namen blijven, nieuwe komt erbij")
+    }
+}
+
 // MARK: - Onthouden apparaten (~/Documents/Fusebox/network-devices.json)
 
 struct NetDeviceStore: Codable {
@@ -1601,13 +1664,17 @@ struct NetDeviceStore: Codable {
     static var url: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Fusebox/network-devices.json")
     }
-    static func load() -> NetDeviceStore {
+    /// Kan lang duren (iCloud): nooit op de hoofddraad. nil = het bestand is er wel maar niet te lezen; geen bestand = een lege lijst.
+    static func load(_ url: URL) -> NetDeviceStore? {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return (try? Data(contentsOf: url)).flatMap { try? dec.decode(NetDeviceStore.self, from: $0) } ?? NetDeviceStore()
+        do {
+            let data = try Data(contentsOf: url)
+            return (try? dec.decode(NetDeviceStore.self, from: data)) ?? NetDeviceStore()
+        } catch CocoaError.fileReadNoSuchFile { return NetDeviceStore() } catch { return nil }
     }
-    func save() {
+    func save(_ url: URL) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? enc.encode(self).write(to: Self.url, options: .atomic)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? enc.encode(self).write(to: url, options: .atomic)
     }
 }

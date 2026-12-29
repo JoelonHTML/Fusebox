@@ -184,6 +184,7 @@ struct MeterkastApp: App {
         SSDBench.selfTest()
         LearnedBattery.selfTest()
         NetScanner.selfTest()
+        NetScanner.storeSelfTest()
         InternetStats.findSelfTest()
         Installer.selfTest()
         Updater.selfTest()
