@@ -40,10 +40,21 @@ struct PadKey: Equatable, Sendable {
                                                           kVK_ForwardDelete]).union(kVK_ANSI_KeypadDecimal...kVK_ANSI_Keypad9)
     var typesToo: Bool { code.map { mods & ~shiftKey == 0 && Self.typing.contains($0) } ?? false }
 
-    static func modifiersDown() -> Int {
-        let flags = Int(truncatingIfNeeded: CGEventSource.flagsState(.hidSystemState).rawValue)
-        return sides.reduce(0) { $0 | (flags & $1.bit != 0 || CGEventSource.keyState(.hidSystemState, key: $1.code) ? $1.bit : 0) }
+    /// Links en rechts van dezelfde toets.
+    private static let pairs = [0x2001, 0x60, 0x06, 0x18, 0x80_0000]
+    /// Zegt `flags` al welke kant het is, dan telt alleen dat, net als bij het opnemen. De losse toetsstand kan bij de rechtertoets
+    /// ook de linker melden; samen lijkt dat op allebei en past rechter ⌘ nooit. Die stand is er dus alleen voor als de kant ontbreekt.
+    static func modifiers(flags: Int, isDown: (CGKeyCode) -> Bool) -> Int {
+        pairs.reduce(0) { sum, pair in
+            let known = flags & pair
+            return sum | (known != 0 ? known : sides.reduce(0) { $0 | ($1.bit & pair != 0 && isDown($1.code) ? $1.bit : 0) })
+        }
     }
+    private static func modifiersDown(_ source: CGEventSourceStateID) -> Int {
+        modifiers(flags: Int(truncatingIfNeeded: CGEventSource.flagsState(source).rawValue)) { CGEventSource.keyState(source, key: $0) }
+    }
+    /// Eerst het toetsenbord zelf, dan wat apps ervan zien: een programma dat toetsen omzet verandert alleen dat laatste, en daar kijkt het opnemen naar.
+    private static let sources: [CGEventSourceStateID] = [.hidSystemState, .combinedSessionState]
     private static func carbon(_ down: Int) -> Int {
         (down & 0x18 != 0 ? cmdKey : 0) | (down & 0x60 != 0 ? optionKey : 0) | (down & 0x2001 != 0 ? controlKey : 0) | (down & 0x06 != 0 ? shiftKey : 0)
     }
@@ -55,11 +66,15 @@ struct PadKey: Equatable, Sendable {
     private func pressed(_ code: Int) -> Bool {
         typesToo ? CGEventSource.keyState(.hidSystemState, key: CGKeyCode(code)) : PadHotkeys.isDown(self)
     }
-    var held: Bool { matches(Self.modifiersDown(), pressed: pressed) }
+    var held: Bool { Self.sources.contains { matches(Self.modifiersDown($0), pressed: pressed) } }
     static func held(_ keys: [PadKey]) -> Int? {
-        let down = modifiersDown()
-        // Met een toets erbij gaat voor: ⌃⌥K houdt ook ⌃⌥ vast
-        return keys.firstIndex { $0.code != nil && $0.matches(down, pressed: $0.pressed) } ?? keys.firstIndex { $0.code == nil && $0.matches(down) { _ in false } }
+        for source in sources {
+            let down = modifiersDown(source)
+            // Met een toets erbij gaat voor: ⌃⌥K houdt ook ⌃⌥ vast
+            if let i = keys.firstIndex(where: { $0.code != nil && $0.matches(down, pressed: $0.pressed) })
+                ?? keys.firstIndex(where: { $0.code == nil && $0.matches(down) { _ in false } }) { return i }
+        }
+        return nil
     }
 }
 
@@ -214,6 +229,9 @@ extension PadKey {
     static func selfTest() {
         let none: (Int) -> Bool = { _ in false }, all: (Int) -> Bool = { _ in true }
         precondition(PadKey(mods: 0x10).matches(0x10, pressed: none) && !PadKey(mods: 0x10).matches(0x18, pressed: none) && !PadKey(mods: 0x10).matches(0, pressed: none), "rechter ⌘, precies")
+        precondition(modifiers(flags: 0x10_0010) { [54, 55].contains($0) } == 0x10, "rechter ⌘, ook als de toetsstand links erbij meldt")
+        precondition(modifiers(flags: 0x10_0008) { $0 == 55 } == 0x08 && modifiers(flags: 0x10_0018) { _ in false } == 0x18, "linker ⌘, en echt allebei")
+        precondition(modifiers(flags: 0x10_0000) { $0 == 54 } == 0x10 && modifiers(flags: 0x10_0010) { $0 == 58 } == 0x30 && modifiers(flags: 0) { _ in false } == 0, "kant uit de toetsstand")
         precondition(PadKey(mods: 0x21).matches(0x21, pressed: none) && !PadKey(mods: 0x21).matches(0x20, pressed: none), "twee modifiers")
         let combo = PadKey(mods: controlKey | optionKey, code: kVK_ANSI_K, name: "K")
         precondition(combo.matches(0x2020, pressed: all) && !combo.matches(0x2020, pressed: none) && !combo.matches(0x20, pressed: all), "⌃⌥K, links of rechts")
