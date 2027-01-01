@@ -2,7 +2,7 @@ import AppKit
 import IOKit
 
 // MARK: - Trackpad als bedieningspaneel: toets of combinatie vasthouden en met één vinger schuiven, tikken of tekenen.
-// Vier randen = schuiven (volume, helderheid, video…), bovenrand ook tikken (vorige/play/volgende), midden = een vorm tekenen.
+// Vier randen = schuiven (volume, helderheid, video…) en tikken (twee of drie knoppen per rand), midden = een vorm tekenen.
 // Instelling "trackpad", standaard uit. Vraagt geen toestemming: vingers komen uit Apple's eigen MultitouchSupport (privé, kan na
 // een macOS-update veranderen) en de toets wordt alleen bekeken zolang er een vinger ligt. Er draait geen timer, er wordt niets bewaard.
 // Vormen: TrackpadVormen.swift. Toetsen: TrackpadToetsen.swift. Uitvoeren: TrackpadActies.swift. Instellingen: TrackpadInstellingen.swift.
@@ -12,18 +12,20 @@ enum PadZone: String, Equatable, CaseIterable { case left, right, top, bottom, m
 /// Wat er met de vingers gebeurt, los van macOS (en dus te testen).
 struct PadGesture {
     struct Finger: Equatable { var id: Int32, x: Double, y: Double }   // 0–1 vanaf linksonder
-    /// `taps`: tikken op de bovenrand telt; schuiven begint daar dan pas na een klein stukje.
+    /// `taps`: hoeveel knoppen een rand heeft (2 of 3); schuiven begint daar dan pas na een klein stukje.
     struct Parts: Equatable {
-        var left = true, right = true, top = true, bottom = false, taps = true, shapes = true
+        var left = true, right = true, top = true, bottom = false, taps: [PadZone: Int] = [.top: 3], shapes = true
         var width = 0.1   // breedte van de zijranden, deel van het trackpad
         /// Eigen maat per rand, als deel van de breedte (zijkant) of hoogte (boven, onder); anders volgt hij `width`.
         var depth: [PadZone: Double] = [:]
         /// Van wie de hoeken zijn: normaal van de zijkanten.
         var topCorners = false, bottomCorners = false
+        func slides(_ z: PadZone) -> Bool { switch z { case .left: left; case .right: right; case .top: top; case .bottom: bottom; case .middle: shapes } }
+        func has(_ z: PadZone) -> Bool { slides(z) || taps[z] != nil }
         func size(_ z: PadZone, aspect: Double) -> Double { depth[z] ?? (z == .left || z == .right ? width : PadGesture.height(width, aspect: aspect)) }
     }
-    /// `slide`: stukje langs de rand en de plek op de rand (0–1).
-    enum Out: Equatable { case begin(PadZone, Double), slide(Double, at: Double), trace(CGPoint), press(Int), shape([CGPoint]), end }
+    /// `slide`: stukje langs de rand en de plek op de rand (0–1). `press`: knop 0, 1 of 2, van links of van boven; bij twee knoppen 0 en 2.
+    enum Out: Equatable { case begin(PadZone, Double), slide(Double, at: Double), trace(CGPoint), press(PadZone, Int), shape([CGPoint]), end }
     /// `waiting`: zonder toets op een rand neergekomen; pas bij duidelijk schuiven langs die rand doet het paneel mee.
     private enum State { case idle, blocked, waiting(PadZone, Finger), active(PadZone, start: Finger, last: Finger, sliding: Bool) }
 
@@ -31,6 +33,10 @@ struct PadGesture {
     /// Randen die ook zonder toets werken; nil = geen.
     var free: Parts?
     private(set) var isFree = false
+    /// Tijd van het beeld dat nu binnenkomt. Zonder toets is alleen kort en stil een tik: je vinger mag op de rand rusten.
+    var now = 0.0
+    private var landed = 0.0, still = false
+    static let quick = 0.3
     var aspect = 1.6   // breedte / hoogte van het trackpad
     private var state = State.idle
     private var path: [CGPoint] = []
@@ -44,41 +50,47 @@ struct PadGesture {
 
     /// De hoeken zijn van de zijkanten, tenzij anders gekozen; een uitgezet deel hoort weer bij het midden.
     func zone(_ f: Finger, _ parts: Parts) -> PadZone? {
-        let top = (parts.top || parts.taps) && f.y > 1 - parts.size(.top, aspect: aspect), bottom = parts.bottom && f.y < parts.size(.bottom, aspect: aspect)
+        let top = parts.has(.top) && f.y > 1 - parts.size(.top, aspect: aspect), bottom = parts.has(.bottom) && f.y < parts.size(.bottom, aspect: aspect)
         if top, parts.topCorners { return .top }
         if bottom, parts.bottomCorners { return .bottom }
-        if f.x < parts.size(.left, aspect: aspect), parts.left { return .left }
-        if f.x > 1 - parts.size(.right, aspect: aspect), parts.right { return .right }
+        if f.x < parts.size(.left, aspect: aspect), parts.has(.left) { return .left }
+        if f.x > 1 - parts.size(.right, aspect: aspect), parts.has(.right) { return .right }
         if top { return .top }
         if bottom { return .bottom }
         return parts.shapes ? .middle : nil
     }
-    static func button(_ x: Double) -> Int { min(2, max(0, Int(x * 3))) }
+    /// Welke knop van `count` op plek `at` (0–1 langs de rand, aan de zijkant van onder naar boven).
+    static func button(_ z: PadZone, _ at: Double, of count: Int) -> Int {
+        let i = min(count - 1, max(0, Int((z == .left || z == .right ? 1 - at : at) * Double(count))))
+        return count == 2 ? i * 2 : i
+    }
     private static func along(_ z: PadZone, _ f: Finger) -> Double { z == .top || z == .bottom ? f.x : f.y }
 
     /// `key` = toets vast. Los, of een andere toets getypt: meteen stoppen. Twee vingers zijn altijd van macOS.
     mutating func step(_ fingers: [Finger], key: Bool) -> [Out] {
         guard let f = fingers.first else {
             defer { state = .idle; path = [] }
+            if case let .waiting(z, start) = state, still, now - landed < Self.quick, let n = free?.taps[z] { return [.press(z, Self.button(z, Self.along(z, start), of: n)), .end] }
             guard case let .active(zone, start, _, sliding) = state else { return [] }
-            if zone == .top, parts.taps, !sliding { return [.press(Self.button(start.x)), .end] }
+            if let n = parts.taps[zone], !sliding { return [.press(zone, Self.button(zone, Self.along(zone, start), of: n)), .end] }
             return zone == .middle && path.count > 3 ? [.shape(path), .end] : [.end]
         }
         switch state {
         case .blocked: return []
         case .idle:
             isFree = false
-            if fingers.count == 1, !key, let free, let z = zone(f, free), z != .middle { state = .waiting(z, f); return [] }
+            if fingers.count == 1, !key, let free, let z = zone(f, free), z != .middle { state = .waiting(z, f); landed = now; still = true; return [] }
             guard fingers.count == 1, key, let z = zone(f, parts) else { state = .blocked; return [] }
-            state = .active(z, start: f, last: f, sliding: z != .top || !parts.taps)
+            state = .active(z, start: f, last: f, sliding: parts.taps[z] == nil)
             path = [CGPoint(x: f.x * aspect, y: f.y)]
             return [.begin(z, Self.along(z, f))]
         case let .waiting(z, start):
             guard fingers.count == 1, key, f.id == start.id else { state = .blocked; return [] }
             let dx = abs(f.x - start.x) * aspect, dy = abs(f.y - start.y), side = z == .left || z == .right
+            if hypot(dx, dy) > 0.02 { still = false }   // een duwtje tegen de muis is geen tik
             guard hypot(dx, dy) > 0.04 else { return [] }
             // Van de rand af is gewoon de muis bewegen
-            guard side ? dy > 2 * dx : dx > 2 * dy else { state = .blocked; return [] }
+            guard free?.slides(z) == true, side ? dy > 2 * dx : dx > 2 * dy else { state = .blocked; return [] }
             isFree = true
             state = .active(z, start: f, last: f, sliding: true)
             return [.begin(z, Self.along(z, f))]
@@ -91,11 +103,12 @@ struct PadGesture {
                 path.append(p)
                 return [.trace(p)]
             }
-            // Een tik glijdt altijd een beetje: pas schuiven na 3% van de rand
-            if !sliding, abs(f.x - start.x) < 0.03, abs(f.y - start.y) < 0.12 { return [] }
+            // Een tik glijdt altijd een beetje: pas schuiven na een paar millimeter langs de rand (of een centimeter eraf)
+            let side = z == .left || z == .right
+            if !sliding, abs(f.x - start.x) < (side ? 0.07 : 0.03), abs(f.y - start.y) < (side ? 0.05 : 0.12) { return [] }
             let d = Self.along(z, f) - Self.along(z, last)
             // Uitgezet als schuifrand (alleen knoppen): van de knop af geveegd doet niets
-            guard z != .top || parts.top || isFree else { state = .active(z, start: start, last: f, sliding: true); return [] }
+            guard parts.slides(z) || isFree else { state = .active(z, start: start, last: f, sliding: true); return [] }
             guard abs(d) > 0.002 else { return [] }   // trillen van een stilliggende vinger
             state = .active(z, start: start, last: f, sliding: true)
             return [.slide(d, at: Self.along(z, f))]
@@ -316,6 +329,7 @@ final class PadReader: @unchecked Sendable {
             }
         }
         lastFrame = ProcessInfo.processInfo.systemUptime
+        pad.gesture.now = lastFrame
         let out = pad.gesture.step(fingers, key: held)
         pads[device] = pad
         spot = fingers.first.map { Spot(x: $0.x, y: $0.y, works: pad.gesture.isActive || pad.gesture.isWaiting) }
@@ -350,7 +364,7 @@ extension PadGesture {
         precondition(g.step(f(0.5, 0.5), key: false).isEmpty && g.step(f(0.5, 0.6), key: true).isEmpty, "vinger lag er al vóór de toets")
         _ = g.step([], key: false)
         precondition(g.step(f(0.5, 0.95), key: true) == [.begin(.top, 0.5)] && g.step(f(0.515, 0.95), key: true).isEmpty
-                     && g.step([], key: true) == [.press(1), .end], "tik op een knop")
+                     && g.step([], key: true) == [.press(.top, 1), .end], "tik op een knop")
         _ = g.step(f(0.2, 0.95), key: true)
         precondition(slid(g.step(f(0.3, 0.95), key: true), 0.1, 0.3) && slid(g.step(f(0.2, 0.95), key: true), -0.1, 0.2)
                      && g.step([], key: true) == [.end], "bovenaan slepen is geen tik, ook niet terug op dezelfde plek")
@@ -361,20 +375,20 @@ extension PadGesture {
         _ = g.step(f(0.02, 0.5), key: true)
         precondition(g.drop() == [.end] && g.drop().isEmpty, "trackpad weg")
         _ = g.step([], key: false)
-        g.parts = Parts(left: false, right: true, top: false, bottom: true, taps: false, shapes: false)
+        g.parts = Parts(left: false, right: true, top: false, bottom: true, taps: [:], shapes: false)
         func zone(_ x: Double, _ y: Double) -> PadZone? { g.zone(f(x, y)[0], g.parts) }
         precondition(zone(0.02, 0.5) == nil && zone(0.5, 0.95) == nil && zone(0.98, 0.95) == .right && zone(0.5, 0.05) == .bottom, "delen uit")
         g.parts = Parts(top: false)
         _ = g.step(f(0.2, 0.95), key: true)
         precondition(g.step(f(0.5, 0.95), key: true).isEmpty && g.step([], key: true) == [.end], "alleen knoppen: van de knop af geveegd")
-        g.parts = Parts(taps: false)
+        g.parts = Parts(taps: [:])
         _ = g.step(f(0.2, 0.95), key: true)
         precondition(slid(g.step(f(0.21, 0.95), key: true), 0.01, 0.21) && g.step([], key: true) == [.end], "zonder knoppen meteen schuiven")
         // Zonder toets
         g = PadGesture()
         precondition(g.step(f(0.02, 0.5), key: false).isEmpty && g.step(f(0.02, 0.6), key: true).isEmpty, "zonder toets staat standaard uit")
         _ = g.step([], key: true)
-        g.free = Parts(taps: false, shapes: false, width: 0.05)
+        g.free = Parts(taps: [:], shapes: false, width: 0.05)
         precondition(g.step(f(0.98, 0.5), key: false).isEmpty && g.isWaiting && g.step(f(0.98, 0.52), key: true).isEmpty, "eerst afwachten")
         precondition(g.step(f(0.98, 0.55), key: true) == [.begin(.right, 0.55)] && g.isFree && slid(g.step(f(0.98, 0.65), key: true), 0.1, 0.65)
                      && g.step([], key: true) == [.end], "langs de rand geschoven")
@@ -388,6 +402,37 @@ extension PadGesture {
         precondition(g.step(f(0.98, 0.5) + f(0.5, 0.5, 2), key: true).isEmpty && g.step(f(0.98, 0.7), key: true).isEmpty, "duim op de rand, andere vinger erbij")
         _ = g.step([], key: true); _ = g.step(f(0.98, 0.5), key: false)
         precondition(g.step([], key: true).isEmpty && g.step(f(0.9, 0.5), key: false).isEmpty && !g.isWaiting, "tik op de rand; naast de smalle rand")
+        // Knoppen op elke rand
+        precondition([0.9, 0.5, 0.1].map { button(.left, $0, of: 3) } == [0, 1, 2] && [0.9, 0.1].map { button(.right, $0, of: 2) } == [0, 2]
+                     && [0.1, 0.5, 1].map { button(.bottom, $0, of: 3) } == [0, 1, 2] && [0.49, 0.51].map { button(.top, $0, of: 2) } == [0, 2], "van boven of van links")
+        g = PadGesture()
+        g.parts = Parts(taps: [.left: 2, .right: 3])
+        _ = g.step(f(0.02, 0.9), key: true)
+        precondition(g.step(f(0.03, 0.88), key: true).isEmpty && g.step([], key: false) == [.press(.left, 0), .end], "tik linksboven")
+        _ = g.step(f(0.98, 0.5), key: true)
+        precondition(slid(g.step(f(0.98, 0.6), key: true), 0.1, 0.6) && g.step(f(0.98, 0.5), key: true).count == 1 && g.step([], key: true) == [.end], "schuiven blijft, en is geen tik")
+        g.parts = Parts(left: false, taps: [.left: 3])
+        _ = g.step(f(0.02, 0.1), key: true)
+        precondition(g.step(f(0.02, 0.4), key: true).isEmpty && g.step([], key: true) == [.end], "alleen knoppen: eraf geveegd doet niets")
+        _ = g.step(f(0.02, 0.1), key: true)
+        precondition(g.step([], key: true) == [.press(.left, 2), .end], "alleen knoppen: linksonder")
+        // Knoppen zonder toets
+        g = PadGesture()
+        g.free = Parts(left: false, right: true, top: false, taps: [.left: 2], shapes: false, width: 0.05)
+        func tap(_ x: Double, _ y: Double, for s: Double, to: Double = 0, key: Bool = true) -> [Out] {
+            g.now += 1
+            let a = g.step(f(x, y), key: false)
+            g.now += s
+            let b = g.step(f(x, y + to), key: key)
+            return a + b + g.step([], key: false)
+        }
+        precondition(tap(0.02, 0.2, for: 0.1) == [.press(.left, 2), .end], "korte tik")
+        precondition(tap(0.02, 0.2, for: 0.5).isEmpty && tap(0.02, 0.2, for: 0.1, to: 0.03).isEmpty, "rusten of duwen is geen tik")
+        precondition(tap(0.02, 0.2, for: 0.1, key: false).isEmpty, "ingedrukt (klikken) of getypt is geen tik")
+        precondition(tap(0.02, 0.2, for: 0.1, to: 0.3).isEmpty && tap(0.98, 0.5, for: 0.1).isEmpty && tap(0.5, 0.5, for: 0.1).isEmpty, "links schuift niet, rechts en midden hebben geen knoppen")
+        _ = g.step(f(0.02, 0.5), key: false)
+        precondition(g.step(f(0.02, 0.5) + f(0.5, 0.5, 2), key: true).isEmpty && g.step([], key: false).isEmpty, "twee vingers zijn geen knop")
+        PadTaps.selfTest()
         PadShape.selfTest()
         PadShot.selfTest()
         PadSizes.selfTest()

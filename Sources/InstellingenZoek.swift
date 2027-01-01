@@ -237,7 +237,8 @@ struct SettingsItem: Identifiable {
             pad(.edges, L("Bottom edge"), "bottom lower onder onderkant onderrand rand unten bas bord abajo borde", edge: .bottom),
             pad(.edges, L("Works without a key too"), "without key no key always zonder toets altijd los ohne taste sans touche sin tecla"),
             pad(.edges, L("Edge width"), "width size mm millimetre border breedte maat grootte grens breite grosse largeur taille ancho tamano"),
-            pad(.edges, L("Tap the top edge for music"), "music play pause next previous spotify buttons skip muziek afspelen pauze volgende vorige knoppen nummer musik wiedergabe nachster musique lecture suivant musica reproducir siguiente", edge: .top),
+            pad(.edges, L("Buttons when you tap"), "button tap click action edge music play pause next previous spotify skip split two three knop knoppen tik tikken muziek afspelen pauze volgende vorige nummer rand twee drie boven onder taste tasten tippen musik wiedergabe nachster bouton boutons toucher musique lecture suivant boton botones tocar musica reproducir siguiente"),
+            pad(.edges, L("Tapping works without a key too"), "tap button without key tikken knop zonder toets los tippen ohne taste toucher sans touche tocar sin tecla"),
             pad(.edges, L("Width of all edges"), "width all same breedte alle gelijk breite alle largeur toutes ancho todos", more: true),
             pad(.edges, L("Top corners belong to"), "corner corners top bottom hoek hoeken boven onder ecke ecken coin coins esquina esquinas", more: true),
             pad(.edges, L("Video or music: one full slide is"), "scrub seek video youtube music timeline minutes spoelen doorspoelen schuiven muziek minuten tijdlijn vorspulen avancer rembobiner adelantar", more: true),
@@ -266,7 +267,7 @@ struct SettingsItem: Identifiable {
         for (q, want) in [("donker", "Mode"), ("DARK", "Mode"), ("taal", "Language"), ("sprache", "Language"), ("hoe zet ik de taal om", "Language"), ("idioma", "Language"),
                           ("sneltoets", "Shortcut to show or hide Fusebox"), ("opstarten", "Open at login"), ("terugzetten", "Reset everything…"), ("lettertype", "Font"),
                           ("schermafbeelding", "Screenshot"), ("schermafbeeling", "Screenshot"), ("trillen", "Small taps under your finger"), ("hoeken", "Top corners belong to"),
-                          ("schermhelderheid", "Brightness"), ("batterijlimiet", "Limit charging"), ("hertz", "Always the highest refresh rate"), ("grösse", "Text size"), ("changelog", "What's new"), ("spotify", "Tap the top edge for music")] {
+                          ("schermhelderheid", "Brightness"), ("batterijlimiet", "Limit charging"), ("hertz", "Always the highest refresh rate"), ("grösse", "Text size"), ("changelog", "What's new"), ("spotify", "Buttons when you tap"), ("knoppen", "Buttons when you tap")] {
             let got = find(q).prefix(3).map(\.title)
             precondition(got.contains(want) && (q != "schermafbeeling" && q != "donker" || got.first == want), "zoeken: \(q) → \(got)")
         }

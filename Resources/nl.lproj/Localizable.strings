@@ -2034,13 +2034,11 @@
 "Keyboard light" = "Toetsenbordverlichting";
 "Keys" = "Toetsen";
 "Learned" = "Geleerd";
-"Left is previous, middle is play or pause, right is next. Some players don't have all three." = "Links is vorige, midden is afspelen of pauzeren, rechts is volgende. Niet elke speler kent ze alle drie.";
 "Left ⇧" = "Linker ⇧";
 "Left ⌘" = "Linker ⌘";
 "Left ⌥" = "Linker ⌥";
 "Microphone level" = "Microfoonniveau";
 "Middle" = "Midden";
-"Music buttons" = "Muziekknoppen";
 "No keyboard light found" = "Geen toetsenbordverlichting gevonden";
 "Not recognised" = "Niet herkend";
 "On screen" = "Beeld";
@@ -2061,7 +2059,6 @@
 "Sliding" = "Schuiven";
 "Slow" = "Langzaam";
 "Steps" = "Stappen";
-"Tap the top edge for music" = "Tikken op de bovenrand voor muziek";
 "Teach" = "Leren";
 "Teach again" = "Opnieuw leren";
 "The whole video" = "De hele video";
@@ -2136,3 +2133,11 @@
 "Width of all edges" = "Breedte van alle randen";
 "Width without a key" = "Breedte zonder toets";
 "Works without a key too" = "Werkt ook zonder toets";
+"Buttons when you tap" = "Knoppen als je tikt";
+"Sliding keeps working: a tap is a button, moving along the edge is a slide." = "Schuiven blijft werken: een tik is een knop, langs de rand bewegen is schuiven.";
+"Tapping works without a key too" = "Tikken werkt ook zonder toets";
+"Every short tap on this edge then presses a button, also when you only meant to click." = "Elke korte tik op deze rand is dan een knop, ook als je alleen wilde klikken.";
+"Tap an edge" = "Tikken op een rand";
+"Previous track" = "Vorig nummer";
+"Next track" = "Volgend nummer";
+"Buttons on the edges" = "Knoppen op de randen";

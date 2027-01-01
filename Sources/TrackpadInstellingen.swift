@@ -132,7 +132,10 @@ private struct KeysPart: View {
 // MARK: Randen
 
 private struct EdgesPart: View {
-    @AppStorage("padButtons") private var buttons = true
+    @AppStorage(PadZone.left.tapKey) private var tapLeft = PadTaps.start(.left)
+    @AppStorage(PadZone.right.tapKey) private var tapRight = PadTaps.start(.right)
+    @AppStorage(PadZone.top.tapKey) private var tapTop = PadTaps.start(.top)
+    @AppStorage(PadZone.bottom.tapKey) private var tapBottom = PadTaps.start(.bottom)
     @AppStorage("padStep") private var step = 1
     @AppStorage("padSpan") private var span = 5
     @AppStorage("padPress") private var press = 3
@@ -156,7 +159,7 @@ private struct EdgesPart: View {
 
     /// Is er een rand (ook bij een toets met een eigen indeling) die door video of muziek schuift?
     private var scrubs: Bool { [left, right, top, bottom].contains("scrub") || PadLayer.list(keys).contains { $0.own.values.contains("scrub") } }
-    private var anyFree: Bool { freeLeft && PadZone.slides(left) || freeRight && PadZone.slides(right) || freeTop && PadZone.slides(top) || freeBottom && PadZone.slides(bottom) }
+    private var anyFree: Bool { freeLeft && PadZone.slides(left) || freeRight && PadZone.slides(right) || freeTop && PadZone.slides(top) || freeBottom && PadZone.slides(bottom) || [tapLeft, tapRight, tapTop, tapBottom].contains { let t = PadTaps($0); return t.works && t.free } }
 
     var body: some View {
         OneEdge(zone: spot.edge).id(spot.edge)
@@ -178,10 +181,10 @@ private struct EdgesPart: View {
     @ViewBuilder private var more: some View {
         WidthRow(title: "Width of all edges", value: $width, own: $sizes)
         if anyFree { WidthRow(title: "Width without a key", value: $freeWidth, own: $freeSizes) }
-        if top != "off" || buttons {
+        if top != "off" || PadTaps(tapTop).works {
             Picker("Top corners belong to", selection: $cornerTop) { Text("Left and right").tag(false); Text("Top edge").tag(true) }
         }
-        if bottom != "off" {
+        if bottom != "off" || PadTaps(tapBottom).works {
             Picker("Bottom corners belong to", selection: $cornerBottom) { Text("Left and right").tag(false); Text("Bottom edge").tag(true) }
         }
         if scrubs {
@@ -209,18 +212,18 @@ private struct EdgesPart: View {
 private struct OneEdge: View {
     let zone: PadZone
     @ObservedObject private var spot = PadSpot.shared
-    @AppStorage("padButtons") private var buttons = true
     @AppStorage("padWidth") private var width = 10.0
     @AppStorage("padFreeWidth") private var freeWidth = 4.0
     @AppStorage("padSizes") private var sizes = ""
     @AppStorage("padFreeSizes") private var freeSizes = ""
     @AppStorage private var what: String
     @AppStorage private var free: Bool
+    @AppStorage private var tapRaw: String
 
-    init(zone: PadZone) { self.zone = zone; _what = AppStorage(wrappedValue: "off", zone.key); _free = AppStorage(wrappedValue: false, zone.freeKey) }
+    init(zone: PadZone) { self.zone = zone; _tapRaw = AppStorage(wrappedValue: PadTaps.start(zone), zone.tapKey); _what = AppStorage(wrappedValue: "off", zone.key); _free = AppStorage(wrappedValue: false, zone.freeKey) }
 
     var body: some View {
-        let slides = PadZone.slides(what)
+        let slides = PadZone.slides(what), taps = PadTaps(tapRaw), looseTaps = taps.works && taps.free
         Section {
             Picker(selection: $spot.edge) {
                 ForEach(PadLayer.zones, id: \.self) { Text($0.title).tag($0) }
@@ -229,26 +232,90 @@ private struct OneEdge: View {
                 Text("Or click one in the picture.")
             }
             EdgeRow(zone: zone)
-            if zone == .top {
-                Toggle(isOn: $buttons) {
-                    Text("Tap the top edge for music")
-                    Text("Left is previous, middle is play or pause, right is next. Some players don't have all three.")
-                }
-            }
-            if what != "off" || zone == .top && buttons { OneWidth(title: "Edge width", zone: zone, common: width, own: $sizes) }
+            if what != "off" || taps.works { OneWidth(title: "Edge width", zone: zone, common: width, own: $sizes) }
             if slides {   // een schermafbeelding werkt alleen met toets: anders gaat het per ongeluk
                 Toggle(isOn: $free) {
                     Text("Works without a key too")
                     Text("Just slide along the edge, without holding anything.")
                 }
-                if free { OneWidth(title: "Width without a key", zone: zone, common: freeWidth, own: $freeSizes) }
             }
+            if slides && free || looseTaps { OneWidth(title: "Width without a key", zone: zone, common: freeWidth, own: $freeSizes) }
         } header: {
             Text("Slide along an edge")
         } footer: {
             if slides, free { Text("It only counts if your finger lands on the edge and then slides along it. Dragging something to the edge, clicking and typing are left alone.")
                 .font(.caption).foregroundStyle(.secondary) }
         }
+        TapPart(zone: zone, raw: $tapRaw)
+    }
+}
+
+/// De knoppen van één rand: geen, twee of drie, en wat elke knop doet.
+private struct TapPart: View {
+    let zone: PadZone
+    @Binding var raw: String
+
+    var body: some View {
+        let t = PadTaps(raw), side = zone == .left || zone == .right
+        Section {
+            Picker(selection: Binding(get: { t.count }, set: { n in change { $0.count = n } })) {
+                Text("None").tag(0); Text(verbatim: "2").tag(2); Text(verbatim: "3").tag(3)
+            } label: {
+                Text("Buttons when you tap")
+                Text("Sliding keeps working: a tap is a button, moving along the edge is a slide.")
+            }
+            .pickerStyle(.segmented)
+            ForEach(t.places, id: \.self) { i in
+                LabeledContent(side ? [L("Top"), L("Middle"), L("Bottom")][i] : [L("Left"), L("Middle"), L("Right")][i]) {
+                    ActionMenu(now: t.actions[i]) { a in change { $0.actions[i] = a } }
+                }
+            }
+            if t.works {
+                Toggle(isOn: Binding(get: { t.free }, set: { v in change { $0.free = v } })) {
+                    Text("Tapping works without a key too")
+                    Text("Every short tap on this edge then presses a button, also when you only meant to click.")
+                }
+            }
+        } header: {
+            Text("Tap an edge")
+        }
+    }
+
+    private func change(_ f: (inout PadTaps) -> Void) {
+        var t = PadTaps(raw)
+        f(&t)
+        raw = t.raw
+    }
+}
+
+/// Menu met alles wat een vorm of knop kan doen.
+private struct ActionMenu: View {
+    let now: PadAction, pick: (PadAction) -> Void
+
+    var body: some View {
+        Menu(now.title) {
+            ForEach(PadAction.fixed, id: \.id) { a in Button { pick(a) } label: { Label(a.title, systemImage: a.icon) } }
+            Section("Screenshot") {   // geen submenu: dat klapt op een trackpad te makkelijk dicht
+                ForEach(PadShot.allCases, id: \.self) { s in Button { choose(s) } label: { Label(s.short, systemImage: s.icon) } }
+            }
+            Divider()
+            Button("Open an app…") { chooseApp() }
+        }
+        .fixedSize()
+    }
+
+    private func choose(_ s: PadShot) {
+        pick(.shot(s))
+        // Pas vragen als het menu dicht is
+        if s.needsPermission, !PadShot.allowed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { PadShot.ask() } }
+    }
+
+    private func chooseApp() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.application]
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        guard p.runModal() == .OK, let u = p.url, let id = Bundle(url: u)?.bundleIdentifier else { return }
+        pick(.app(id))
     }
 }
 
@@ -412,15 +479,8 @@ private struct ShapeRow: View {
                 Text("Hold your key and draw it (\(hud.learned.count)/\(PadShape.lessons))").foregroundStyle(.secondary)
                 Button("Stop") { hud.teach(nil) }
             } else {
-                Menu(now.title) {
-                    ForEach(PadAction.fixed, id: \.id) { a in Button { pick(a.id) } label: { Label(a.title, systemImage: a.icon) } }
-                    Section("Screenshot") {   // geen submenu: dat klapt op een trackpad te makkelijk dicht
-                        ForEach(PadShot.allCases, id: \.self) { s in Button { pick(s.rawValue) } label: { Label(s.short, systemImage: s.icon) } }
-                    }
-                    Divider()
-                    Button("Open an app…") { choose() }
-                }
-                .fixedSize()
+                // Vastzetten in de lijst: ook met "Niets" blijft de rij staan tot je hem weghaalt
+                ActionMenu(now: now) { PadShape.show(shape, true); raw = $0.id }
                 if own.isEmpty { Button("Teach") { hud.teach(shape) } } else {
                     Menu("Learned") { Button("Teach again") { hud.teach(shape) }; Button("Forget my version") { own = "" } }.fixedSize()
                 }
@@ -433,22 +493,6 @@ private struct ShapeRow: View {
                 Text(shape.title)
             }
         }
-    }
-
-    /// Vastzetten in de lijst: ook met "Niets" blijft de rij staan tot je hem weghaalt.
-    private func pick(_ id: String) {
-        PadShape.show(shape, true)
-        raw = id
-        // Pas vragen als het menu dicht is
-        if PadShot(rawValue: id)?.needsPermission == true, !PadShot.allowed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { PadShot.ask() } }
-    }
-
-    private func choose() {
-        let p = NSOpenPanel()
-        p.allowedContentTypes = [.application]
-        p.directoryURL = URL(fileURLWithPath: "/Applications")
-        guard p.runModal() == .OK, let u = p.url, let id = Bundle(url: u)?.bundleIdentifier else { return }
-        pick(PadAction.app(id).id)
     }
 }
 
@@ -507,7 +551,7 @@ private struct ScreenPart: View {
         }
         Section {
             ForEach(PadSlide.levels.filter { $0 != .off }, id: \.self) { ShowRow(kind: $0) }
-            Toggle(isOn: $music) { Label("Music buttons", systemImage: "playpause.fill") }
+            Toggle(isOn: $music) { Label("Buttons on the edges", systemImage: "playpause.fill") }
             Toggle(isOn: $line) { Label("Your drawing", systemImage: "scribble.variable") }
             Toggle(isOn: $action) { Label("What a shape does", systemImage: "circle") }
         } header: {
@@ -596,7 +640,10 @@ private struct PadPicture: View {
     @AppStorage(PadZone.top.freeKey) private var freeTop = false
     @AppStorage(PadZone.bottom.freeKey) private var freeBottom = false
     @AppStorage("trackpad") private var on = false
-    @AppStorage("padButtons") private var buttons = true
+    @AppStorage(PadZone.left.tapKey) private var tapLeft = PadTaps.start(.left)
+    @AppStorage(PadZone.right.tapKey) private var tapRight = PadTaps.start(.right)
+    @AppStorage(PadZone.top.tapKey) private var tapTop = PadTaps.start(.top)
+    @AppStorage(PadZone.bottom.tapKey) private var tapBottom = PadTaps.start(.bottom)
     @AppStorage("padWidth") private var width = 10.0
     @AppStorage("padFreeWidth") private var freeWidth = 4.0
     @AppStorage("padSizes") private var sizes = ""
@@ -626,10 +673,11 @@ private struct PadPicture: View {
     var body: some View {
         let mm = PadReader.shared.size, aspect = mm.width / mm.height, s = CGSize(width: 330, height: 330 / aspect)
         let what: [PadZone: String] = [.left: left, .right: right, .top: top, .bottom: bottom]
-        let keyed = plan(s, aspect, width, sizes, [.left: left != "off", .right: right != "off", .top: top != "off" || buttons, .bottom: bottom != "off"])
+        let taps = [PadZone.left: tapLeft, .right: tapRight, .top: tapTop, .bottom: tapBottom].mapValues { PadTaps($0) }
+        let keyed = plan(s, aspect, width, sizes, what.reduce(into: [:]) { $0[$1.key] = $1.value != "off" || taps[$1.key]?.works == true })
         let slides = what.mapValues { $0 != "off" && PadShot(rawValue: $0) == nil }
         let on2: [PadZone: Bool] = [.left: freeLeft, .right: freeRight, .top: freeTop, .bottom: freeBottom]
-        let free = plan(s, aspect, freeWidth, freeSizes, slides.reduce(into: [:]) { $0[$1.key] = $1.value && on2[$1.key] == true })
+        let free = plan(s, aspect, freeWidth, freeSizes, slides.reduce(into: [:]) { $0[$1.key] = $1.value && on2[$1.key] == true || taps[$1.key]?.works == true && taps[$1.key]?.free == true })
         let edges = PadSizes.zones.filter { keyed.has[$0] == true }, loose = PadSizes.zones.filter { free.has[$0] == true }
         VStack(spacing: 8) {
             ZStack(alignment: .topLeading) {
@@ -638,13 +686,9 @@ private struct PadPicture: View {
                     let every = plan(s, aspect, width, sizes, what.mapValues { _ in true })
                     ForEach(PadSizes.zones.filter { !edges.contains($0) }, id: \.self) { z in cell(z, "plus", every.rect(z)) }
                 }
-                ForEach(edges, id: \.self) { z in cell(z, z == .top && buttons ? "" : icon(what[z] ?? "off"), keyed.rect(z)) }
-                if buttons {
-                    let r = keyed.rect(.top)
-                    HStack(spacing: 30) { ForEach(PadControl.buttons.indices, id: \.self) { Image(systemName: PadControl.buttons[$0].1) } }
-                        .font(.caption).foregroundStyle(.secondary).position(x: r.midX, y: r.midY).allowsHitTesting(false)
-                }
+                ForEach(edges, id: \.self) { z in cell(z, taps[z]?.works == true ? "" : icon(what[z] ?? "off"), keyed.rect(z)) }
                 ForEach(loose, id: \.self) { z in Path(free.rect(z)).fill(.orange.opacity(hud.touched == z ? 0.5 : 0.22)).allowsHitTesting(false) }
+                ForEach(edges.filter { taps[$0]?.works == true }, id: \.self) { z in TapMarks(taps: taps[z]!, side: z == .left || z == .right, rect: keyed.rect(z), pad: s) }
                 if on { FingerDot().allowsHitTesting(false) }
                 ForEach(edges, id: \.self) { z in EdgeHandle(zone: z, rect: keyed.rect(z), size: s, color: .accentColor, dashed: false, at: 0.36) { set(z, $0, aspect, free: false) } }
                 ForEach(loose, id: \.self) { z in EdgeHandle(zone: z, rect: free.rect(z), size: s, color: .orange, dashed: true, at: 0.64) { set(z, $0, aspect, free: true) } }
@@ -703,6 +747,30 @@ private struct PadPicture: View {
         .contentShape(.rect)
         .onTapGesture { if edge { spot.edge = z; spot.part = .edges } }
         .position(x: r.midX, y: r.midY)
+    }
+}
+
+/// De knoppen van één rand in het plaatje. De grenzen lopen over het hele trackpad, ook waar de hoek van een andere rand is: zo tikt het ook.
+private struct TapMarks: View {
+    let taps: PadTaps, side: Bool, rect: CGRect, pad: CGSize
+    var body: some View {
+        let long = side ? pad.height : pad.width, from = side ? rect.minY : rect.minX, to = side ? rect.maxY : rect.maxX, n = CGFloat(taps.count)
+        ZStack {
+            Path { p in
+                for i in 1..<max(2, taps.count) {
+                    let at = long * CGFloat(i) / n
+                    p.move(to: side ? CGPoint(x: rect.minX + 3, y: at) : CGPoint(x: at, y: rect.minY + 3))
+                    p.addLine(to: side ? CGPoint(x: rect.maxX - 3, y: at) : CGPoint(x: at, y: rect.maxY - 3))
+                }
+            }
+            .stroke(.secondary.opacity(0.6), lineWidth: 1)
+            ForEach(Array(taps.places.enumerated()), id: \.offset) { i, place in
+                let at = (max(from, long * CGFloat(i) / n) + min(to, long * CGFloat(i + 1) / n)) / 2
+                PadIcon(action: taps.actions[place], size: 10).foregroundStyle(.secondary).position(x: side ? rect.midX : at, y: side ? at : rect.midY)
+            }
+        }
+        .frame(width: pad.width, height: pad.height)
+        .allowsHitTesting(false)
     }
 }
 

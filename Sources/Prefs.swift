@@ -25,8 +25,8 @@ enum Prefs {
             // Menubalk
             "menubarMetrics": "cpu", "menubarMetricsHidden": "", "menubarStyle": "text", "menubarSplit": false,
             "menuStyle": "panel", "menuParts": "status,values,top,links", "richPanel": true,
-            // Trackpad als bedieningspaneel (standaard uit); randen: PadSlide-id's, vormen: PadAction-id's, toetsen: PadLayer (één per regel)
-            "trackpad": false, "padKeys": "", "padButtons": true, "padHaptic": true, "padStep": 1, "padPress": 3, "padSpan": 5, "padWidth": 10.0, "padFreeWidth": 4.0,
+            // Trackpad als bedieningspaneel (standaard uit); randen: PadSlide-id's, knoppen: PadTaps, vormen: PadAction-id's, toetsen: PadLayer (één per regel)
+            "trackpad": false, "padKeys": "", "padHaptic": true, "padStep": 1, "padPress": 3, "padSpan": 5, "padWidth": 10.0, "padFreeWidth": 4.0,
             "padSizes": "", "padShapes": "", "padFreeSizes": "", "padCornerTop": false, "padCornerBottom": false,
             "padHud": true, "padHudPlace": "bottom", "padHudShape": "auto", "padHudSize": "normal", "padHudNumber": true, "padHudMusic": true, "padHudLine": true, "padHudAction": true,
             "padShape.circle": "mission", "padShape.tick": "fusebox", "padShape.roof": "windows", "padShape.zed": "off",
@@ -41,7 +41,7 @@ enum Prefs {
             "setupDone": false,
         ]
         for (z, what) in [(PadZone.left, "brightness"), (.right, "volume"), (.top, "scrub"), (.bottom, "off")] {
-            d[z.key] = what; d[z.modeKey] = "relative"; d[z.speedKey] = 1.0; d[z.flipKey] = false; d[z.freeKey] = false
+            d[z.key] = what; d[z.modeKey] = "relative"; d[z.speedKey] = 1.0; d[z.flipKey] = false; d[z.freeKey] = false; d[z.tapKey] = PadTaps.start(z)
         }
         for s in PadShape.more + PadShape.own { d[s.key] = "off" }
         for k in PadSlide.levels where k != .off { d[k.showKey] = k.hasApple ? "apple" : "own" }
@@ -54,7 +54,12 @@ enum Prefs {
     /// Horen bij deze Mac, gaan niet mee bij delen en importeren.
     static let local: Set<String> = ["pingHost", "pingHostLast", "lastSeenBuild", "setupDone", "page", "settingsTab", "fanMode", "fanCurve", "chargeLimitOn", "chargeLimit", "chargeHeat", "keepDays", "autoUpdate"]   // niet via een gedeeld bestand: anders kan iemand je geschiedenis laten wissen of updates uitzetten
 
-    static func register(_ d: UserDefaults = .standard) { d.register(defaults: defaults) }
+    static func register(_ d: UserDefaults = .standard) {
+        d.register(defaults: defaults)
+        // Tot 0.18.2 had alleen de bovenrand knoppen, met één schakelaar: uit blijft uit
+        if d.object(forKey: "padButtons") as? Bool == false { d.set("0 0 previous,play,next", forKey: PadZone.top.tapKey) }
+        d.removeObject(forKey: "padButtons")
+    }
 
     /// Alle bekende instellingen als JSON: als momentopname compleet, om te delen zonder `local`.
     static func export(_ d: UserDefaults = .standard, skipping: Set<String> = []) -> Data {
@@ -98,7 +103,7 @@ enum Prefs {
         if let v = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { apply(v) }
     }
 
-    static func longest(_ key: String) -> Int { key == "padKeys" ? 500 : 200 }   // vijf toetsen met elk een eigen indeling
+    static func longest(_ key: String) -> Int { key == "padKeys" || key.hasPrefix("padTaps.") ? 500 : 200 }   // vijf toetsen met elk een eigen indeling; drie app-id's
 
     private static func coerce(_ v: Any, like def: Any, longest: Int = 200) -> Any? {
         let num = v as? NSNumber, isBool = num.map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false

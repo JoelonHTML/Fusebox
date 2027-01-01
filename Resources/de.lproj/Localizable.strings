@@ -2034,13 +2034,11 @@
 "Keyboard light" = "Tastaturbeleuchtung";
 "Keys" = "Tasten";
 "Learned" = "Gelernt";
-"Left is previous, middle is play or pause, right is next. Some players don't have all three." = "Links ist Zurück, Mitte Wiedergabe oder Pause, rechts Weiter. Manche Player haben nicht alle drei.";
 "Left ⇧" = "Linke ⇧";
 "Left ⌘" = "Linke ⌘";
 "Left ⌥" = "Linke ⌥";
 "Microphone level" = "Mikrofonpegel";
 "Middle" = "Mitte";
-"Music buttons" = "Musiktasten";
 "No keyboard light found" = "Keine Tastaturbeleuchtung gefunden";
 "Not recognised" = "Nicht erkannt";
 "On screen" = "Bildschirmanzeige";
@@ -2061,7 +2059,6 @@
 "Sliding" = "Schieben";
 "Slow" = "Langsam";
 "Steps" = "Schritte";
-"Tap the top edge for music" = "Oberen Rand für Musik antippen";
 "Teach" = "Anlernen";
 "Teach again" = "Neu anlernen";
 "The whole video" = "Dem ganzen Video";
@@ -2136,3 +2133,11 @@
 "Width of all edges" = "Breite aller Ränder";
 "Width without a key" = "Breite ohne Taste";
 "Works without a key too" = "Geht auch ohne Taste";
+"Buttons when you tap" = "Tasten beim Tippen";
+"Sliding keeps working: a tap is a button, moving along the edge is a slide." = "Schieben funktioniert weiter: Tippen ist eine Taste, am Rand entlang bewegen ist Schieben.";
+"Tapping works without a key too" = "Tippen funktioniert auch ohne Taste";
+"Every short tap on this edge then presses a button, also when you only meant to click." = "Jedes kurze Tippen auf diesen Rand löst dann eine Taste aus, auch wenn du nur klicken wolltest.";
+"Tap an edge" = "Auf einen Rand tippen";
+"Previous track" = "Vorheriger Titel";
+"Next track" = "Nächster Titel";
+"Buttons on the edges" = "Tasten an den Rändern";

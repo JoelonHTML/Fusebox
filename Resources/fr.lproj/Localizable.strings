@@ -2034,13 +2034,11 @@
 "Keyboard light" = "Rétroéclairage du clavier";
 "Keys" = "Touches";
 "Learned" = "Apprise";
-"Left is previous, middle is play or pause, right is next. Some players don't have all three." = "À gauche : précédent ; au milieu : lecture ou pause ; à droite : suivant. Certains lecteurs n’ont pas les trois.";
 "Left ⇧" = "⇧ gauche";
 "Left ⌘" = "⌘ gauche";
 "Left ⌥" = "⌥ gauche";
 "Microphone level" = "Niveau du micro";
 "Middle" = "Centre";
-"Music buttons" = "Boutons de musique";
 "No keyboard light found" = "Aucun rétroéclairage de clavier détecté";
 "Not recognised" = "Non reconnue";
 "On screen" = "À l’écran";
@@ -2061,7 +2059,6 @@
 "Sliding" = "Glissement";
 "Slow" = "Lente";
 "Steps" = "Pas";
-"Tap the top edge for music" = "Toucher le bord supérieur pour la musique";
 "Teach" = "Apprendre";
 "Teach again" = "Réapprendre";
 "The whole video" = "La vidéo entière";
@@ -2136,3 +2133,11 @@
 "Width of all edges" = "Largeur de tous les bords";
 "Width without a key" = "Largeur sans touche";
 "Works without a key too" = "Marche aussi sans touche";
+"Buttons when you tap" = "Boutons au toucher";
+"Sliding keeps working: a tap is a button, moving along the edge is a slide." = "Le glissement continue de fonctionner : toucher, c'est un bouton ; longer le bord, c'est glisser.";
+"Tapping works without a key too" = "Toucher fonctionne aussi sans touche";
+"Every short tap on this edge then presses a button, also when you only meant to click." = "Chaque toucher bref sur ce bord actionne alors un bouton, même si vous vouliez seulement cliquer.";
+"Tap an edge" = "Toucher un bord";
+"Previous track" = "Morceau précédent";
+"Next track" = "Morceau suivant";
+"Buttons on the edges" = "Boutons sur les bords";

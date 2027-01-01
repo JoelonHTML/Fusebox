@@ -45,7 +45,7 @@ enum PadPlace: String, CaseIterable {
 @MainActor
 final class PadHud: ObservableObject {
     static let shared = PadHud()
-    enum Show: Equatable { case level(PadSlide, Int), buttons(Int), scrub(Double, Double, Double), draw, note(String, String) }
+    enum Show: Equatable { case level(PadSlide, Int), buttons(PadZone, Int), scrub(Double, Double, Double), draw, note(String, String) }
     @Published private(set) var show = Show.draw
     @Published private(set) var line: [CGPoint] = []
     /// Welk deel je nu aanraakt; ook voor het plaatje in Instellingen.
@@ -67,7 +67,7 @@ final class PadHud: ObservableObject {
         if k.show == "off" || apple && k.show == "apple" { return }
         put(.level(k, v))
     }
-    func buttons(_ i: Int) { put(.buttons(i)) }
+    func buttons(_ z: PadZone, _ i: Int) { put(.buttons(z, i)) }
     func scrub(_ at: Double, _ length: Double, _ moved: Double) { put(.scrub(at, length, moved)) }
     /// Pas zichtbaar zodra er echt getekend wordt: een gewone tik in het midden laat niets zien.
     func draw() { close(); turn += 1; show = .draw }
@@ -151,6 +151,15 @@ private struct HudGlass: NSViewRepresentable {
     func updateNSView(_ v: NSGlassEffectView, context: Context) { v.cornerRadius = radius }
 }
 
+/// Teken van een knop; een app met zijn eigen icoon. Niets = een streepje.
+struct PadIcon: View {
+    let action: PadAction, size: CGFloat
+    var body: some View {
+        if let i = action.appIcon { Image(nsImage: i).resizable().frame(width: size * 1.5, height: size * 1.5) }
+        else { Image(systemName: action == .off ? "minus" : action.icon).symbolVariant(.fill).font(.system(size: size, weight: .medium)) }
+    }
+}
+
 /// Zoals het volume- en helderheidsbeeld van macOS: Liquid Glass, wit, een balk van zestien blokjes.
 struct PadHudView: View {
     @ObservedObject var hud: PadHud
@@ -179,11 +188,11 @@ struct PadHudView: View {
                 HStack(spacing: 12 * k) { icon; Blocks(part: Double(v) / 100, tall: false, k: k).frame(height: 5 * k); if number { text } }
                     .padding(.horizontal, 20 * k).frame(width: 300 * k, height: 64 * k)
             }
-        case .buttons(let on):
-            let layout = tall ? AnyLayout(VStackLayout(spacing: 8 * k)) : AnyLayout(HStackLayout(spacing: 22 * k))
+        case .buttons(let z, let on):
+            let taps = PadTaps.now(z), layout = tall || z == .left || z == .right ? AnyLayout(VStackLayout(spacing: 8 * k)) : AnyLayout(HStackLayout(spacing: 22 * k))
             layout {
-                ForEach(PadControl.buttons.indices, id: \.self) { i in
-                    Image(systemName: PadControl.buttons[i].1).font(.system(size: 20 * k, weight: .medium))
+                ForEach(taps.places, id: \.self) { i in
+                    PadIcon(action: taps.actions[i], size: 20 * k)
                         .frame(width: 48 * k, height: 48 * k).opacity(i == on ? 1 : 0.55)
                         .background(.white.opacity(i == on ? 0.25 : 0), in: .circle)
                 }

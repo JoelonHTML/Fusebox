@@ -214,6 +214,7 @@ extension PadZone {
     var speedKey: String { "padSpeed." + rawValue }
     var flipKey: String { "padFlip." + rawValue }
     var freeKey: String { "padFree." + rawValue }     // ook zonder toets
+    var tapKey: String { "padTaps." + rawValue }      // PadTaps
 }
 
 /// Eén schuifbeweging, los van macOS (en dus te testen).
@@ -242,10 +243,39 @@ struct PadTravel {
     }
 }
 
-/// Wat een vorm kan doen. Opgeslagen als vaste id; een app als "app:<bundle-id>".
+/// Knoppen van één rand. Opgeslagen als "<aantal: 0, 2 of 3> <1 = ook zonder toets> <eerste>,<middelste>,<laatste>", van links of van boven.
+/// Bij twee knoppen doet de middelste niet mee.
+struct PadTaps: Equatable {
+    var count = 0, free = false, actions = [PadAction](repeating: .off, count: 3)
+    init(_ raw: String) {
+        let p = raw.split(separator: " ", maxSplits: 2).map(String.init)
+        guard p.count == 3, let n = Int(p[0]), [2, 3].contains(n) || n == 0 else { return }
+        count = n; free = p[1] == "1"
+        for (i, a) in p[2].split(separator: ",", omittingEmptySubsequences: false).prefix(3).enumerated() { actions[i] = PadAction(String(a)) }
+    }
+    var raw: String { "\(count) \(free ? 1 : 0) \(actions.map(\.id).joined(separator: ","))" }
+    /// Welke knoppen er zijn: 0 en 2, of alle drie.
+    var places: [Int] { count == 3 ? [0, 1, 2] : count == 2 ? [0, 2] : [] }
+    /// Doet er minstens één iets? Anders is de rand gewoon om te schuiven.
+    var works: Bool { places.contains { actions[$0] != .off } }
+    static func start(_ z: PadZone) -> String { z == .top ? "3 0 previous,play,next" : "0 0 off,off,off" }
+    static func now(_ z: PadZone) -> PadTaps { PadTaps(UserDefaults.standard.string(forKey: z.tapKey) ?? "") }
+
+    static func selfTest() {
+        var t = PadTaps(start(.top))
+        precondition(t.works && !t.free && t.places == [0, 1, 2] && t.actions == [.previous, .play, .next] && t.raw == start(.top), "bovenrand: muziek")
+        t.count = 2; t.free = true; t.actions[2] = .app("com.example.App"); t.actions[0] = .shot(.copy)
+        precondition(PadTaps(t.raw) == t && t.places == [0, 2], "heen en terug")
+        t.actions = [.off, .play, .off]
+        precondition(!t.works && !PadTaps(start(.left)).works, "alleen de verborgen middelste telt niet")
+        precondition(["", "x", "9 1 play,play,play", "-1 0 a", "3"].allSatisfy { PadTaps($0) == PadTaps("") } && PadTaps("3 0 bogus,play").actions == [.off, .play, .off], "onzin")
+    }
+}
+
+/// Wat een vorm of knop kan doen. Opgeslagen als vaste id; een app als "app:<bundle-id>".
 enum PadAction: Equatable {
-    case off, mission, windows, desktop, lock, fusebox, play, mute, shot(PadShot), app(String)
-    static let fixed: [PadAction] = [.off, .mission, .windows, .desktop, .lock, .fusebox, .play, .mute]
+    case off, mission, windows, desktop, lock, fusebox, play, previous, next, mute, shot(PadShot), app(String)
+    static let fixed: [PadAction] = [.off, .mission, .windows, .desktop, .lock, .fusebox, .play, .previous, .next, .mute]
 
     init(_ id: String) {
         if id.hasPrefix("app:") { self = .app(String(id.dropFirst(4))) } else if let s = PadShot(rawValue: id) { self = .shot(s) } else { self = Self.fixed.first { $0.id == id } ?? .off }
@@ -253,7 +283,7 @@ enum PadAction: Equatable {
     var id: String {
         switch self {
         case .off: "off"; case .mission: "mission"; case .windows: "windows"; case .desktop: "desktop"; case .lock: "lock"
-        case .fusebox: "fusebox"; case .play: "play"; case .mute: "mute"; case .shot(let s): s.rawValue; case .app(let b): "app:" + b
+        case .fusebox: "fusebox"; case .play: "play"; case .previous: "previous"; case .next: "next"; case .mute: "mute"; case .shot(let s): s.rawValue; case .app(let b): "app:" + b
         }
     }
     private static func url(_ bundle: String) -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) }
@@ -266,6 +296,8 @@ enum PadAction: Equatable {
         case .lock: L("Lock the screen")
         case .fusebox: L("Show or hide Fusebox")
         case .play: L("Play or pause")
+        case .previous: L("Previous track")
+        case .next: L("Next track")
         case .mute: L("Sound on or off")
         case .shot(let s): s.title
         case .app(let b): Self.url(b).map { FileManager.default.displayName(atPath: $0.path) } ?? L("App not found")
@@ -274,7 +306,7 @@ enum PadAction: Equatable {
     var icon: String {
         switch self {
         case .off: "circle.slash"; case .mission: "rectangle.3.group"; case .windows: "macwindow.on.rectangle"; case .desktop: "menubar.dock.rectangle"
-        case .lock: "lock"; case .fusebox: "chart.bar"; case .play: "playpause"; case .mute: "speaker.slash"; case .shot(let s): s.icon; case .app: "app"
+        case .lock: "lock"; case .fusebox: "chart.bar"; case .play: "playpause"; case .previous: "backward"; case .next: "forward"; case .mute: "speaker.slash"; case .shot(let s): s.icon; case .app: "app"
         }
     }
 
@@ -291,6 +323,9 @@ enum PadAction: Equatable {
     enum Media: Int32 { case toggle = 2, next = 4, previous = 5 }
     static func send(_ m: Media) { _ = media?(m.rawValue, nil) }
 
+    /// Het echte icoon bij een app, anders het teken.
+    var appIcon: NSImage? { if case .app(let b) = self { Self.url(b).map { NSWorkspace.shared.icon(forFile: $0.path) } } else { nil } }
+
     @MainActor func run() {
         switch self {
         case .off: break
@@ -300,6 +335,8 @@ enum PadAction: Equatable {
         case .lock: _ = Self.lockNow?()
         case .fusebox: Hotkey.toggle()
         case .play: Self.send(.toggle)
+        case .previous: Self.send(.previous)
+        case .next: Self.send(.next)
         case .mute: Volume.sound.mute(!(Volume.sound.muted ?? false))
         case .shot(let s): s.take()
         case .app(let b): if let u = Self.url(b) { NSWorkspace.shared.openApplication(at: u, configuration: .init()) }
@@ -347,11 +384,12 @@ enum PadShot: String, CaseIterable {
         }
     }
 
-    /// Staat er ergens een schermafbeelding ingesteld die toestemming nodig heeft: vorm, rand of toets met eigen indeling.
+    /// Staat er ergens een schermafbeelding ingesteld die toestemming nodig heeft: vorm, rand, knop of toets met eigen indeling.
     static var used: Bool {
         let d = UserDefaults.standard
         let ids = PadShape.allCases.map { d.string(forKey: $0.key) ?? "" } + PadLayer.zones.map { d.string(forKey: $0.key) ?? "" }
             + PadLayer.list(d.string(forKey: "padKeys") ?? "").flatMap(\.own.values)
+            + PadLayer.zones.flatMap { z in let t = PadTaps.now(z); return t.places.map { t.actions[$0].id } }
         return ids.contains { PadShot(rawValue: $0)?.needsPermission == true }
     }
     @MainActor private static var waiting = false
@@ -512,7 +550,6 @@ extension PadShape {
 @MainActor
 final class PadControl {
     static let shared = PadControl()
-    static let buttons = [(PadAction.Media.previous, "backward.fill"), (.toggle, "playpause.fill"), (.next, "forward.fill")]
 
     private var on = false, zone: PadZone?, frozen: CGPoint?, watch: Timer?
     private var shield: NSPanel?
@@ -521,23 +558,26 @@ final class PadControl {
     private var lastScrub: (zone: PadZone, scrub: PadScrub)?
     private var shownLevel = 0, changed = false, keys = false, sliding = false, display = CGMainDisplayID()
     private var ports: [IONotificationPortRef] = []
-    private var restarts = 0, swept = 0.0
+    private var restarts = 0, shields = 0, swept = 0.0
     private var d: UserDefaults { .standard }
 
     private func kind(_ z: PadZone, _ l: PadLayer?) -> PadSlide { PadSlide(rawValue: l?.own[z] ?? d.string(forKey: z.key) ?? "") ?? .off }
     private func parts(_ l: PadLayer) -> PadGesture.Parts {
         .init(left: kind(.left, l) != .off, right: kind(.right, l) != .off, top: kind(.top, l) != .off, bottom: kind(.bottom, l) != .off,
-              taps: d.bool(forKey: "padButtons"), shapes: PadHud.shared.teaching != nil || PadShape.allCases.contains { $0.action != .off },
+              taps: taps { $0.works }, shapes: PadHud.shared.teaching != nil || PadShape.allCases.contains { $0.action != .off },
               width: Self.width(d.double(forKey: "padWidth")), depth: depth("padSizes"),
               topCorners: d.bool(forKey: "padCornerTop"), bottomCorners: d.bool(forKey: "padCornerBottom"))
     }
-    /// Randen die ook zonder toets werken. Tikken en tekenen niet: dat is dan gewoon klikken en de muis bewegen.
+    private func taps(_ want: (PadTaps) -> Bool) -> [PadZone: Int] {
+        PadLayer.zones.reduce(into: [:]) { let t = PadTaps.now($1); if want(t) { $0[$1] = t.count } }
+    }
+    /// Randen die ook zonder toets werken: schuiven en tikken elk apart aan te zetten. Tekenen niet: dat is dan de muis bewegen.
     private var free: PadGesture.Parts? {
         func on(_ z: PadZone) -> Bool { d.bool(forKey: z.freeKey) && kind(z, nil) != .off && kind(z, nil).shot == nil }   // geen schermafbeelding per ongeluk
-        let p = PadGesture.Parts(left: on(.left), right: on(.right), top: on(.top), bottom: on(.bottom), taps: false, shapes: false,
+        let p = PadGesture.Parts(left: on(.left), right: on(.right), top: on(.top), bottom: on(.bottom), taps: taps { $0.works && $0.free }, shapes: false,
                                  width: Self.width(d.double(forKey: "padFreeWidth")), depth: depth("padFreeSizes"),
                                  topCorners: d.bool(forKey: "padCornerTop"), bottomCorners: d.bool(forKey: "padCornerBottom"))
-        return p.left || p.right || p.top || p.bottom ? p : nil
+        return PadLayer.zones.contains(where: p.has) ? p : nil
     }
     private func depth(_ key: String) -> [PadZone: Double] {
         let s = PadReader.shared.size
@@ -601,13 +641,27 @@ final class PadControl {
         case .begin(let z, let at): self.layer = layer; begin(z, at)
         case .slide(let by, let at): slide(by, at, pad: pad)
         case .trace(let p): hold(); raiseShield(); PadHud.shared.trace(p)
-        case .press(let i):
-            guard Self.buttons.indices.contains(i) else { return }
-            lastScrub = nil   // misschien een ander nummer: plek opnieuw lezen
-            PadAction.send(Self.buttons[i].0); tick(pad)
+        case .press(let z, let i): press(z, i, pad: pad)
         case .shape(let points): shape(points, pad: pad)
         case .end: end()
         }
+    }
+
+    /// Knop op een rand. Zonder toets is er geen `begin` geweest: dan hier het beeld, en het vangnet voor de klik die macOS van de tik maakt.
+    private func press(_ z: PadZone, _ i: Int, pad: UInt64) {
+        let action = PadTaps.now(z).actions[i], hud = PadHud.shared, loose = zone == nil
+        guard on, action != .off else { return }
+        if loose { raiseShield(); dropShield() }
+        tick(pad)
+        if loose, d.bool(forKey: "padHudMusic") { showButtons(z, i); hud.closeSoon() }
+        // Tijdens het uitproberen verdwijnt anders het venster waar je in kijkt
+        if action == .fusebox, hud.practising { return }
+        lastScrub = nil   // misschien een ander nummer: plek opnieuw lezen
+        action.run()
+    }
+    private func showButtons(_ z: PadZone, _ i: Int) {
+        if zone == nil { PadHud.shared.screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main }
+        PadHud.shared.buttons(z, i)
     }
 
     private func shape(_ points: [CGPoint], pad: UInt64) {
@@ -653,7 +707,8 @@ final class PadControl {
         if z != .middle || !(layers.indices.contains(layer) && layers[layer].key.usesCommand) { raiseShield() }
         switch z {
         case .middle: PadHud.shared.draw()
-        case .top where d.bool(forKey: "padButtons") && layer != PadReader.freeLayer: if d.bool(forKey: "padHudMusic") { PadHud.shared.buttons(PadGesture.button(at)) }
+        case _ where layer != PadReader.freeLayer && PadTaps.now(z).works:   // nog niet duidelijk of je tikt of gaat schuiven
+            if d.bool(forKey: "padHudMusic") { showButtons(z, PadGesture.button(z, at, of: PadTaps.now(z).count)) }
         default: startSlide(z, at)
         }
     }
@@ -762,8 +817,14 @@ final class PadControl {
         frozen = nil
         PadHud.shared.touched = nil
         PadHud.shared.closeSoon()
-        // "Tik om te klikken" klikt pas ná het loslaten
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { MainActor.assumeIsolated { if self.zone == nil { self.shield?.orderOut(nil) } } }
+        dropShield()
+    }
+
+    /// "Tik om te klikken" klikt pas ná het loslaten.
+    private func dropShield() {
+        shields += 1
+        let mine = shields
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { MainActor.assumeIsolated { if self.zone == nil, self.shields == mine { self.shield?.orderOut(nil) } } }
     }
 
     private func tick(_ pad: UInt64) { if d.bool(forKey: "padHaptic") { PadReader.shared.tick(pad) } }
