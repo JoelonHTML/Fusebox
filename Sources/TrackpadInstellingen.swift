@@ -658,8 +658,8 @@ private struct PadPicture: View {
         let on2: [PadZone: Bool] = [.left: freeLeft, .right: freeRight, .top: freeTop, .bottom: freeBottom]
         let free = plan(s, aspect, freeWidth, freeSizes, slides.reduce(into: [:]) { $0[$1.key] = $1.value && on2[$1.key] == true || taps[$1.key]?.works == true && taps[$1.key]?.free == true })
         let edges = PadSizes.zones.filter { keyed.has[$0] == true }
-        // Grenzen alleen als je met de maat bezig bent: van deze rand, of van allemaal
-        let sizing = { (z: PadZone) in spot.part == .edges && (spot.all || spot.fine && spot.edge == z) }
+        // Te verslepen: de rand van deze tab, of allemaal
+        let sizing = { (z: PadZone) in spot.part == .edges && (spot.all || spot.edge == z) }
         let lines = edges.filter(sizing), loose = PadSizes.zones.filter { free.has[$0] == true && sizing($0) }
         VStack(spacing: 8) {
             ZStack(alignment: .topLeading) {
