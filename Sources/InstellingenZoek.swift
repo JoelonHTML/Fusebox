@@ -31,19 +31,22 @@ extension SettingsTab {
     static let shared = PadSpot()
     @Published var part = Part.keys
     @Published var edge = PadZone.left
-    @Published var more = false
+    @Published var all = false    // het tabblad "Alle randen"
+    @Published var fine = false   // "Fijner afstellen" open
+    /// `.middle` = alle randen samen.
+    func show(_ z: PadZone) { all = z == .middle; if !all { edge = z } }
 }
 
 /// Eén vindbare instelling. De titel is dezelfde tekst als op de pagina zelf, dus ook in elke taal hetzelfde.
 /// `also` zijn synoniemen in alle talen door elkaar (en, nl, de, fr, es): je vindt iets ook in een andere taal dan die van Fusebox.
 struct SettingsItem: Identifiable {
     let tab: SettingsTab, title: String, also: String
-    var part: PadSpot.Part? = nil, edge: PadZone? = nil, more = false
+    var part: PadSpot.Part? = nil, edge: PadZone? = nil, fine = false
     private let own: [String], extra: [String], page: [String]
     var id: String { "\(tab.rawValue).\(part?.rawValue ?? "").\(title)" }
 
-    init(_ tab: SettingsTab, _ title: String, _ also: String = "", part: PadSpot.Part? = nil, edge: PadZone? = nil, more: Bool = false) {
-        self.tab = tab; self.title = title; self.also = also; self.part = part; self.edge = edge; self.more = more
+    init(_ tab: SettingsTab, _ title: String, _ also: String = "", part: PadSpot.Part? = nil, edge: PadZone? = nil, fine: Bool = false) {
+        self.tab = tab; self.title = title; self.also = also; self.part = part; self.edge = edge; self.fine = fine
         own = Self.words(title); extra = Self.words(also); page = Self.words(tab.title)
     }
 
@@ -115,15 +118,16 @@ struct SettingsItem: Identifiable {
 
     @MainActor func open() {
         if let part { PadSpot.shared.part = part }
-        if let edge { PadSpot.shared.edge = edge }
-        if more { PadSpot.shared.more = true }
+        // Zonder eigen rand (knoppen, breedte): de rand die al gekozen is, niet het tabblad van allemaal
+        if part == .edges { PadSpot.shared.show(edge ?? PadSpot.shared.edge) }
+        if fine { PadSpot.shared.fine = true }
     }
 
     // MARK: Alles wat te vinden is
 
     static let all: [SettingsItem] = {
-        func pad(_ part: PadSpot.Part, _ title: String, _ also: String = "", edge: PadZone? = nil, more: Bool = false) -> SettingsItem {
-            SettingsItem(.trackpad, title, also, part: part, edge: edge, more: more)
+        func pad(_ part: PadSpot.Part, _ title: String, _ also: String = "", edge: PadZone? = nil, fine: Bool = false) -> SettingsItem {
+            SettingsItem(.trackpad, title, also, part: part, edge: edge, fine: fine)
         }
         let shot = "screenshot screen shot capture print printscreen schermafbeelding schermafdruk schermopname knipsel foto scherm bildschirmfoto capture ecran captura pantalla"
         let sound = "volume sound audio loudness louder quieter speaker geluid luid harder zachter speaker luidspreker ton lautstarke lautsprecher son haut parleur sonido altavoz"
@@ -235,16 +239,17 @@ struct SettingsItem: Identifiable {
             pad(.edges, L("Right edge"), "right side rechts rechterkant zijkant rand rechter rand droite bord derecha borde " + sound + " " + light, edge: .right),
             pad(.edges, L("Top edge"), "top upper boven bovenkant bovenrand rand oben haut bord arriba borde scrub video music muziek schuiven", edge: .top),
             pad(.edges, L("Bottom edge"), "bottom lower onder onderkant onderrand rand unten bas bord abajo borde", edge: .bottom),
-            pad(.edges, L("Works without a key too"), "without key no key always zonder toets altijd los ohne taste sans touche sin tecla"),
-            pad(.edges, L("Edge width"), "width size mm millimetre border breedte maat grootte grens breite grosse largeur taille ancho tamano"),
-            pad(.edges, L("Buttons when you tap"), "button tap click action edge music play pause next previous spotify skip split two three knop knoppen tik tikken muziek afspelen pauze volgende vorige nummer rand twee drie boven onder taste tasten tippen musik wiedergabe nachster bouton boutons toucher musique lecture suivant boton botones tocar musica reproducir siguiente"),
-            pad(.edges, L("Tapping works without a key too"), "tap button without key tikken knop zonder toets los tippen ohne taste toucher sans touche tocar sin tecla"),
-            pad(.edges, L("Width of all edges"), "width all same breedte alle gelijk breite alle largeur toutes ancho todos", more: true),
-            pad(.edges, L("Top corners belong to"), "corner corners top bottom hoek hoeken boven onder ecke ecken coin coins esquina esquinas", more: true),
-            pad(.edges, L("Video or music: one full slide is"), "scrub seek video youtube music timeline minutes spoelen doorspoelen schuiven muziek minuten tijdlijn vorspulen avancer rembobiner adelantar", more: true),
-            pad(.edges, L("Steps"), "step percent precision stap stappen stapgrootte procent nauwkeurig schritte pas precision paso precision", more: true),
-            pad(.edges, L("Press down while sliding for bigger steps"), "press force click faster bigger indrukken harder drukken sneller groter klik drucken schneller appuyer rapide presionar rapido", more: true),
-            pad(.edges, L("Small taps under your finger"), "haptic vibration feedback vibrate tap trillen trilling tikjes voelen haptisch vibration haptique vibrations haptico vibracion", more: true),
+            pad(.edges, L("When it works"), "without key no key always tap slide zonder toets altijd los wanneer tikken schuiven ohne taste immer sans touche toujours sin tecla siempre"),
+            pad(.edges, L("Edge width"), "width size mm millimetre border breedte maat grootte grens breite grosse largeur taille ancho tamano", fine: true),
+            pad(.edges, L("Speed"), "speed fast slow sensitivity snelheid sneller langzamer gevoeligheid geschwindigkeit schnell langsam vitesse rapide lent velocidad rapido lento", fine: true),
+            pad(.edges, L("Reverse direction"), "reverse invert flip direction omdraaien omkeren richting andersom umkehren richtung inverser sens invertir direccion", fine: true),
+            pad(.edges, L("Buttons"), "button tap click action edge music play pause next previous spotify skip split two three knop knoppen tik tikken muziek afspelen pauze volgende vorige nummer rand twee drie boven onder taste tasten tippen musik wiedergabe nachster bouton boutons toucher musique lecture suivant boton botones tocar musica reproducir siguiente"),
+            pad(.edges, L("Width of all edges"), "width all same breedte alle gelijk breite alle largeur toutes ancho todos", edge: .middle),
+            pad(.edges, L("Top corners belong to"), "corner corners top bottom hoek hoeken boven onder ecke ecken coin coins esquina esquinas", edge: .middle),
+            pad(.edges, L("Video or music: one full slide is"), "scrub seek video youtube music timeline minutes spoelen doorspoelen schuiven muziek minuten tijdlijn vorspulen avancer rembobiner adelantar", edge: .middle),
+            pad(.edges, L("Steps"), "step percent precision stap stappen stapgrootte procent nauwkeurig schritte pas precision paso precision", edge: .middle),
+            pad(.edges, L("Press down while sliding for bigger steps"), "press force click faster bigger indrukken harder drukken sneller groter klik drucken schneller appuyer rapide presionar rapido", edge: .middle),
+            pad(.edges, L("Small taps under your finger"), "haptic vibration feedback vibrate tap trillen trilling tikjes voelen haptisch vibration haptique vibrations haptico vibracion", edge: .middle),
             pad(.shapes, L("Draw in the middle"), "draw shape gesture circle tick drawing scribble teken tekenen tekening vorm vormen krabbel cirkel vinkje gebaar zeichnen form kreis dessiner forme cercle dibujar forma circulo"),
             pad(.shapes, L("Screenshot"), shot),
             pad(.shapes, L("Open an app…"), "launch start app open program starten openen programma app offnen ouvrir application abrir aplicacion"),
@@ -267,7 +272,7 @@ struct SettingsItem: Identifiable {
         for (q, want) in [("donker", "Mode"), ("DARK", "Mode"), ("taal", "Language"), ("sprache", "Language"), ("hoe zet ik de taal om", "Language"), ("idioma", "Language"),
                           ("sneltoets", "Shortcut to show or hide Fusebox"), ("opstarten", "Open at login"), ("terugzetten", "Reset everything…"), ("lettertype", "Font"),
                           ("schermafbeelding", "Screenshot"), ("schermafbeeling", "Screenshot"), ("trillen", "Small taps under your finger"), ("hoeken", "Top corners belong to"),
-                          ("schermhelderheid", "Brightness"), ("batterijlimiet", "Limit charging"), ("hertz", "Always the highest refresh rate"), ("grösse", "Text size"), ("changelog", "What's new"), ("spotify", "Buttons when you tap"), ("knoppen", "Buttons when you tap")] {
+                          ("schermhelderheid", "Brightness"), ("batterijlimiet", "Limit charging"), ("hertz", "Always the highest refresh rate"), ("grösse", "Text size"), ("changelog", "What's new"), ("spotify", "Buttons"), ("knoppen", "Buttons")] {
             let got = find(q).prefix(3).map(\.title)
             precondition(got.contains(want) && (q != "schermafbeeling" && q != "donker" || got.first == want), "zoeken: \(q) → \(got)")
         }

@@ -29,6 +29,13 @@ struct TrackpadSettings: View {
             Picker("Part", selection: $spot.part) { ForEach(PadSpot.Part.allCases, id: \.self) { Text($0.title).tag($0) } }
                 .pickerStyle(.segmented).labelsHidden()
                 .onChange(of: spot.part) { if PadHud.shared.teaching != nil { PadHud.shared.teach(nil) } }
+            if spot.part == .edges {
+                Picker("Edge", selection: Binding(get: { spot.all ? .middle : spot.edge }, set: { spot.show($0) })) {
+                    Text("Left").tag(PadZone.left); Text("Right").tag(PadZone.right); Text("Top").tag(PadZone.top); Text("Bottom").tag(PadZone.bottom)
+                    Text("All edges").tag(PadZone.middle)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
         }
         if shotsBlocked {
             Section {
@@ -162,23 +169,10 @@ private struct EdgesPart: View {
     private var anyFree: Bool { freeLeft && PadZone.slides(left) || freeRight && PadZone.slides(right) || freeTop && PadZone.slides(top) || freeBottom && PadZone.slides(bottom) || [tapLeft, tapRight, tapTop, tapBottom].contains { let t = PadTaps($0); return t.works && t.free } }
 
     var body: some View {
-        OneEdge(zone: spot.edge).id(spot.edge)
-        Section {
-            Button { spot.more.toggle() } label: {
-                HStack {
-                    Text("More options")
-                    Spacer()
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(spot.more ? 90 : 0)).foregroundStyle(.secondary)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(spot.more ? Text("On") : Text("Off"))
-            if spot.more { more }
-        }
+        if spot.all { Section { shared } } else { OneEdge(zone: spot.edge).id(spot.edge) }
     }
 
-    @ViewBuilder private var more: some View {
+    @ViewBuilder private var shared: some View {
         WidthRow(title: "Width of all edges", value: $width, own: $sizes)
         if anyFree { WidthRow(title: "Width without a key", value: $freeWidth, own: $freeSizes) }
         if top != "off" || PadTaps(tapTop).works {
@@ -208,10 +202,11 @@ private struct EdgesPart: View {
     }
 }
 
-/// Alles van één rand: wat hij doet, hoe breed hij is en of hij ook zonder toets werkt.
+/// Alles van één rand: schuiven, tikken, en ingeklapt de maat en het fijnere werk.
 private struct OneEdge: View {
     let zone: PadZone
     @ObservedObject private var spot = PadSpot.shared
+    @AppStorage("padKeys") private var keys = ""
     @AppStorage("padWidth") private var width = 10.0
     @AppStorage("padFreeWidth") private var freeWidth = 4.0
     @AppStorage("padSizes") private var sizes = ""
@@ -219,72 +214,97 @@ private struct OneEdge: View {
     @AppStorage private var what: String
     @AppStorage private var free: Bool
     @AppStorage private var tapRaw: String
+    @AppStorage private var mode: String
+    @AppStorage private var speed: Double
+    @AppStorage private var flip: Bool
 
-    init(zone: PadZone) { self.zone = zone; _tapRaw = AppStorage(wrappedValue: PadTaps.start(zone), zone.tapKey); _what = AppStorage(wrappedValue: "off", zone.key); _free = AppStorage(wrappedValue: false, zone.freeKey) }
-
-    var body: some View {
-        let slides = PadZone.slides(what), taps = PadTaps(tapRaw), looseTaps = taps.works && taps.free
-        Section {
-            Picker(selection: $spot.edge) {
-                ForEach(PadLayer.zones, id: \.self) { Text($0.title).tag($0) }
-            } label: {
-                Text("Edge")
-                Text("Or click one in the picture.")
-            }
-            EdgeRow(zone: zone)
-            if what != "off" || taps.works { OneWidth(title: "Edge width", zone: zone, common: width, own: $sizes) }
-            if slides {   // een schermafbeelding werkt alleen met toets: anders gaat het per ongeluk
-                Toggle(isOn: $free) {
-                    Text("Works without a key too")
-                    Text("Just slide along the edge, without holding anything.")
-                }
-            }
-            if slides && free || looseTaps { OneWidth(title: "Width without a key", zone: zone, common: freeWidth, own: $freeSizes) }
-        } header: {
-            Text("Slide along an edge")
-        } footer: {
-            if slides, free { Text("It only counts if your finger lands on the edge and then slides along it. Dragging something to the edge, clicking and typing are left alone.")
-                .font(.caption).foregroundStyle(.secondary) }
-        }
-        TapPart(zone: zone, raw: $tapRaw)
+    init(zone: PadZone) {
+        self.zone = zone
+        _what = AppStorage(wrappedValue: "off", zone.key)
+        _free = AppStorage(wrappedValue: false, zone.freeKey)
+        _tapRaw = AppStorage(wrappedValue: PadTaps.start(zone), zone.tapKey)
+        _mode = AppStorage(wrappedValue: "relative", zone.modeKey)
+        _speed = AppStorage(wrappedValue: 1, zone.speedKey)
+        _flip = AppStorage(wrappedValue: false, zone.flipKey)
     }
-}
-
-/// De knoppen van één rand: geen, twee of drie, en wat elke knop doet.
-private struct TapPart: View {
-    let zone: PadZone
-    @Binding var raw: String
 
     var body: some View {
-        let t = PadTaps(raw), side = zone == .left || zone == .right
-        Section {
-            Picker(selection: Binding(get: { t.count }, set: { n in change { $0.count = n } })) {
+        let slides = PadZone.slides(what), taps = PadTaps(tapRaw), side = zone == .left || zone == .right
+        Section("Slide") {
+            Picker("What it does", selection: $what) {
+                ForEach(PadSlide.levels, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0.rawValue) }
+                Divider()
+                ForEach(PadSlide.shots, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0.rawValue) }
+            }
+            if slides {   // een schermafbeelding werkt alleen met toets: anders gaat het per ongeluk
+                when($free, "It only counts if your finger lands on the edge and then slides along it. Dragging something to the edge, clicking and typing are left alone.")
+            }
+        }
+        Section("Tap") {
+            Picker("Buttons", selection: Binding(get: { taps.count }, set: { n in change { $0.count = n } })) {
                 Text("None").tag(0); Text(verbatim: "2").tag(2); Text(verbatim: "3").tag(3)
-            } label: {
-                Text("Buttons when you tap")
-                Text("Sliding keeps working: a tap is a button, moving along the edge is a slide.")
             }
             .pickerStyle(.segmented)
-            ForEach(t.places, id: \.self) { i in
+            ForEach(taps.places, id: \.self) { i in
                 LabeledContent(side ? [L("Top"), L("Middle"), L("Bottom")][i] : [L("Left"), L("Middle"), L("Right")][i]) {
-                    ActionMenu(now: t.actions[i]) { a in change { $0.actions[i] = a } }
+                    ActionMenu(now: taps.actions[i]) { a in change { $0.actions[i] = a } }
                 }
             }
-            if t.works {
-                Toggle(isOn: Binding(get: { t.free }, set: { v in change { $0.free = v } })) {
-                    Text("Tapping works without a key too")
-                    Text("Every short tap on this edge then presses a button, also when you only meant to click.")
-                }
+            if taps.works {
+                when(Binding(get: { taps.free }, set: { v in change { $0.free = v } }), "Every short tap on this edge then presses a button, also when you only meant to click.")
             }
-        } header: {
-            Text("Tap an edge")
+        }
+        if what != "off" || taps.works {
+            Section {
+                Button { spot.fine.toggle() } label: {
+                    HStack {
+                        Text("Fine-tune")
+                        Spacer()
+                        Image(systemName: "chevron.right").rotationEffect(.degrees(spot.fine ? 90 : 0)).foregroundStyle(.secondary)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(spot.fine ? Text("On") : Text("Off"))
+                if spot.fine { fine(slides, loose: slides && free || taps.works && taps.free) }
+            }
+        }
+    }
+
+    /// Met de toets die je zelf koos, of altijd.
+    private func when(_ always: Binding<Bool>, _ warning: LocalizedStringKey) -> some View {
+        let all = PadLayer.list(keys)
+        return Picker(selection: always) {
+            Text(all.count == 1 ? L("With \(all[0].key.title)") : L("With a key")).tag(false)
+            Text("Always").tag(true)
+        } label: {
+            Text("When it works")
+            if always.wrappedValue { Text(warning) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    @ViewBuilder private func fine(_ slides: Bool, loose: Bool) -> some View {
+        OneWidth(title: "Edge width", zone: zone, common: width, own: $sizes)
+        if loose { OneWidth(title: "Width without a key", zone: zone, common: freeWidth, own: $freeSizes) }
+        if slides {
+            Picker(selection: $mode) { Text("Relative").tag("relative"); Text("Absolute").tag("absolute") } label: {
+                Text("Sliding")
+                Text(mode == "absolute" ? "Where you touch is the value: halfway is 50%." : "Goes up or down from where it is now, wherever you start.")
+            }
+            .pickerStyle(.segmented)
+            if mode != "absolute", what != PadSlide.scrub.rawValue {
+                Picker("Speed", selection: $speed) { Text("Slow").tag(0.5); Text("Normal").tag(1.0); Text("Fast").tag(2.0) }
+                    .pickerStyle(.segmented)
+            }
+            Toggle("Reverse direction", isOn: $flip)
         }
     }
 
     private func change(_ f: (inout PadTaps) -> Void) {
-        var t = PadTaps(raw)
+        var t = PadTaps(tapRaw)
         f(&t)
-        raw = t.raw
+        tapRaw = t.raw
     }
 }
 
@@ -352,47 +372,6 @@ private struct WidthRow: View {
         } label: {
             Text(title)
             Text(own.isEmpty ? "All edges at once. Drag a line in the picture to change just one." : "Different per edge. Move the slider to make them all the same again.")
-        }
-    }
-}
-
-private struct EdgeRow: View {
-    let zone: PadZone
-    @AppStorage private var what: String
-    @AppStorage private var mode: String
-    @AppStorage private var speed: Double
-    @AppStorage private var flip: Bool
-
-    init(zone: PadZone) {
-        self.zone = zone
-        _what = AppStorage(wrappedValue: "off", zone.key)
-        _mode = AppStorage(wrappedValue: "relative", zone.modeKey)
-        _speed = AppStorage(wrappedValue: 1, zone.speedKey)
-        _flip = AppStorage(wrappedValue: false, zone.flipKey)
-    }
-
-    var body: some View {
-        HStack {
-            Picker("What it does", selection: $what) {
-                ForEach(PadSlide.levels, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0.rawValue) }
-                Divider()
-                ForEach(PadSlide.shots, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0.rawValue) }
-            }
-            if PadShot(rawValue: what) == nil { OptionsButton(L("Options"), marked: mode == "absolute" || speed != 1 || flip) {
-                Picker("Sliding", selection: $mode) {
-                    Text("Relative").tag("relative"); Text("Absolute").tag("absolute")
-                }
-                .pickerStyle(.segmented)
-                Text(mode == "absolute" ? "Where you touch is the value: halfway is 50%." : "Goes up or down from where it is now, wherever you start.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if mode != "absolute", what != PadSlide.scrub.rawValue {
-                    Picker("Speed", selection: $speed) {
-                        Text("Slow").tag(0.5); Text("Normal").tag(1.0); Text("Fast").tag(2.0)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Toggle("Reverse direction", isOn: $flip)
-            } }
         }
     }
 }
@@ -678,7 +657,10 @@ private struct PadPicture: View {
         let slides = what.mapValues { $0 != "off" && PadShot(rawValue: $0) == nil }
         let on2: [PadZone: Bool] = [.left: freeLeft, .right: freeRight, .top: freeTop, .bottom: freeBottom]
         let free = plan(s, aspect, freeWidth, freeSizes, slides.reduce(into: [:]) { $0[$1.key] = $1.value && on2[$1.key] == true || taps[$1.key]?.works == true && taps[$1.key]?.free == true })
-        let edges = PadSizes.zones.filter { keyed.has[$0] == true }, loose = PadSizes.zones.filter { free.has[$0] == true }
+        let edges = PadSizes.zones.filter { keyed.has[$0] == true }
+        // Grenzen alleen als je met de maat bezig bent: van deze rand, of van allemaal
+        let sizing = { (z: PadZone) in spot.part == .edges && (spot.all || spot.fine && spot.edge == z) }
+        let lines = edges.filter(sizing), loose = PadSizes.zones.filter { free.has[$0] == true && sizing($0) }
         VStack(spacing: 8) {
             ZStack(alignment: .topLeading) {
                 cell(.middle, "scribble.variable", keyed.rect(.middle))
@@ -690,7 +672,7 @@ private struct PadPicture: View {
                 ForEach(loose, id: \.self) { z in Path(free.rect(z)).fill(.orange.opacity(hud.touched == z ? 0.5 : 0.22)).allowsHitTesting(false) }
                 ForEach(edges.filter { taps[$0]?.works == true }, id: \.self) { z in TapMarks(taps: taps[z]!, side: z == .left || z == .right, rect: keyed.rect(z), pad: s) }
                 if on { FingerDot().allowsHitTesting(false) }
-                ForEach(edges, id: \.self) { z in EdgeHandle(zone: z, rect: keyed.rect(z), size: s, color: .accentColor, dashed: false, at: 0.36) { set(z, $0, aspect, free: false) } }
+                ForEach(lines, id: \.self) { z in EdgeHandle(zone: z, rect: keyed.rect(z), size: s, color: .accentColor, dashed: false, at: 0.36) { set(z, $0, aspect, free: false) } }
                 ForEach(loose, id: \.self) { z in EdgeHandle(zone: z, rect: free.rect(z), size: s, color: .orange, dashed: true, at: 0.64) { set(z, $0, aspect, free: true) } }
             }
             .frame(width: s.width, height: s.height)
@@ -698,8 +680,8 @@ private struct PadPicture: View {
             .clipShape(.rect(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.5)).allowsHitTesting(false))
             HStack(spacing: 16) {
-                if !edges.isEmpty {
-                    Label { Text("With a key: \(millimetres(keyed, edges, mm)) mm") } icon: {
+                if !lines.isEmpty {
+                    Label { Text("With a key: \(millimetres(keyed, lines, mm)) mm") } icon: {
                         RoundedRectangle(cornerRadius: 3).fill(.tint.opacity(0.18)).strokeBorder(.tint.opacity(0.6)).frame(width: 14, height: 10)
                     }
                 }
@@ -726,7 +708,6 @@ private struct PadPicture: View {
     private func set(_ z: PadZone, _ part: Double, _ aspect: Double, free: Bool) {
         if free { freeSizes = PadSizes.setting(z, part * 100, common: freeWidth, own: freeSizes, aspect: aspect) }
         else { sizes = PadSizes.setting(z, part * 100, common: width, own: sizes, aspect: aspect) }
-        spot.edge = z
     }
 
     /// "14", of "6–14" als de randen verschillen.
@@ -738,14 +719,14 @@ private struct PadPicture: View {
     private func icon(_ what: String) -> String { (PadSlide(rawValue: what) ?? .off).icon }
 
     private func cell(_ z: PadZone, _ icon: String, _ r: CGRect) -> some View {
-        let lit = hud.touched == z, edge = z != .middle, chosen = spot.part == .edges && spot.edge == z
+        let lit = hud.touched == z, edge = z != .middle, chosen = spot.part == .edges && !spot.all && spot.edge == z
         return ZStack {
             Rectangle().fill(lit ? AnyShapeStyle(.tint.opacity(0.5)) : chosen ? AnyShapeStyle(.tint.opacity(0.35)) : edge ? AnyShapeStyle(.tint.opacity(icon == "plus" ? 0.05 : 0.14)) : AnyShapeStyle(.quaternary.opacity(0.4)))
             if !icon.isEmpty { Image(systemName: icon).font(.system(size: 10)).foregroundStyle(lit ? .primary : .secondary) }
         }
         .frame(width: max(0, r.width), height: max(0, r.height))
         .contentShape(.rect)
-        .onTapGesture { if edge { spot.edge = z; spot.part = .edges } }
+        .onTapGesture { if edge { spot.show(z); spot.part = .edges } }
         .position(x: r.midX, y: r.midY)
     }
 }
