@@ -666,7 +666,7 @@ private struct PadPicture: View {
                 cell(.middle, "scribble.variable", keyed.rect(.middle))
                 if spot.part == .edges {   // een rand die niets doet is hier ook aan te klikken
                     let every = plan(s, aspect, width, sizes, what.mapValues { _ in true })
-                    ForEach(PadSizes.zones.filter { !edges.contains($0) }, id: \.self) { z in cell(z, "plus", every.rect(z)) }
+                    ForEach(PadSizes.zones.filter { !edges.contains($0) }, id: \.self) { z in cell(z, "chevron.down", every.rect(z)) }
                 }
                 ForEach(edges, id: \.self) { z in cell(z, taps[z]?.works == true ? "" : icon(what[z] ?? "off"), keyed.rect(z)) }
                 ForEach(loose, id: \.self) { z in Path(free.rect(z)).fill(.orange.opacity(hud.touched == z ? 0.5 : 0.22)).allowsHitTesting(false) }
@@ -721,7 +721,7 @@ private struct PadPicture: View {
     private func cell(_ z: PadZone, _ icon: String, _ r: CGRect) -> some View {
         let lit = hud.touched == z, edge = z != .middle, chosen = spot.part == .edges && !spot.all && spot.edge == z
         return ZStack {
-            Rectangle().fill(lit ? AnyShapeStyle(.tint.opacity(0.5)) : chosen ? AnyShapeStyle(.tint.opacity(0.35)) : edge ? AnyShapeStyle(.tint.opacity(icon == "plus" ? 0.05 : 0.14)) : AnyShapeStyle(.quaternary.opacity(0.4)))
+            Rectangle().fill(lit ? AnyShapeStyle(.tint.opacity(0.5)) : chosen ? AnyShapeStyle(.tint.opacity(0.35)) : edge ? AnyShapeStyle(.tint.opacity(icon == "chevron.down" ? 0.05 : 0.14)) : AnyShapeStyle(.quaternary.opacity(0.4)))
             if !icon.isEmpty { Image(systemName: icon).font(.system(size: 10)).foregroundStyle(lit ? .primary : .secondary) }
         }
         .frame(width: max(0, r.width), height: max(0, r.height))
